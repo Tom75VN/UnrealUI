@@ -1,3 +1,15 @@
 # Local Python tooling artifacts; not part of the addon.
 *.whl
 __pycache__/
+
+# Dev-only files players never need. Kept on disk, not tracked.
+# Tracked on purpose: runtime folders, unrealUI.toc, Bindings.xml, LICENSE,
+# README.md (+ screenshots/ it shows), CHANGELOG.md, .github/ and
+# tools/release.py (the release workflow needs both).
+/output/
+/tools/*
+!/tools/release.py
+/ROADMAP.md
+/NAMEPLATES_ROADMAP.md
+/HANDOFF_*.md
+/TALENT_ADVISOR_SOURCES.md
