@@ -4,7 +4,7 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
-## [0.14.0] - 2026-12-04
+## [0.14.0] - 2026-12-06
 
 ### Added
 
@@ -116,20 +116,12 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 - Edit mode: in Classic WoW, unit frame anchors now cover the whole frame.
 - Nameplates: raid marks stayed visible after turning off "Show raid marks".
 - Nameplates: in Modern WoW, the health text sat low inside the bar.
-- Mobile: the Quest Log's right frame border is now clearly visible.
-- Mobile: selected Quest Log and Inventory tabs no longer show seams between texture pieces.
 - Nameplates: some neutral creatures and NPCs showed red instead of yellow.
 - Nameplates: a second level number could appear below the health bar.
 - Nameplates: the level showed in a washed-out colour instead of its difficulty colour.
-- Mobile: party frames covered the target frame.
 - Quest log: dragging the window dropped the framerate sharply.
 - Edit mode: the micro bar, buffs, pet bar and other elements could end up off screen after changing the UI scale.
 - Unit frames: power text size was ignored on player and pet in Modern WoW; "Default" needed a reload.
-
-### Removed
-
-- Mobile: latency and speaker icons below the movement stick.
-- Mobile: Unreal UI is reduced to the movement stick while it is rebuilt for touch.
 
 ## [0.13.1] - 2026-11-27
 
