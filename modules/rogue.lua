@@ -9,6 +9,7 @@
 -- copy through UseAction instead. The icon appears when the spell is known;
 -- its tooltip explains when Pick Lock still needs to be placed on a bar.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -16,54 +17,17 @@ local R = U.RegisterModule("rogue")
 
 local rogue = {
   defaults = { poisonShiftClick = false },
-  classKnown = false,
-  isRogue = false,
   pickLockSpell = nil,
   pickLockAction = nil,
   pickLockTexture = "spell_nature_moonkey",
-  poisonSubTypes = {
-    Poison = true,
-    Poisons = true,
-    ["毒药"] = true,
-    ["毒藥"] = true,
-    ["Яд"] = true,
-    ["Яды"] = true,
-  },
-  consumableTypes = {
-    Consumable = true,
-    ["消耗品"] = true,
-    ["Расходуемые"] = true,
-    Consommable = true,
-  },
-  -- Standard Rogue poisons use one of these item/spell icons. This is a
-  -- fallback for clients that report their subtype as Item Enhancement rather
-  -- than Poison; the Consumable class check keeps similarly named equipment
-  -- and abilities out of the path.
-  poisonTextures = {
-    ability_poisons = true,
-    ability_poisonsting = true,
-    spell_nature_nullifydisease = true,
-    ability_rogue_dualweild = true,
-    inv_misc_herb_16 = true,
-  },
 }
 
 function rogue.Config()
   return U.ModuleConfig("rogue", rogue.defaults)
 end
 
-function rogue.IsPlayer()
-  if rogue.classKnown then return rogue.isRogue end
-
-  local ok, _, token = pcall(UnitClass, "player")
-  if ok and type(token) == "string" then
-    rogue.classKnown = true
-    rogue.isRogue = token == "ROGUE"
-  end
-  return rogue.isRogue
-end
-
-U.IsRogue = rogue.IsPlayer
+-- Class, poison detection and application are modules/roguepoison.lua's.
+rogue.IsPlayer = U.IsRogue
 
 -- Both of these were this module's own; they moved to core/compat.lua when
 -- modules/bagfavorites.lua needed the same two answers for its own bag-slot
@@ -78,47 +42,6 @@ end
 
 function rogue.CursorBusy()
   return U.CursorBusy()
-end
-
-function rogue.IsPoisonItem(bag, slot)
-  local linkOk, link = pcall(GetContainerItemLink, bag, slot)
-  if not linkOk or not link then return false end
-
-  -- Official client documentation records the tuple as name, link, quality,
-  -- minLevel, type, subType, stackCount, equipLoc, texture.
-  local infoOk, _, _, _, _, itemType, itemSubType, _, _, texture =
-    pcall(GetItemInfo, link)
-  if not infoOk then return false end
-  if rogue.poisonSubTypes[itemSubType] then return true end
-  if not rogue.consumableTypes[itemType] then return false end
-
-  if type(texture) ~= "string" then
-    local textureOk, containerTexture = pcall(GetContainerItemInfo, bag, slot)
-    if textureOk then texture = containerTexture end
-  end
-  if type(texture) ~= "string" then return false end
-
-  local lower = string.lower(texture)
-  local token
-  for token in pairs(rogue.poisonTextures) do
-    if string.find(lower, token, 1, true) then return true end
-  end
-  return false
-end
-
-function rogue.ApplyPoison(bag, slot, inventorySlot)
-  local useOk = pcall(UseContainerItem, bag, slot)
-  if not useOk then return end
-
-  -- Do not pick the weapon up if using the item failed to produce an item-
-  -- targeting spell cursor (cooldown, combat restriction, unusable item, ...).
-  local isTargeting = U.G("SpellIsTargeting")
-  if type(isTargeting) == "function" then
-    local targetOk, targeting = pcall(isTargeting)
-    if targetOk and not targeting then return end
-  end
-
-  pcall(PickupInventoryItem, inventorySlot)
 end
 
 function U.TryRoguePoisonClick(bag, slot, a, b)
@@ -139,8 +62,8 @@ function U.TryRoguePoisonClick(bag, slot, a, b)
     return false
   end
 
-  if not rogue.IsPoisonItem(bag, slot) or rogue.CursorBusy() then return false end
-  rogue.ApplyPoison(bag, slot, inventorySlot)
+  if not U.IsPoisonItem(bag, slot) or rogue.CursorBusy() then return false end
+  U.ApplyPoison(bag, slot, inventorySlot)
   return true
 end
 

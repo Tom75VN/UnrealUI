@@ -10,6 +10,7 @@
 -- replacing them, because modules may retain a reference to an individual
 -- shared token table from file-load time.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local FALLBACK_STYLE = "modern"

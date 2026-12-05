@@ -22,6 +22,7 @@
 -- Entry point only: modules/characterequipment.lua builds it and turns it on
 -- and off with its pane. One top-level table.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

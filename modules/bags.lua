@@ -26,6 +26,7 @@
 -- bank is a separate unrealUI window (modules/bank.lua) built on the same
 -- shared slot component (core/itemslot.lua).
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

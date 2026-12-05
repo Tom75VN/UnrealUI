@@ -21,6 +21,7 @@
 -- the same ants, flipbook and pulsing rim (user request, 2026-09-21), so the
 -- outline branch below is kept only for a style that asks for it.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -86,6 +87,21 @@ end
 
 function advisor.Enabled()
   return M.talentAdvisor.released == true
+end
+
+-- "Show advice" (user request, 2026-12-02): off keeps the drawer and its
+-- choices but draws no talent mark. Saved per profile, on by default.
+function advisor.Settings()
+  return U.ModuleConfig("talentadvisor", { showAdvice = true })
+end
+
+function advisor.ShowAdvice()
+  return advisor.Settings().showAdvice ~= false
+end
+
+function advisor.SetShowAdvice(value)
+  advisor.Settings().showAdvice = value and true or false
+  advisor.Refresh()
 end
 
 -- The media set for the window that built the drawer. Falls back to the
@@ -821,6 +837,16 @@ end
 
 function advisor.RefreshHighlights()
   advisor.ClearHighlights()
+  local advice = advisor.ShowAdvice()
+  if advisor.adviceBox then advisor.adviceBox.SetValue(advice) end
+  if advice then advisor.Show(advisor.legend) else advisor.Hide(advisor.legend) end
+  if not advice then
+    advisor.StopPulse()
+    advisor.SetStatus(U.L("TA_ADVICE_OFF"), false)
+    advisor.Hide(advisor.warning)
+    advisor.LayoutFooter(false)
+    return
+  end
   local build = advisor.Build()
   if not advisor.Validate(build) then
     advisor.SetStatus(U.L("TA_STATUS_UNAVAILABLE"), false)
@@ -994,6 +1020,10 @@ function advisor.FadeParts()
   Add(advisor.divider)
   Add(advisor.listDivider)
   Add(advisor.buildDivider)
+  if advisor.adviceBox then
+    Add(advisor.adviceBox.box)
+    Add(advisor.adviceBox.label)
+  end
   local i
   for i = 1, table.getn(advisor.contextButtons) do
     Add(advisor.contextButtons[i])
@@ -1554,6 +1584,7 @@ function advisor.FitHeight()
   local height = (advisor.rowsTop or 0) + body + cfg.rowsGap + bottomBlock
   local minHeight = advisor.warningShown and cfg.minHeight or
                     (cfg.minHeightPlain or cfg.minHeight)
+  minHeight = minHeight + (advisor.adviceShift or 0)
   if height < minHeight then height = minHeight end
   if height == advisor.height then return end
 
@@ -1617,6 +1648,27 @@ function advisor.BuildUI(frame, chrome, panels)
     advisor.divider = advisor.BuildDivider(drawer, dividerCfg, dividerCfg.y)
   end
 
+  -- "Show advice", between the title's rule and the choices; every row
+  -- below moves down by its band.
+  local adviceCfg = (drawerCfg and drawerCfg.advice) or { y = -34, shift = 24 }
+  local shift = adviceCfg.shift
+  advisor.adviceShift = shift
+  local adviceBox = U.CreateCheckbox(drawer, {
+    name = "UnrealUITalentAdvisorShowAdvice",
+    text = U.L("TA_SHOW_ADVICE"),
+    textWidth = advisor.width - 50,
+    value = advisor.ShowAdvice(),
+    onChange = advisor.SetShowAdvice,
+  })
+  if adviceBox then
+    -- Modern WoW draws the game settings checkbox; Modern keeps the flat one.
+    if advisor.ThemedDrawer() and type(U.StyleGameSettingsCheckbox) == "function" then
+      pcall(U.StyleGameSettingsCheckbox, adviceBox)
+    end
+    adviceBox.SetPoint("TOPLEFT", drawer, "TOPLEFT", 10, adviceCfg.y)
+    advisor.adviceBox = adviceBox
+  end
+
   local data = advisor.Data()
   local contextWidth = math.floor((advisor.width - 28) / 3)
   local i
@@ -1630,7 +1682,7 @@ function advisor.BuildUI(frame, chrome, panels)
     button.uuiAdvisorContext = context
     button:SetPoint("TOPLEFT", drawer, "TOPLEFT",
                     8 + ((i - 1) * (contextWidth + 2)),
-                    (drawerCfg and drawerCfg.contextY) or -37)
+                    ((drawerCfg and drawerCfg.contextY) or -37) - shift)
     advisor.contextButtons[i] = button
   end
 
@@ -1649,7 +1701,7 @@ function advisor.BuildUI(frame, chrome, panels)
       button.uuiAdvisorRole = role
       button:SetPoint("TOPLEFT", drawer, "TOPLEFT",
                       8 + ((i - 1) * (roleWidth + 2)),
-                      (drawerCfg and drawerCfg.roleY) or -64)
+                      ((drawerCfg and drawerCfg.roleY) or -64) - shift)
       advisor.roleButtons[i] = button
     end
   end
@@ -1659,7 +1711,7 @@ function advisor.BuildUI(frame, chrome, panels)
   local listCfg = drawerCfg and drawerCfg.listDivider
   if listCfg then
     advisor.listDivider = advisor.BuildDivider(drawer, listCfg,
-      showRoles and listCfg.y or listCfg.yPlain)
+      (showRoles and listCfg.y or listCfg.yPlain) - shift)
   end
 
   local buildTop
@@ -1668,6 +1720,7 @@ function advisor.BuildUI(frame, chrome, panels)
   else
     buildTop = (drawerCfg and drawerCfg.buildTopPlain) or -66
   end
+  buildTop = buildTop - shift
   advisor.rowsTop = -buildTop
   for i = 1, 7 do
     local row

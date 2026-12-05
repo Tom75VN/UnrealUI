@@ -37,6 +37,7 @@
 -- punctuation. Matching folds Latin accents (U.SearchFold), so "epee" finds
 -- "Epee" written with accents.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

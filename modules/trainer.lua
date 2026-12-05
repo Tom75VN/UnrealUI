@@ -16,6 +16,7 @@
 -- fixed rows are adapted into that list rather than widened into DF-main's
 -- unrelated two-pane compatibility layout. Verify in game.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local TR = U.RegisterModule("trainer")

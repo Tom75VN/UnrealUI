@@ -16,6 +16,7 @@
 -- theme-scope rule in .claude/rules/unreal-ui-design.md. The choice is read
 -- once; a theme change applies after reload, like every other theme switch.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

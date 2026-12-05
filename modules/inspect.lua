@@ -4,6 +4,7 @@
 -- The client retains ownership of inspect data, model, tabs and item buttons;
 -- UnrealUI replaces only presentation and layers semantic quality borders.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local INS = U.RegisterModule("inspect")

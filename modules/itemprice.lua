@@ -29,6 +29,7 @@
 -- item setters, the way UnrealPfUI libs/libtooltip.lua does. That does not
 -- work on this client and the replacement is documented under "Hover path".
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local IP = U.RegisterModule("itemprice")
 

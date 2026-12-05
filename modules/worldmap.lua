@@ -71,6 +71,7 @@
 -- content table, not from measured creature data. They are content data, not
 -- client behaviour, so they belong here rather than in compatibility evidence.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -742,7 +743,9 @@ local function EnsureZoneLabel()
   local wanted = SampleWidth()
   -- THICKOUTLINE (user requests, 2026-11-27: thicker, 1px less, then back
   -- to thicker); falls back to OUTLINE when its readback does not keep it.
-  local outline = "THICKOUTLINE"
+  -- Mobile draws the name at twice its size under unrealMap's header, so a
+  -- plain OUTLINE keeps the border thin there (user request, 2026-11-28).
+  local outline = U.IsMobileClient() and "OUTLINE" or "THICKOUTLINE"
   if type(resolved) == "string" and label.SetFont and
      pcall(label.SetFont, label, resolved, size, outline) then
     local gotThick, _, _, thickFlags = pcall(label.GetFont, label)
@@ -957,8 +960,6 @@ U.ApplyWorldMapZoneLevels = Apply
 local WATCH_ID = "worldmap.debugwatch"
 local WATCH_SECONDS = 30
 local WATCH_SAMPLES = 24
-local AUTO_WATCH_ID = "worldmap.autowatch"
-local AUTO_WATCH_SECONDS = 60
 
 local function Try(object, method, a, b)
   if not object or not object[method] then return nil end
@@ -1015,31 +1016,6 @@ local function Sample()
          " | applied=" .. Quote(state.appliedText) ..
          " appliedName=" .. Quote(state.appliedName) ..
          " | " .. InputSample()
-end
-
--- Temporary bounded first-open trace. It observes the production updater from
--- login without requiring /uui map, and saves every distinct state so the
--- user's reload can persist a failure that occurs before chat is available.
-local function ArmAutoWatch()
-  local samples, seen, elapsed = {}, {}, 0
-  if type(U.SaveDiagnostic) == "function" then
-    U.SaveDiagnostic("worldmapAuto", samples)
-  end
-
-  U.RegisterUpdate(AUTO_WATCH_ID, 0.1, function(step)
-    elapsed = elapsed + (tonumber(step) or 0.1)
-    local line = Sample()
-    if not seen[line] and table.getn(samples) < WATCH_SAMPLES then
-      seen[line] = true
-      table.insert(samples, string.format("%.1fs %s", elapsed, line))
-      if type(U.SaveDiagnostic) == "function" then
-        U.SaveDiagnostic("worldmapAuto", samples)
-      end
-    end
-    if elapsed >= AUTO_WATCH_SECONDS then
-      U.UnregisterUpdate(AUTO_WATCH_ID)
-    end
-  end)
 end
 
 function U.WorldMapDebugDump()

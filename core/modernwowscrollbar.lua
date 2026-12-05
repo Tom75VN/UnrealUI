@@ -9,6 +9,7 @@
 -- U.SetModernWowScrollbarProportion on each refresh. Tokens live in
 -- core/media.lua (M.modernWow.scrollbar).
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

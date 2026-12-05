@@ -5,6 +5,7 @@
 -- intact; unrealUI changes only artwork, typography and layout, matching the
 -- Quest Log / Spellbook treatment.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local CH = U.RegisterModule("character")

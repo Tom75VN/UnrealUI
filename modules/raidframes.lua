@@ -38,6 +38,7 @@
 -- Nothing here is runtime-verified on this client yet; pandaUI's version is
 -- WORKING_SOURCE from the Octo client.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

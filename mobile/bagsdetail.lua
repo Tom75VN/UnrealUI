@@ -1,0 +1,779 @@
+-- unrealUI :: mobile/bagsdetail.lua
+--
+-- Mobile client: the bag window's item panel (bags.lua). A tap on an item
+-- opens it left of the window: icon, name, the item's tooltip text, vendor
+-- price and four actions:
+--   Use       UseContainerItem; reads "Equip" for gear, "Sell" at an open vendor, and asks first
+--             for a favorite
+--   Link      the item link into the chat box
+--   Move      lifts the item; the next tapped slot takes it
+--   Favorite  protects it from the grey sweep and from selling unasked
+-- A second tap on the item closes it, as does the item leaving its slot.
+--
+-- A Rogue's carried poison gets a first row, "Main hand" and "Off hand": the
+-- touch stand-in for the desktop Shift-clicks (modules/rogue.lua).
+--
+-- The merchant window (merchant.lua) shows its tapped row here too, over the
+-- docked bag, with Buy (or Buy back) and Link as its actions. At a banker
+-- (bank.lua) the panel also opens for bank items, and Use reads "Deposit" or
+-- "Withdraw". While a letter is written (mail.lua) Use reads "Attach", and in a
+-- trade (trade.lua) "Offer".
+--
+-- Text is read from a private scanner tooltip and wrapped here: this client
+-- has no FontString:GetStringHeight.
+
+if not UnrealUIMobile then return end
+
+local M = UnrealUIMobile
+local bw = M.bags
+if not bw then return end
+
+local dt = { rows = {}, rights = {}, names = {}, probes = {} }
+bw.detail = dt
+
+dt.width, dt.pad, dt.icon = 456, 28, 96
+dt.nameSize, dt.nameLine = 26, 32
+dt.lineSize, dt.lineHeight = 20, 27
+dt.buttonHeight = 58
+-- Darkness of the shade behind the panel at a merchant, and how far inside the
+-- window's rim it stops.
+dt.shade, dt.shadeInset = 0.72, 8
+dt.scanner = "UnrealUIMobileBagScanner"
+dt.gmatch = string.gmatch or string.gfind
+
+-- ---------------------------------------------------------------------------
+-- Reading the item
+-- ---------------------------------------------------------------------------
+-- A merchant or buyback row: it has an `index`, no bag slot.
+function dt.Vendor(e)
+  return e and (e.kind == "merchant" or e.kind == "buyback") and true or false
+end
+
+-- An item or bag of the bank (a saved-bank entry is not one).
+function dt.Banked(e)
+  return e and e.kind ~= "saved" and bw.InBank(e.bag) and true or false
+end
+
+-- Use moves this item to the other side while the bank window is open.
+function dt.Transfers(e)
+  return e and e.slot and not e.kind and not e.equipTo and e.bag ~= bw.keyring and
+         M.bankWindow and M.bankWindow.IsOpen() and true or false
+end
+
+-- Use attaches this item to the letter being written.
+function dt.Mails(e)
+  return e and e.slot and not e.kind and not e.equipTo and e.bag >= 0 and
+         M.mailWindow and M.mailWindow.Writing() and true or false
+end
+
+-- Use offers this item in the open trade (trade.lua).
+function dt.Trades(e)
+  return e and e.slot and not e.kind and not e.equipTo and e.bag >= 0 and
+         M.tradeWindow and M.tradeWindow.IsOpen() and true or false
+end
+
+function dt.Link()
+  local e = dt.entry
+  if not e then return nil end
+  if dt.Vendor(e) then
+    local ok, link = M.CallGlobal(e.kind == "merchant" and "GetMerchantItemLink"
+                                  or "GetBuybackItemLink", e.index)
+    return ok and type(link) == "string" and link ~= "" and link or nil
+  end
+  if e.kind == "saved" then return e.item.l end
+  if e.kind == "bag" then
+    local ok, link = M.CallGlobal("GetInventoryItemLink", "player",
+                                  M.BagInventorySlot(e.bag))
+    return ok and type(link) == "string" and link ~= "" and link or nil
+  end
+  return M.ContainerSlotLink(e.bag, e.slot)
+end
+
+-- GetItemInfo's eighth result is an INVTYPE_* token for gear (bags and ammo
+-- included: UseContainerItem equips those too).
+function dt.Equippable(link)
+  local _, _, id = string.find(link or "", "item:(%d+)")
+  if not id then return false end
+  local ok, _, _, _, _, _, _, _, equipLoc = pcall(GetItemInfo, tonumber(id))
+  return ok and type(equipLoc) == "string" and equipLoc ~= "INVTYPE_NON_EQUIP"
+    and string.find(equipLoc, "^INVTYPE_") ~= nil
+end
+
+-- A carried poison a Rogue may apply. Not while Use means something else:
+-- at a merchant UseContainerItem would sell it.
+function dt.Poison(e)
+  local host = UnrealUI
+  if not (e and e.slot and not e.kind and not e.equipTo and e.bag >= 0) then return false end
+  if not (host and host.IsRogue and (host.poisonTest or host.IsRogue())) then return false end
+  if M.MerchantOpen() or dt.Transfers(e) or dt.Mails(e) or dt.Trades(e) then return false end
+  -- "/uui poisontest": any carried item stands in for a poison.
+  return host.poisonTest or host.IsPoisonItem(e.bag, e.slot)
+end
+
+-- Whether the hand's slot (16 main, 17 off) holds a weapon: a shield or a held
+-- item takes no poison. OffhandHasWeapon is documented as always false here.
+function dt.Armed(slot)
+  if UnrealUI and UnrealUI.poisonTest then return true end
+  local ok, link = M.CallGlobal("GetInventoryItemLink", "player", slot)
+  if not ok or type(link) ~= "string" or link == "" then return false end
+  local _, _, id = string.find(link, "item:(%d+)")
+  if not id then return true end
+  local known, _, _, _, _, _, _, _, equipLoc = pcall(GetItemInfo, tonumber(id))
+  return not (known and (equipLoc == "INVTYPE_SHIELD" or equipLoc == "INVTYPE_HOLDABLE"))
+end
+
+function dt.ArmLink(tip, link)
+  local _, _, payload = string.find(link or "", "(item:[%-%d:]+)")
+  return payload and pcall(tip.SetHyperlink, tip, payload)
+end
+
+function dt.Arm(tip, e)
+  if e.kind == "saved" then return dt.ArmLink(tip, e.item.l) end
+  -- The main bank pane: its item by link.
+  if e.bag == -1 then return dt.ArmLink(tip, dt.Link()) end
+  if dt.Vendor(e) then
+    local method = e.kind == "merchant" and tip.SetMerchantItem or tip.SetBuybackItem
+    return pcall(method, tip, e.index) or dt.ArmLink(tip, dt.Link())
+  end
+  if e.kind == "bag" then
+    return pcall(tip.SetInventoryItem, tip, "player", M.BagInventorySlot(e.bag))
+  end
+  if e.bag == bw.keyring then
+    local ok, id = M.CallGlobal("KeyRingButtonIDToInvSlotID", e.slot)
+    if ok and tonumber(id) then
+      return pcall(tip.SetInventoryItem, tip, "player", id)
+    end
+  end
+  return pcall(tip.SetBagItem, tip, e.bag, e.slot)
+end
+
+function dt.ReadLines(tip, e)
+  if not dt.Arm(tip, e) then return nil end
+  local ok, count = pcall(tip.NumLines, tip)
+  count = ok and tonumber(count) or 0
+  local lines = {}
+  local i
+  for i = 1, count do
+    local left = M.G(dt.scanner .. "TextLeft" .. i)
+    local text = M.TooltipRegionText(left)
+    if text then
+      local line = { text = text, color = { left:GetTextColor() } }
+      local right = M.G(dt.scanner .. "TextRight" .. i)
+      line.right = M.TooltipRegionText(right)
+      if line.right then line.rightColor = { right:GetTextColor() } end
+      table.insert(lines, line)
+    end
+  end
+  return lines
+end
+
+-- Effect lines ("Use:", "Equip:", "Chance on hit:") are green in game; the
+-- scanner reads them, and the name's quality colour, back as white.
+dt.effects = { "ITEM_SPELL_TRIGGER_ONUSE", "ITEM_SPELL_TRIGGER_ONEQUIP",
+               "ITEM_SPELL_TRIGGER_ONPROC" }
+dt.green = { 0.12, 1.00, 0.00 }
+
+function dt.IsEffect(text)
+  local i
+  for i = 1, table.getn(dt.effects) do
+    local prefix = M.G(dt.effects[i])
+    if type(prefix) == "string" and prefix ~= "" and
+       string.sub(text, 1, string.len(prefix)) == prefix then
+      return true
+    end
+  end
+  return false
+end
+
+function dt.Lines()
+  if dt.tip == nil then dt.tip = M.CreateScannerTooltip(dt.scanner) or false end
+  local lines = dt.tip and M.ScanWithTooltip(dt.tip, dt.ReadLines, dt.entry)
+  if type(lines) ~= "table" or table.getn(lines) == 0 then
+    lines = { { text = bw.ItemName(dt.Link()) or "?", color = { 1, 1, 1 } } }
+  end
+  if dt.Vendor(dt.entry) then
+    lines[1].color = dt.entry.color or lines[1].color
+  elseif dt.entry.slot then
+    local _, _, _, quality = M.ContainerSlotInfo(dt.entry.bag, dt.entry.slot)
+    if dt.entry.kind == "saved" then quality = dt.entry.item.q end
+    quality = tonumber(quality) or 1
+    lines[1].color = bw.quality[quality] or (quality == 0 and { 0.62, 0.62, 0.62 })
+                     or lines[1].color
+  end
+  local i
+  for i = 2, table.getn(lines) do
+    if dt.IsEffect(lines[i].text) then lines[i].color = dt.green end
+  end
+  return lines
+end
+
+-- ---------------------------------------------------------------------------
+-- Text
+-- ---------------------------------------------------------------------------
+function dt.Probe(size)
+  local probe = dt.probes[size]
+  if not probe then
+    probe = bw.Text(dt.panel, size, bw.light)
+    probe:SetPoint("TOPLEFT", dt.panel, "TOPLEFT", 0, 0)
+    probe:SetAlpha(0)
+    dt.probes[size] = probe
+  end
+  return probe
+end
+
+function dt.Measure(text, size)
+  local probe = dt.Probe(size)
+  probe:SetText(text)
+  return bw.TextWidth(probe)
+end
+
+-- The longest start of `text` that fits: for text without spaces (Chinese),
+-- cut between UTF-8 characters.
+function dt.Cut(text, width, size, measure)
+  measure = measure or dt.Measure
+  local cut, at = 0, 1
+  local length = string.len(text)
+  while at <= length do
+    local byte = string.byte(text, at)
+    local step = byte >= 240 and 4 or byte >= 224 and 3 or byte >= 192 and 2 or 1
+    if cut > 0 and measure(string.sub(text, 1, at + step - 1), size) > width then break end
+    cut = at + step - 1
+    at = at + step
+  end
+  return cut
+end
+
+-- `measure`: for a caller drawing outside this panel (gossip.lua).
+function dt.Wrap(text, width, size, measure)
+  measure = measure or dt.Measure
+  local rows = {}
+  local paragraph
+  for paragraph in dt.gmatch(text, "[^\n]+") do
+    local current
+    local word
+    for word in dt.gmatch(paragraph, "%S+") do
+      local candidate = current and (current .. " " .. word) or word
+      if current and measure(candidate, size) > width then
+        table.insert(rows, current)
+        candidate = word
+      end
+      while measure(candidate, size) > width do
+        local cut = dt.Cut(candidate, width, size, measure)
+        if cut <= 0 or cut >= string.len(candidate) then break end
+        table.insert(rows, string.sub(candidate, 1, cut))
+        candidate = string.sub(candidate, cut + 1)
+      end
+      current = candidate
+    end
+    if current then table.insert(rows, current) end
+  end
+  return rows
+end
+
+function dt.Label(pool, index, size)
+  local label = pool[index]
+  if not label then
+    label = bw.Text(dt.panel, size, bw.light)
+    pool[index] = label
+  end
+  label:ClearAllPoints()
+  label:Show()
+  return label
+end
+
+function dt.HideFrom(pool, first)
+  local i
+  for i = first, table.getn(pool) do pool[i]:Hide() end
+end
+
+-- ---------------------------------------------------------------------------
+-- Panel
+-- ---------------------------------------------------------------------------
+-- On the window's inner side.
+function dt.Anchor()
+  local panel, k = dt.panel, bw.k
+  if not panel then return end
+  panel:ClearAllPoints()
+  -- A bank item's panel lies over the docked bag, beside the bank.
+  if dt.Vendor(dt.entry) or dt.Banked(dt.entry) then
+    panel:SetPoint("TOPLEFT", bw.frame, "TOPLEFT", 22 * k, -112 * k)
+  elseif bw.Saved().left and not bw.docked then
+    panel:SetPoint("TOPLEFT", bw.frame, "TOPRIGHT", 10 * k, -112 * k)
+  else
+    panel:SetPoint("TOPRIGHT", bw.frame, "TOPLEFT", -22 * k, -112 * k)
+  end
+end
+
+-- Docked, the panel lies over the owner's window, so it goes above all of it:
+-- the merchant's filter and its list reach 22 levels over the docked bag.
+function dt.Raise()
+  bw.SetLevel(bw.frame:GetFrameLevel() + (bw.docked and 50 or 10), dt.panel, dt.use)
+end
+
+-- At a merchant the panel lies over a window full of items: that window is
+-- shaded behind it (the Inventory under a merchant row, the merchant window
+-- under a bag item), and a tap on the shade closes the panel.
+function dt.PaintShade()
+  local docked, merchant, bank, mail = bw.docked, M.merchant, M.bankWindow, M.mailWindow
+  local trade = M.tradeWindow
+  if not (dt.entry and dt.panel and docked and
+          ((merchant and docked.owner == merchant.frame) or
+           (bank and docked.owner == bank.frame) or
+           (mail and docked.owner == mail.frame) or
+           (trade and docked.owner == trade.frame))) then
+    if dt.veil then dt.veil:Hide() end
+    return
+  end
+  local k = bw.k
+  if not dt.veil then
+    dt.veil = CreateFrame("Button", nil, bw.frame)
+    dt.veil:EnableMouse(true)
+    dt.veil:SetScript("OnClick", function() dt.Close() end)
+    local dark = bw.Texture(dt.veil, "ARTWORK", "Interface\\BUTTONS\\WHITE8X8")
+    dark:SetVertexColor(0, 0, 0)
+    dark:SetAlpha(dt.shade)
+    dark:SetAllPoints(dt.veil)
+  end
+  local over = (dt.Vendor(dt.entry) or dt.Banked(dt.entry)) and bw.frame or docked.owner
+  local inset = dt.shadeInset * k
+  dt.veil:ClearAllPoints()
+  dt.veil:SetPoint("TOPLEFT", over, "TOPLEFT", inset, -inset)
+  dt.veil:SetPoint("BOTTOMRIGHT", over, "BOTTOMRIGHT", -inset, inset)
+  -- Over everything in either window, under the panel.
+  dt.veil:SetFrameLevel(dt.panel:GetFrameLevel() - 2)
+  dt.veil:Show()
+end
+
+-- The first tap on the panel's X can bring no click (user report 2026-12-04,
+-- cause not found), so the tap is also read from the cursor, which follows the
+-- finger (mobile.worldmap_tap_no_mouse_events): a jump onto the X that then
+-- holds still. A drag keeps moving and does not count.
+function dt.WatchClose()
+  local ok, x, y = pcall(GetCursorPosition)
+  if not ok or not x or not y then return end
+  local touch = dt.touch
+  if not touch then
+    dt.touch = { x = x, y = y, movedAt = 0 }
+    return
+  end
+  local now = GetTime()
+  if math.abs(x - touch.x) > 1 or math.abs(y - touch.y) > 1 then
+    touch.onClose = now - touch.movedAt >= 0.15 and dt.OverClose(x, y)
+    touch.x, touch.y, touch.movedAt = x, y, now
+  elseif touch.onClose and now - touch.movedAt >= 0.2 then
+    dt.Close()
+  end
+end
+
+function dt.OverClose(x, y)
+  local b = dt.closeButton
+  local scale = b:GetEffectiveScale()
+  local left, right, top, bottom = b:GetLeft(), b:GetRight(), b:GetTop(), b:GetBottom()
+  if not (scale and left and right and top and bottom) then return false end
+  return x >= left * scale and x <= right * scale and
+         y >= bottom * scale and y <= top * scale
+end
+
+function dt.Build()
+  if dt.panel then return end
+  local k = bw.k
+  local panel = CreateFrame("Frame", "UnrealUIMobileBagDetail", bw.frame)
+  dt.panel = panel
+  panel:Hide()
+  panel:EnableMouse(true)
+  panel:SetFrameLevel(bw.frame:GetFrameLevel() + 10)
+  panel:SetWidth(dt.width * k)
+  dt.Anchor()
+  bw.Frame(panel, bw.smallUnit)
+  dt.closeButton = bw.CloseButton(panel, 42, function() dt.Close() end)
+  panel:SetScript("OnUpdate", dt.WatchClose)
+
+  local face = bw.Texture(panel, "BORDER", bw.art .. "ItemSlot", dt.icon)
+  face:SetPoint("TOPLEFT", panel, "TOPLEFT", dt.pad * k, -dt.pad * k)
+  dt.art = panel:CreateTexture(nil, "ARTWORK")
+  dt.art:SetTexCoord(0.06, 0.94, 0.06, 0.94)
+  dt.art:SetPoint("TOPLEFT", face, "TOPLEFT", 5 * k, -5 * k)
+  dt.art:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -5 * k, 5 * k)
+
+  dt.rule = bw.Art(panel, "BORDER", "Description_Divider")
+  dt.rule:SetHeight(12 * k)
+  dt.vendor = bw.Text(panel, dt.lineSize, bw.dim)
+  dt.money = bw.Money(panel, dt.lineSize)
+
+  local half = math.floor((dt.width - dt.pad * 2 - 12) / 2)
+  local function Action(key, icon, onClick)
+    return bw.Button(panel, half, dt.buttonHeight, M.L(key), icon, onClick)
+  end
+  dt.half = half
+  dt.use = Action("BAGS_DETAIL_USE", "Use", dt.Use)
+  dt.link = Action("BAGS_DETAIL_LINK", "Link", dt.Chat)
+  dt.move = Action("BAGS_DETAIL_MOVE", "Move", dt.Move)
+  dt.favorite = Action("BAGS_DETAIL_FAVORITE", "Star", dt.Favorite)
+  -- A Rogue's poisons only.
+  dt.mainHand = Action("BAGS_DETAIL_MAIN_HAND", "Use", function() dt.Apply(16) end)
+  dt.offHand = Action("BAGS_DETAIL_OFF_HAND", "Use", function() dt.Apply(17) end)
+  -- Merchant rows only: the merchant window's own Buy, with its quantity.
+  dt.buy = Action("MERCHANT_BUY", "Coins", function() M.merchant.Buy() end)
+  dt.buy.icon:SetTexture(M.merchant.icons.coins)
+  local paint = dt.buy.Paint
+  function dt.buy.Paint()
+    paint()
+    -- Gold while pressed.
+    M.merchant.Ink(dt.buy, M.merchant.icons.coins, dt.buy.on and dt.buy.down)
+  end
+  dt.MerchantLabel(dt.use)
+  dt.MerchantLabel(dt.link)
+  dt.MerchantLabel(dt.move)
+  dt.MerchantLabel(dt.favorite)
+  dt.MerchantLabel(dt.buy)
+  dt.MerchantLabel(dt.mainHand)
+  dt.MerchantLabel(dt.offHand)
+end
+
+-- At a merchant a pressed (gold) button takes the merchant's label style.
+function dt.MerchantLabel(b)
+  local paint = b.Paint
+  function b.Paint()
+    paint()
+    local merchant, docked = M.merchant, bw.docked
+    if not (merchant and merchant.frame) then return end
+    local gold = b.on and b.down and docked and docked.owner == merchant.frame
+    merchant.Label(b.label, gold, b.on and bw.light or bw.off)
+  end
+end
+
+function dt.Layout(lines)
+  local k, pad = bw.k, dt.pad
+  local panel = dt.panel
+  local inner = dt.width - pad * 2
+  local function Color(label, c) label:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1) end
+
+  local nameLeft = pad + dt.icon + 14
+  local names = dt.Wrap(lines[1].text, (dt.width - nameLeft - pad - 34) * k, dt.nameSize)
+  local count = table.getn(names)
+  local top = pad + math.max(0, (dt.icon - count * dt.nameLine) / 2)
+  local i, n
+  for i = 1, count do
+    local label = dt.Label(dt.names, i, dt.nameSize)
+    label:SetPoint("TOPLEFT", panel, "TOPLEFT", nameLeft * k,
+                   -(top + (i - 1) * dt.nameLine) * k)
+    label:SetText(names[i])
+    Color(label, lines[1].color)
+  end
+  dt.HideFrom(dt.names, count + 1)
+  local y = pad + math.max(dt.icon, count * dt.nameLine) + 12
+
+  -- What the price row and the buttons below need is kept free.
+  local vendorRow = dt.Vendor(dt.entry)
+  local lineCount = vendorRow and 1 or dt.poisonRow and 3 or 2
+  local buttons = lineCount * dt.buttonHeight + (lineCount - 1) * 12
+  local room = bw.height - 112 - y - (44 + buttons + pad + 24)
+  local maxRows = math.max(3, math.floor(room / dt.lineHeight))
+  local row, rights = 0, 0
+  for i = 2, table.getn(lines) do
+    local line = lines[i]
+    if row >= maxRows then break end
+    local rightWidth = 0
+    if line.right then
+      rights = rights + 1
+      local right = dt.Label(dt.rights, rights, dt.lineSize)
+      right:SetText(line.right)
+      Color(right, line.rightColor)
+      right:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -pad * k, -(y + row * dt.lineHeight) * k)
+      rightWidth = bw.TextWidth(right) + 10 * k
+    end
+    local wrapped = dt.Wrap(line.text, inner * k - rightWidth, dt.lineSize)
+    for n = 1, table.getn(wrapped) do
+      if row >= maxRows then break end
+      row = row + 1
+      local label = dt.Label(dt.rows, row, dt.lineSize)
+      label:SetPoint("TOPLEFT", panel, "TOPLEFT", pad * k,
+                     -(y + (row - 1) * dt.lineHeight) * k)
+      label:SetText(wrapped[n])
+      Color(label, line.color)
+    end
+  end
+  dt.HideFrom(dt.rows, row + 1)
+  dt.HideFrom(dt.rights, rights + 1)
+  y = y + row * dt.lineHeight + 8
+
+  dt.rule:ClearAllPoints()
+  dt.rule:SetPoint("TOPLEFT", panel, "TOPLEFT", (pad - 8) * k, -y * k)
+  dt.rule:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -(pad - 8) * k, -y * k)
+  y = y + 34
+
+  local sell = M.ItemSellPrice(dt.Link())
+  dt.vendor:ClearAllPoints()
+  dt.vendor:SetPoint("LEFT", panel, "TOPLEFT", pad * k, -y * k)
+  dt.vendor:SetText(M.L(sell and "BAGS_DETAIL_VENDOR" or "BAGS_DETAIL_NO_VENDOR"))
+  if sell then
+    local e = dt.entry
+    local stack = 1
+    if vendorRow then
+      stack = math.max(1, tonumber(e.stack) or 1)
+    elseif e.kind == "saved" then
+      stack = math.max(1, tonumber(e.item.c) or 1)
+    elseif e.slot then
+      local _, held = M.ContainerSlotInfo(e.bag, e.slot)
+      stack = math.max(1, tonumber(held) or 1)
+    end
+    dt.money.Set(sell * stack, "LEFT", panel, "TOPLEFT",
+                 pad * k + bw.TextWidth(dt.vendor) + 12 * k, -y * k, true)
+  else
+    dt.money.Hide()
+  end
+  y = y + 28
+
+  local function Put(button, column, line)
+    button:ClearAllPoints()
+    button:SetPoint("TOPLEFT", panel, "TOPLEFT", (pad + column * (dt.half + 12)) * k,
+                    -(y + line * (dt.buttonHeight + 12)) * k)
+  end
+  local own = { dt.use, dt.move, dt.favorite }
+  for i = 1, table.getn(own) do
+    if vendorRow then own[i]:Hide() else own[i]:Show() end
+  end
+  local first = 0
+  if dt.poisonRow then
+    first = 1
+    dt.mainHand:Show()
+    dt.offHand:Show()
+    Put(dt.mainHand, 0, 0)
+    Put(dt.offHand, 1, 0)
+  else
+    dt.mainHand:Hide()
+    dt.offHand:Hide()
+  end
+  if vendorRow then
+    dt.buy:Show()
+    dt.buy.SetText(M.L(dt.entry.kind == "buyback" and "MERCHANT_BUY_BACK" or "MERCHANT_BUY"))
+    dt.PaintBuy()
+    Put(dt.buy, 0, 0)
+    Put(dt.link, 1, 0)
+  else
+    dt.buy:Hide()
+    Put(dt.use, 0, first)
+    Put(dt.link, 1, first)
+    Put(dt.move, 0, first + 1)
+    Put(dt.favorite, 1, first + 1)
+  end
+  panel:SetHeight((y + buttons + pad) * k)
+end
+
+-- Redraws from the slot; closes when the item has left it. The text is read
+-- again only when the item, its count, its mark or the vendor changed.
+function dt.Refresh()
+  local e = dt.entry
+  if not e then return end
+  local texture, held
+  if dt.Vendor(e) then
+    local ok, _, icon, _, fourth, fifth = M.CallGlobal(e.kind == "merchant"
+      and "GetMerchantItemInfo" or "GetBuybackItemInfo", e.index)
+    texture = ok and type(icon) == "string" and icon ~= "" and icon or nil
+    -- The stack count: fourth for a vendor item, fifth for a buyback slot.
+    if e.kind == "buyback" then held = fifth else held = fourth end
+    e.stack = held
+  elseif e.kind == "saved" then
+    texture, held = bw.bank.Icon(e.item), e.item.c
+  elseif e.kind == "bag" then
+    local ok, icon = M.CallGlobal("GetInventoryItemTexture", "player",
+                                  M.BagInventorySlot(e.bag))
+    texture = ok and type(icon) == "string" and icon ~= "" and icon or nil
+  else
+    texture, held = M.ContainerSlotInfo(e.bag, e.slot)
+  end
+  local link = dt.Link()
+  if not texture or (dt.shownTexture and (dt.shownTexture ~= texture or dt.shownLink ~= link)) then
+    dt.Close()
+    return
+  end
+  local favorite = link and M.IsFavoriteLink(link)
+  local vendor = M.MerchantOpen()
+  local equip = e.slot and e.kind ~= "saved" and dt.Equippable(link)
+  local transfer = dt.Transfers(e)
+  local mails = dt.Mails(e)
+  local trades = dt.Trades(e)
+  local poison = dt.Poison(e)
+  local mainHand = poison and dt.Armed(16)
+  local offHand = poison and dt.Armed(17)
+  local state = tostring(held) .. tostring(favorite) .. tostring(vendor) .. tostring(equip)
+                .. tostring(transfer) .. tostring(mails) .. tostring(trades)
+                .. tostring(poison) .. tostring(mainHand) .. tostring(offHand)
+  if dt.shownTexture and dt.state == state then return end
+  dt.state = state
+  dt.shownTexture, dt.shownLink = texture, link
+
+  dt.art:SetTexture(texture)
+  local item = e.slot and e.kind ~= "saved"
+  -- An equipped bag's first button takes it off.
+  local removable = e.kind == "bag" and e.bag > 0
+  dt.use.SetText(M.L(removable and "BAGS_REMOVE"
+    or transfer and (dt.Banked(e) and "BANK_WITHDRAW" or "BANK_DEPOSIT")
+    or mails and "MAILBOX_ATTACH"
+    or trades and "TRADE_OFFER"
+    or vendor and not e.equipTo and "BAGS_FAVORITE_SELL_ACCEPT"
+    or equip and "BAGS_DETAIL_EQUIP" or "BAGS_DETAIL_USE"))
+  dt.use.SetOn(item or removable)
+  dt.link.SetOn(link)
+  dt.move.SetOn(e.kind ~= "saved")
+  dt.favorite.SetText(M.L(favorite and "BAGS_DETAIL_UNFAVORITE" or "BAGS_DETAIL_FAVORITE"))
+  dt.favorite.SetOn(item and e.bag >= 0 and not dt.Banked(e) and link)
+  dt.poisonRow = poison
+  dt.mainHand.SetOn(mainHand)
+  dt.offHand.SetOn(offHand)
+  local lines = dt.Lines()
+  dt.Layout(lines)
+  dt.Compare(link, lines)
+end
+
+-- What is worn in its place (compare.lua), on the panel's side away from the
+-- bag window.
+function dt.Compare(link, lines)
+  local cp = M.compare and M.compare.panel
+  if not cp then return end
+  cp.Show(dt.panel, link, lines, bw.Saved().left and not bw.docked
+          and not dt.Vendor(dt.entry) and not dt.Banked(dt.entry))
+end
+
+function dt.Close()
+  if dt.panel then dt.panel:Hide() end
+  if dt.veil then dt.veil:Hide() end
+  if not dt.entry then return end
+  dt.entry, dt.shownTexture, dt.shownLink, dt.state = nil, nil, nil, nil
+  bw.PaintMark()
+end
+
+function dt.Open(entry)
+  dt.Build()
+  dt.entry = entry
+  dt.shownTexture, dt.shownLink, dt.state = nil, nil, nil
+  dt.touch = nil -- the cursor still lies on the tapped item
+  dt.Anchor()
+  dt.Refresh()
+  if dt.entry then
+    dt.Raise()
+    dt.panel:Show()
+  end
+  dt.PaintShade()
+  bw.PaintMark()
+end
+
+function dt.Toggle(entry)
+  local old = dt.entry
+  if old and old.kind == entry.kind and old.bag == entry.bag and old.slot == entry.slot then
+    dt.Close()
+    return
+  end
+  dt.Open({ kind = entry.kind, bag = entry.bag, slot = entry.slot, item = entry.item,
+            equipTo = entry.equipTo })
+end
+
+-- `kind`: "merchant" or "buyback". Only while the bag is docked and shown.
+function dt.ShowVendor(kind, index, color)
+  if not bw.docked or not bw.frame:IsShown() then return end
+  bw.CloseMenu()
+  dt.Open({ kind = kind, index = index, color = color })
+end
+
+function dt.ShowsVendor(kind, index)
+  local e = dt.entry
+  return e and e.kind == kind and e.index == index and true or false
+end
+
+-- On while the merchant window's own Buy is.
+function dt.PaintBuy()
+  if dt.buy and dt.Vendor(dt.entry) then dt.buy.SetOn(M.merchant.CanBuy()) end
+end
+
+function dt.CloseVendor()
+  if dt.Vendor(dt.entry) then dt.Close() end
+end
+
+-- ---------------------------------------------------------------------------
+-- Actions
+-- ---------------------------------------------------------------------------
+function dt.Use()
+  local e, link = dt.entry, dt.Link()
+  if e and e.kind == "bag" then
+    bw.RemoveBag(e.bag)
+    return
+  end
+  if not e or not e.slot or e.kind then return end
+  -- Listed under an empty bag slot: equip it there.
+  if e.equipTo then
+    dt.Close()
+    bw.EquipBag(e, e.equipTo)
+    return
+  end
+  if dt.Transfers(e) then
+    dt.Close()
+    M.bankWindow.Transfer(e)
+    return
+  end
+  if dt.Mails(e) then
+    dt.Close()
+    M.mailWindow.Attach(e)
+    return
+  end
+  if dt.Trades(e) then
+    dt.Close()
+    M.tradeWindow.Offer(e)
+    return
+  end
+  local function Run()
+    -- The slot may have changed while the question was open.
+    if M.ContainerSlotLink(e.bag, e.slot) == link then
+      pcall(UseContainerItem, e.bag, e.slot)
+    end
+  end
+  if M.MerchantOpen() and link and M.IsFavoriteLink(link) then
+    bw.Confirm("UNREALUI_MOBILE_FAVORITE", M.L("BAGS_FAVORITE_SELL_CONFIRM"),
+               M.L("BAGS_FAVORITE_SELL_ACCEPT"), Run)
+    return
+  end
+  Run()
+end
+
+function dt.Apply(inventorySlot)
+  local e, link = dt.entry, dt.Link()
+  -- Checked again: the slot or an open window may have changed since drawing.
+  if not link or not dt.Poison(e) or M.ContainerSlotLink(e.bag, e.slot) ~= link then return end
+  local host = UnrealUI
+  if host.CursorBusy() then return end
+  -- Closed first, so the cast and a "replace enchant" question are in view.
+  dt.Close()
+  if host.poisonTest then
+    host.Print("poison test: " .. link .. " would go on the " ..
+               (inventorySlot == 16 and "main hand" or "off hand") .. "; nothing used")
+    return
+  end
+  host.ApplyPoison(e.bag, e.slot, inventorySlot)
+end
+
+function dt.Chat()
+  local link = dt.Link()
+  if not link then return end
+  local edit = M.G("ChatFrameEditBox")
+  local shown = false
+  if edit then
+    local ok, visible = pcall(edit.IsVisible, edit)
+    shown = ok and visible and true or false
+  end
+  if shown and pcall(edit.Insert, edit, link) then return end
+  if M.CallGlobal("ChatFrame_OpenChat", link) then return end
+  M.Print(M.L("BAGS_DETAIL_LINK_NO_CHAT"))
+end
+
+function dt.Move()
+  local e = dt.entry
+  if not e or e.kind == "saved" then return end
+  dt.Close()
+  bw.StartMove(e)
+end
+
+function dt.Favorite()
+  local link = dt.Link()
+  if not link then return end
+  M.ToggleFavoriteLink(link)
+  bw.Refresh()
+end

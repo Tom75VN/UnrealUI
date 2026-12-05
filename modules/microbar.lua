@@ -58,6 +58,7 @@
 -- scale and size, so turning it off returns the stock micro menu to where the
 -- client originally put it.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -1113,6 +1114,12 @@ function size.FitAnchor()
   end
   if width < MIN_WIDTH then width = MIN_WIDTH end
   anchor:SetWidth(width)
+
+  -- RegisterMover clamped the stored point while the box was still MIN_WIDTH
+  -- wide. A placement saved at a lower UI scale therefore passed the clamp and
+  -- the full row then grew off the screen, so it is clamped again at the real
+  -- size. The stored position itself is not rewritten.
+  U.ReapplyMoverPosition(anchor)
 end
 
 -- The slider's live preview: each installed button's size (the Retail row

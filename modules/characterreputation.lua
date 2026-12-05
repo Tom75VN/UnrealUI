@@ -32,6 +32,7 @@
 --
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

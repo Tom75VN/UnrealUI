@@ -42,7 +42,8 @@
 -- A 0 sell value means unsellable and a 0 buy value means no vendor stocks it;
 -- both are read as "no price" rather than as free.
 
-local U = UnrealUI
+if not (UnrealUI or UnrealUIMobile) then return end -- shared with mobile/bags.lua
+local U = UnrealUIMobile or UnrealUI
 
 U.priceData = {
   [25]="7,35", [35]="9,47", [36]="7,38", [37]="7,38", [38]="1,1", [39]="1,5",

@@ -33,6 +33,7 @@
 --     relies on (BANKFRAME_OPENED / _CLOSED, PLAYERBANKSLOTS_CHANGED,
 --     PLAYERBANKBAGSLOTS_CHANGED, BAG_UPDATE).
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

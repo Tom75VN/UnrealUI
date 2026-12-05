@@ -53,6 +53,7 @@
 -- MinimalScrollBar -- the bar Forever's SettingsList itself uses -- borrowed
 -- from the shared Modern WoW component rather than drawn a second time.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local gs = U.gameSettings

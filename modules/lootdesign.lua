@@ -50,6 +50,7 @@
 -- when the window first opens (rules/unreal-ui.md, native widget ownership).
 --
 -- Local budget: one table, per rules/unreal-ui.md.
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local lw = { built = false, failed = false, rows = {}, hooked = false }
@@ -757,9 +758,24 @@ end
 -- ---------------------------------------------------------------------------
 lw.POSITION_ID = "loot.window"
 
+-- StartMoving marks LootFrame user-placed, and the client then saves it (point
+-- and a climbing FrameLevel) into the character's layout-cache.txt on logout.
+-- Restored next login, that copy fights the stored point here and leaves the
+-- drawn window and its click rect apart (player report, 2026-12-03). Clearing
+-- the flag after every drag, and on every open, keeps the client out of it and
+-- drops an entry an older build already left (modules/bags.lua does the same).
+function lw.ForgetClientPlacement(frame)
+  if frame then pcall(frame.SetUserPlaced, frame, false) end
+end
+
 function lw.ApplyPosition(frame)
   local saved = U.GetPosition(lw.POSITION_ID)
   if not saved then return end
+  if not saved.pinned and U.PinStoredPosition(lw.POSITION_ID, frame) then
+    saved = U.GetPosition(lw.POSITION_ID)
+  end
+  -- Stored at another UI scale, it can be past the screen edge now.
+  saved = U.ClampPositionToScreen(frame, saved)
   if not U.ApplyFramePoint(frame, saved) then
     U.Debug("loot: failed to apply stored position")
   end
@@ -781,6 +797,7 @@ function lw.StopDrag()
   local frame = U.G("LootFrame")
   if not frame then return end
   pcall(frame.StopMovingOrSizing, frame)
+  lw.ForgetClientPlacement(frame)
   -- Edge-derived, not GetPoint offsets (U.GetFramePlacement explains why).
   local placed = U.GetFramePlacement(frame)
   if not placed then
@@ -789,6 +806,7 @@ function lw.StopDrag()
   end
   U.SavePosition(lw.POSITION_ID, placed.point, placed.relativePoint,
                  placed.x, placed.y)
+  U.PinStoredPosition(lw.POSITION_ID, frame)
 end
 
 function lw.BuildDragHandle(chrome)
@@ -1006,6 +1024,8 @@ function lw.ResetAlpha()
 end
 
 function U.ModernWowLootOpened()
+  -- Ungated: a window moved under one theme still carries the flag in another.
+  lw.ForgetClientPlacement(U.G("LootFrame"))
   if not lw.AnimWanted() then return end
   lw.shown = {}
   lw.hiddenRows = {}

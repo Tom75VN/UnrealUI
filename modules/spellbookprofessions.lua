@@ -43,6 +43,7 @@
 --
 -- Local budget: one table, per rules/unreal-ui.md.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

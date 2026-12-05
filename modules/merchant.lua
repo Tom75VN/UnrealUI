@@ -10,6 +10,7 @@
 -- client; every access is G()+pcall guarded so a wrong name leaves that element
 -- untouched rather than erroring.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local MER = U.RegisterModule("merchant")

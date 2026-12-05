@@ -45,6 +45,7 @@
 -- melee reach, so the melee lanes appear slightly before the first swing can
 -- land rather than lingering while the player runs in.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -73,6 +74,7 @@ local DUAL_WIELD_HEIGHT_BONUS = 2
 local MOVER_ID = "swingbar"
 local MOVER_CONTENT_WIDTH = 200
 local MOVER_SLIDER_WIDTH = 150
+local MOVER_ENABLE_PITCH = 26
 local STATE_INTERVAL = 0.08
 local EQUIPMENT_INTERVAL = 0.5
 local RANGE_INTERVAL = 0.15
@@ -952,10 +954,23 @@ function U.ApplySwingBar()
 end
 
 -- The contextual panel the mover shows when this bar's handle is selected
--- (core/moverpanel.lua). One control: how wide a lane is drawn.
+-- (core/moverpanel.lua): Enable, then how wide and tall a lane is drawn.
+-- Enable is the same switch as edit mode's element list (core/mover.lua), so
+-- unticking it removes the handle and the bar is ticked back on from that list.
 local function BuildMoverPanel(frame, contentTop)
   local pad = U.MoverPanelPad()
   local widgets = {}
+
+  local enable = U.CreateCheckbox(frame, {
+    name = "UnrealUISwingBarMoverEnable",
+    text = U.L("COMMON_ENABLE"),
+    textWidth = MOVER_CONTENT_WIDTH,
+    value = U.MoverGroupEnabled(MOVER_ID),
+    onChange = function(value) U.SetMoverGroupEnabled(MOVER_ID, value) end,
+  })
+  enable.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop)
+  table.insert(widgets, enable)
+  local sliderTop = contentTop - MOVER_ENABLE_PITCH
 
   local min, max, step = U.SwingBarWidthLimits()
   local width = U.CreateSlider(frame, {
@@ -973,7 +988,7 @@ local function BuildMoverPanel(frame, contentTop)
     onInput = function(value) U.PreviewSwingBarWidth(value) end,
     onChange = function(value) U.SetSwingBarWidth(value) end,
   })
-  width.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop)
+  width.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, sliderTop)
   table.insert(widgets, width)
 
   min, max, step = U.SwingBarHeightLimits()
@@ -992,10 +1007,11 @@ local function BuildMoverPanel(frame, contentTop)
     onInput = function(value) U.PreviewSwingBarHeight(value) end,
     onChange = function(value) U.SetSwingBarHeight(value) end,
   })
-  height.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop - 58)
+  height.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, sliderTop - 58)
   table.insert(widgets, height)
 
   local function Refresh()
+    enable.SetValue(U.MoverGroupEnabled(MOVER_ID))
     width.SetValue(U.GetSwingBarWidth())
     height.SetValue(U.GetSwingBarHeight())
   end
@@ -1009,7 +1025,7 @@ function SB:OnInit()
     U.RegisterMoverPanel(MOVER_ID, {
       name = "UnrealUISwingBarMoverSettings",
       width = MOVER_CONTENT_WIDTH + U.MoverPanelPad() * 2,
-      height = 162,
+      height = 162 + MOVER_ENABLE_PITCH,
       build = BuildMoverPanel,
       title = function() return U.L("MOVER_LABEL_SWING_BAR") end,
       preferVertical = true,

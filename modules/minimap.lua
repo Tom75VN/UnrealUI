@@ -23,6 +23,7 @@
 -- dragging it slides it around the edge, and only its angle is stored, so it
 -- follows the map wherever the cluster is moved or scaled.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

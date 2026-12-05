@@ -8,6 +8,7 @@
 -- amelioration / affaiblissement for buff / debuff, raccourci for keybind,
 -- minicarte, incantation, familier.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 UnrealUI.RegisterLocale("frFR", {
 
 -- Startup chat line, printed once the modules are enabled.
@@ -54,6 +55,7 @@ LOADING_FPS_DEPENDENT     = "La duree depend des FPS. Retire dans une future mis
 MOVER_TITLE               = "Editer l'interface",
 MOVER_HINT_MAGNET         = "|cfff5ae0aPres d'un autre element|r : aimantation",
 MOVER_HINT_ARROWS         = "|cfff5ae0aCliquez un cadre|r : les fleches le deplacent d'1 px",
+MOVER_HINT_TOUCH          = "|cfff5ae0aTouchez un cadre|r pour ses options, glissez pour le deplacer",
 MOVER_GRID                = "Afficher la grille d'alignement",
 MOVER_MAGNET              = "Aimantation des elements (sans chevauchement)",
 MOVER_GROUP               = "Deplacer ensemble les ancres qui se touchent",
@@ -158,6 +160,7 @@ SETTINGS_THEME_STYLE      = "Style du theme",
 SETTINGS_THEME_CHANGED    = "Theme modifie",
 SETTINGS_THEME_RELOAD     = "Tapez /reload pour appliquer le theme %s.",
 SETTINGS_THEME_HINT       = "Classic WoW restaure l'interface native d'origine apres un rechargement, en conservant les entrees UnrealUI et Raccourcis rapides dans le menu du jeu. Modern WoW est encore en developpement.",
+SETTINGS_THEME_HINT_MOBILE = "Change l'apparence des cadres d'unite, du groupe et des barres de nom. Tapez /reload pour appliquer.",
 SETTINGS_FONT             = "Police",
 SETTINGS_FONT_DEFAULT     = "Police par defaut",
 SETTINGS_FONT_HINT        = "La police du texte propre a UnrealUI. Police par defaut conserve celle du client.",
@@ -877,6 +880,8 @@ TA_ROLE_TANK             = "Tank",
 TA_ROLE_HEALER           = "Soins",
 TA_ROLE_HYBRID           = "Hybride",
 TA_LEGEND                = "|cffffd119Or|r : maintenant / |cffffffffBlanc|r : apres / |cffff3838Rouge|r : hors config.",
+TA_SHOW_ADVICE           = "Afficher les conseils",
+TA_ADVICE_OFF            = "Conseils desactives : aucun talent n'est marque.",
 TA_STATUS_NEXT           = "Prochain : %s (%d/%d)",
 TA_STATUS_COMPLETE       = "Cette configuration est terminee.",
 TA_STATUS_EARN_POINT     = "Niveau %d : %d points restent. Gagnez un point de talent.",
@@ -992,6 +997,7 @@ CMD_PROFILE_CREATED       = "profil |cffffff00%s|r cree et selectionne - |cfffff
 -- Quest Log count boxes (modern-wow theme).
 QUESTLOG_COUNT            = "Quetes : |cffffffff%d/%d|r",
 QUESTLOG_COMPLETED        = "Terminees : |cffffffff%d/%d|r",
+QUESTLOG_LEVEL            = "Niveau %s",
 MERCHANT_PAGE_COUNT       = "Page %d sur %d",
 
 -- Panneau de statistiques du personnage (modern-wow).
@@ -1094,5 +1100,8 @@ SUPPORT_POPUP_MESSAGE     = "Donnez un like a cet addon depuis le launcher",
 SUPPORT_POPUP_THANKS      = "MERCI POUR VOTRE SOUTIEN !",
 SUPPORT_POPUP_ALREADY_LIKED = "J'ai deja mis un like",
 SUPPORT_POPUP_WILL_LIKE   = "OK, je mets un like",
+
+GAMEPAD_NOTICE            = "La prise en charge des manettes est encore en developpement.\nElle arrivera dans la prochaine version d'UnrealUI.",
+GAMEPAD_NOTICE_STOP       = "Deconnectez la manette pour arreter ce message.",
 
 })

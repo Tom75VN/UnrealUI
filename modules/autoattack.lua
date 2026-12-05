@@ -97,6 +97,9 @@
 -- range watch is otherwise only armed by a target change, which is why an
 -- Auto Shot begun by hand used to have nothing following it at all.
 
+-- Mobile runs only the shared attack-state reads the swing bar needs; nothing
+-- there ever starts or stops an attack (see AA:OnEnable).
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local AA = U.RegisterModule("autoattack")
@@ -819,7 +822,29 @@ function AA:OnInit()
   config = U.ModuleConfig("autoattack", { enabled = false })
 end
 
+-- Mobile: keeps U.IsAutoAttacking current for the swing bar. The auto-attack
+-- feature itself stays off whatever the shared profile says.
+local function EnableMobileAttackState()
+  U.RegisterEvent("PLAYER_ENTER_COMBAT", function()
+    attacking = true
+    attackConfirmed = true
+    attackStartedAt = Now() or 0
+  end)
+  U.RegisterEvent("PLAYER_LEAVE_COMBAT", function()
+    attacking = false
+    attackConfirmed = false
+  end)
+  U.RegisterEvent("ACTIONBAR_SLOT_CHANGED", ForgetAttackSlot)
+  U.RegisterEvent("ACTIONBAR_PAGE_CHANGED", ForgetAttackSlot)
+  U.RegisterEvent("UPDATE_BONUS_ACTIONBAR", ForgetAttackSlot)
+  U.RegisterEvent("PLAYER_ENTERING_WORLD", ForgetAttackSlot)
+end
+
 function AA:OnEnable()
+  if U.mobile then
+    EnableMobileAttackState()
+    return
+  end
   if not config then
     config = U.ModuleConfig("autoattack", { enabled = false })
   end

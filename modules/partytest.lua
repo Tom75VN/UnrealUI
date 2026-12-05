@@ -30,6 +30,7 @@
 -- Members are rolled at random on every run, like /uui raid test, and use
 -- stock 1.12 Interface\Icons paths.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local PT = {

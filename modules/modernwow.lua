@@ -35,6 +35,7 @@
 -- fails to load past 200 of them
 -- (knowledge.json / lua.top_level_local_limit_silent_file_failure).
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local MW = U.RegisterModule("modernwow")
@@ -644,9 +645,12 @@ end
 -- aspect at the new height; only the middle stretches. `height` is the height
 -- the caller is giving the owner, for an anchored owner that cannot report it
 -- yet; without it the owner's own height is read. `gold` selects the
--- gold-rimmed atlas; it is fixed by the owner's first call.
-function U.ModernWowRedButtonFace(owner, height, gold)
-  if not mw.MediaAllowed() or not owner then return false end
+-- gold-rimmed atlas; it is fixed by the owner's first call. `force` draws it
+-- under any theme, as U.ModernWowMetalFrame's does: the mobile game menu
+-- (modules/gamemenu.lua) is Modern WoW whatever the desktop profile picked.
+function U.ModernWowRedButtonFace(owner, height, gold, force)
+  if not force and not mw.MediaAllowed() then return false end
+  if not owner then return false end
 
   local token = M.modernWow.button128Red
   local path = M.modernWow.texture.button128Red
@@ -1358,6 +1362,10 @@ function mw.PlaceBar(box, frame, s, x, y, w, h, fillInset)
     bar:SetHeight(h - insetTop - insetBottom)
     bar:ClearAllPoints()
     bar:SetPoint("TOPLEFT", box, "TOPLEFT", 0, -insetTop)
+    box.uuiModernWowBarGeometry = {
+      x = x, top = y + insetTop, width = w,
+      height = h - insetTop - insetBottom,
+    }
 
     -- U.CreateStatusBar gives every bar its own dark BACKGROUND texture for the
     -- depleted portion. The source art already draws that recess, so leaving
@@ -2166,6 +2174,11 @@ function mw.ApplyPowerTextSize(frame, explicitSize)
   local size = mw.PowerTextSize()
   if size <= 0 then size = tonumber(explicitSize) or 0 end
   if size <= 0 or not frame or not frame.power then return end
+  frame.uuiAuthoredPowerTextSize = size
+  -- A "Power text" size chosen in the Unit Frames settings wins
+  -- (modules/unitframes.lua UF.powerText.ApplySize).
+  if type(U.GetUnitFrameTextSize) == "function" and
+     U.GetUnitFrameTextSize("power") > 0 then return end
 
   local labels = { frame.power.leftLabel, frame.power.rightLabel }
   local i
@@ -2444,6 +2457,48 @@ function mw.RefreshClassification()
   mw.ApplyTargetTier(frame, ok and type(tier) == "string" and tier or nil)
 end
 
+-- `player` is the frame to match; the live player frame when absent (the
+-- settings preview passes its own).
+function mw.AlignMobileTargetBars(frame, player)
+  if not U.mobile or not frame.spec or frame.spec.id ~= "target" then return end
+  player = player or U.GetUnitFrame("player")
+  local ph = player and player.health and player.health.uuiModernWowBarGeometry
+  local pp = player and player.power and player.power.uuiModernWowBarGeometry
+  local th = frame.health and frame.health.uuiModernWowBarGeometry
+  local tp = frame.power and frame.power.uuiModernWowBarGeometry
+  if not ph or not pp or not th or not tp then return end
+  local playerScale = mw.Dimension(player, "GetEffectiveScale")
+  local targetScale = mw.Dimension(frame, "GetEffectiveScale")
+  if playerScale <= 0 or targetScale <= 0 then return end
+  local ratio = playerScale / targetScale
+  mw.PlaceBar(frame.health, frame, 1, th.x, th.top, th.width,
+              ph.height * ratio)
+  mw.PlaceBar(frame.power, frame, 1, tp.x,
+              th.top + (pp.top - ph.top) * ratio, tp.width,
+              pp.height * ratio)
+end
+
+-- The settings preview's frames (modules/unitframes.lua
+-- U.DrawUnitFramePreview), dressed as mw.BuildUnitFrames dresses the live
+-- ones of the same id. `player` is the preview's own player frame, which
+-- the target's bars line up with on mobile.
+function U.ModernWowDressUnitFrame(frame, player)
+  if not frame or not frame.spec then return end
+  local i
+  for i = 1, table.getn(mw.units) do
+    local entry = mw.units[i]
+    if entry.id == frame.spec.id and mw.UnitModuleEnabled(entry.id) then
+      mw.BuildHousing(frame, entry)
+      mw.ApplyPowerFill(frame, entry)
+      if player then mw.AlignMobileTargetBars(frame, player) end
+      if entry.powerTextSize then
+        mw.ApplyPowerTextSize(frame, entry.powerTextSize)
+      end
+      return
+    end
+  end
+end
+
 function mw.BuildUnitFrames()
   if type(U.GetUnitFrame) ~= "function" then return end
 
@@ -2454,6 +2509,10 @@ function mw.BuildUnitFrames()
     if frame then
       mw.BuildHousing(frame, entry)
       mw.ApplyPowerFill(frame, entry)
+      mw.AlignMobileTargetBars(frame)
+      if U.mobile and U.ApplyMobileUnitFramePosition then
+        U.ApplyMobileUnitFramePosition(frame)
+      end
       if entry.powerTextSize then
         mw.ApplyPowerTextSize(frame, entry.powerTextSize)
       end
@@ -6462,12 +6521,19 @@ mw.RegisterSurface("chat", "Chat arrows (planned)", false, nil)
 -- judged independently.
 -- ---------------------------------------------------------------------------
 function MW:OnEnable()
+  -- Mobile shares the desktop unit-frame renderer and castbars, under Modern
+  -- WoW and as Classic -> Modern WoW modules; its other windows keep their
+  -- mobile owners regardless of the selected theme.
   if not mw.Active() then return end
 
   local i
   for i = 1, table.getn(mw.surfaceOrder) do
     local surface = mw.surfaceOrder[i]
-    if U.ModernWowSurfaceEnabled(surface.id) and
+    local mobileSurface = surface.id == "unitframes" or
+                          surface.id == "castbar" or
+                          surface.id == "barfx" or surface.id == "playerfx"
+    if (not U.mobile or mobileSurface) and
+       U.ModernWowSurfaceEnabled(surface.id) and
        type(surface.build) == "function" then
       local ok, err = pcall(surface.build)
       surface.built = ok

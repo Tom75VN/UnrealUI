@@ -4,6 +4,7 @@
 -- the same recipe, reagent, tracking and creation workflow as the modern-wow
 -- path, but uses only UnrealUI's flat shared components and M.professions.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local PR = U.RegisterModule("professionsmodern")

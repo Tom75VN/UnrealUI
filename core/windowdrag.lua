@@ -13,6 +13,7 @@
 -- so window content and buttons underneath it stay clickable, and it is
 -- always active rather than gated behind edit mode.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 -- Twice the former 24px strip: large enough to grab comfortably without
@@ -396,6 +397,175 @@ local function PositionChanged(before, after)
          before.x ~= after.x or before.y ~= after.y
 end
 
+-- ---------------------------------------------------------------------------
+-- Layout pinning during a drag
+--
+-- knowledge.json / frames.anchor_chain_layout_cost: every frame of a move
+-- re-resolves each descendant's whole anchor chain with no reuse, and each
+-- FontString passed on the way re-measures its wrapped text. The stock Quest
+-- Log hangs its reward items (and UnrealQuest its buttons) below a dozen
+-- chained FontStrings, and its rows below one another. While the header is
+-- held, each of these hangs straight off its container instead, at the same
+-- place; its own anchor is put back on release.
+-- ---------------------------------------------------------------------------
+local pinning = {
+  WINDOWS = {
+    QuestLogFrame = {
+      hooks = { "QuestLog_UpdateQuestDetails" },
+      groups = {
+        { ref = "QuestLogFrame", names = {},
+          series = { { "QuestLogTitle", 30 } } },
+        { ref = "QuestLogDetailScrollChildFrame",
+          names = {
+            "QuestLogObjectivesText", "QuestLogRequiredMoneyText",
+            "QuestLogDescriptionTitle", "QuestLogQuestDescription",
+            "QuestLogRewardTitleText", "QuestLogItemChooseText",
+            "QuestLogItemReceiveText", "QuestLogSpellLearnText",
+            "UnrealQuestLogShowButton", "UnrealQuestLogTrackButton",
+            "UnrealQuestLogFollowButton",
+          },
+          series = { { "QuestLogObjective", 10 }, { "QuestLogItem", 10 } } },
+      },
+    },
+  },
+}
+
+function pinning.Number(object, method)
+  if not object or not object[method] then return nil end
+  local ok, value = pcall(object[method], object)
+  return ok and tonumber(value) or nil
+end
+
+-- Screen position of one of the nine anchor points, from measured edges.
+function pinning.PointOf(object, point)
+  local left = pinning.Number(object, "GetLeft")
+  local right = pinning.Number(object, "GetRight")
+  local top = pinning.Number(object, "GetTop")
+  local bottom = pinning.Number(object, "GetBottom")
+  if not left or not right or not top or not bottom then return nil end
+  return left + (right - left) * PointFactor(point, "LEFT", "RIGHT"),
+         bottom + (top - bottom) * PointFactor(point, "BOTTOM", "TOP")
+end
+
+-- The single anchor of an object, or nil when it carries any other number.
+function pinning.Anchor(object)
+  if pinning.Number(object, "GetNumPoints") ~= 1 then return nil end
+  local ok, point, relative, relativePoint, x, y = pcall(object.GetPoint, object, 1)
+  if not ok or type(point) ~= "string" or type(relativePoint) ~= "string" then
+    return nil
+  end
+  if type(relative) ~= "string" then
+    local nameOk, name = false, nil
+    if relative and relative.GetName then
+      nameOk, name = pcall(relative.GetName, relative)
+    end
+    relative = nameOk and name or nil
+  end
+  x, y = tonumber(x), tonumber(y)
+  if type(relative) ~= "string" or not x or not y then return nil end
+  return point, relative, relativePoint, x, y
+end
+
+-- GetPoint's Y sign is inconsistent on this client
+-- (frames.getpoint_y_same_sign_as_setpoint and
+-- frames.getpoint_relative_name_y_inverted), so it is settled against the
+-- measured rects. An object whose anchor disagrees with its rect is left alone.
+function pinning.Measure(name, group, ref, refX, refY)
+  local object = U.G(name)
+  if not object then return nil end
+  local point, relativeName, relativePoint, x, y = pinning.Anchor(object)
+  if not point or relativeName == group.ref then return nil end
+  local relative = U.G(relativeName)
+  if not relative then return nil end
+  local ownX, ownY = pinning.PointOf(object, point)
+  local relX, relY = pinning.PointOf(relative, relativePoint)
+  if not ownX or not relX then return nil end
+  if math.abs(ownX - relX - x) > 1 then return nil end
+  if math.abs(ownY - relY - y) > 1 then
+    y = -y
+    if math.abs(ownY - relY - y) > 1 then return nil end
+  end
+  return { object = object, point = point, relative = relative,
+           relativePoint = relativePoint, x = x, y = y,
+           ref = ref, refName = group.ref,
+           pinX = ownX - refX, pinY = ownY - refY }
+end
+
+function pinning.Pin(state)
+  if not state.pinSpec or state.pinned then return end
+  local list = {}
+  local i, j, k
+  for i = 1, table.getn(state.pinSpec.groups) do
+    local group = state.pinSpec.groups[i]
+    local ref = U.G(group.ref)
+    local refX, refY
+    if ref then refX, refY = pinning.PointOf(ref, "TOPLEFT") end
+    if refX then
+      for j = 1, table.getn(group.names) do
+        local entry = pinning.Measure(group.names[j], group, ref, refX, refY)
+        if entry then table.insert(list, entry) end
+      end
+      for j = 1, table.getn(group.series) do
+        for k = 1, group.series[j][2] do
+          local entry = pinning.Measure(group.series[j][1] .. k, group, ref,
+                                        refX, refY)
+          if entry then table.insert(list, entry) end
+        end
+      end
+    end
+  end
+
+  -- Written only once everything is measured. The object's own point name is
+  -- kept, so a native SetPoint during the drag replaces the pin.
+  for i = 1, table.getn(list) do
+    local entry = list[i]
+    pcall(function()
+      entry.object:ClearAllPoints()
+      entry.object:SetPoint(entry.point, entry.ref, "TOPLEFT",
+                            entry.pinX, entry.pinY)
+    end)
+  end
+  state.pinned = list
+end
+
+-- Anything the client re-anchored meanwhile keeps the client's anchor.
+function pinning.Unpin(state)
+  local list = state.pinned
+  if not list then return end
+  state.pinned = nil
+  local i
+  for i = 1, table.getn(list) do
+    local entry = list[i]
+    local _, relativeName = pinning.Anchor(entry.object)
+    if relativeName == entry.refName then
+      pcall(function()
+        entry.object:ClearAllPoints()
+        entry.object:SetPoint(entry.point, entry.relative, entry.relativePoint,
+                              entry.x, entry.y)
+      end)
+    end
+  end
+end
+
+-- A native refresh during a drag re-lays the page out: every anchor goes back
+-- to it first, and the new layout is pinned once it has settled.
+function pinning.Register(state)
+  local ok, name = pcall(state.frame.GetName, state.frame)
+  local spec = ok and name and pinning.WINDOWS[name]
+  if not spec then return end
+  state.pinSpec = spec
+  local i
+  for i = 1, table.getn(spec.hooks) do
+    U.PostHookGlobal(spec.hooks[i], function()
+      if not state.pinned then return end
+      pinning.Unpin(state)
+      U.DeferOnce("windowdrag.pin." .. state.id, function()
+        if state.dragging then pinning.Pin(state) end
+      end)
+    end)
+  end
+end
+
 local function StartDrag(state)
   -- Start immediately from OnMouseDown. If the client later delivers its
   -- threshold-based OnDragStart too, do not restart an already active move.
@@ -407,11 +577,13 @@ local function StartDrag(state)
     return false
   end
 
+  pinning.Pin(state)
   if pcall(frame.StartMoving, frame) then
     pcall(frame.StopMovingOrSizing, frame)
   end
 
   if not pcall(frame.StartMoving, frame) then
+    pinning.Unpin(state)
     U.Error("windowdrag " .. state.id .. ": StartMoving failed")
     return false
   end
@@ -439,6 +611,7 @@ local function StopDrag(state)
   state.home = nil
   state.openHome = nil
   pcall(state.frame.StopMovingOrSizing, state.frame)
+  pinning.Unpin(state)
   U.CheckOnScreen(state.frame)
   local before = state.dragStartPosition
   state.dragStartPosition = nil
@@ -558,6 +731,7 @@ function U.MakeWindowDraggable(id, frame, options)
   }
   table.insert(windowStates, state)
   frameStates[frame] = state
+  pinning.Register(state)
 
   dragCount = dragCount + 1
   local handle = CreateFrame("Button", "UnrealUIWindowDrag" .. dragCount, frame)

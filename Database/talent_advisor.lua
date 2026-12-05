@@ -1,4 +1,5 @@
-local U = UnrealUI
+if not (UnrealUI or UnrealUIMobile) then return end -- shared with mobile/talents.lua
+local U = UnrealUIMobile or UnrealUI
 
 U.TalentAdvisorBuilds = {
   schemaVersion = 2,

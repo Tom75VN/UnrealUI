@@ -4,6 +4,7 @@
 -- opt-in switch that takes the drop shadow off the chat text. Chat tabs,
 -- channels, message handling and drawing remain owned by the client.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

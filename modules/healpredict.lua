@@ -107,6 +107,7 @@
 --
 -- ---------------------------------------------------------------------------
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

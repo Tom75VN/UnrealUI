@@ -40,6 +40,7 @@
 --
 -- One table, few top-level locals (rules/unreal-ui.md, local budget).
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 
 local mw = {

@@ -16,6 +16,7 @@
 --   * _ONE / _OTHER suffixed pairs are plural forms selected by U.LN; a
 --     language may add _FEW / _MANY and register a rule in its own file.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 UnrealUI.RegisterLocale("enUS", {
 
 -- Startup chat line, printed once the modules are enabled.
@@ -62,6 +63,7 @@ LOADING_FPS_DEPENDENT     = "Duration depends on FPS. Removed in future client u
 MOVER_TITLE               = "Edit UI",
 MOVER_HINT_MAGNET         = "|cfff5ae0aNear another element|r: magnet",
 MOVER_HINT_ARROWS         = "|cfff5ae0aClick a frame|r: keyboard arrows move 1 px",
+MOVER_HINT_TOUCH          = "|cfff5ae0aTap a frame|r for its options, drag to move it",
 MOVER_GRID                = "Show alignment grid",
 MOVER_MAGNET              = "Magnet elements (prevent overlap)",
 MOVER_GROUP               = "Move touching anchors together",
@@ -169,6 +171,7 @@ SETTINGS_THEME_STYLE      = "Theme style",
 SETTINGS_THEME_CHANGED    = "Theme changed",
 SETTINGS_THEME_RELOAD     = "Type /reload to apply the %s theme.",
 SETTINGS_THEME_HINT       = "Classic WoW restores the original native interface after a reload, keeping the UnrealUI and Quick Binding entries in the game menu. Modern WoW is still in development.",
+SETTINGS_THEME_HINT_MOBILE = "Sets the look of the unit frames, party frames and nameplates. Type /reload to apply.",
 SETTINGS_FONT             = "Font",
 SETTINGS_FONT_DEFAULT     = "Default font",
 SETTINGS_FONT_HINT        = "The typeface of UnrealUI's own text. Default font keeps the client's font.",
@@ -898,6 +901,8 @@ TA_ROLE_TANK             = "Tank",
 TA_ROLE_HEALER           = "Healer",
 TA_ROLE_HYBRID           = "Hybrid",
 TA_LEGEND                = "|cffffd119Gold|r: choose now / |cffffffffWhite|r: later / |cffff3838Red|r: outside build",
+TA_SHOW_ADVICE           = "Show advice",
+TA_ADVICE_OFF            = "Advice is off: no talent is marked.",
 TA_STATUS_NEXT           = "Next: %s (%d/%d)",
 TA_STATUS_COMPLETE       = "This build is complete.",
 TA_STATUS_EARN_POINT     = "Level %d: %d build points remain. Earn a talent point.",
@@ -1020,6 +1025,7 @@ CMD_PROFILE_CREATED       = "created and selected profile |cffffff00%s|r - |cfff
 -- colour escape keeps the numbers white.
 QUESTLOG_COUNT            = "Quests: |cffffffff%d/%d|r",
 QUESTLOG_COMPLETED        = "Completed: |cffffffff%d/%d|r",
+QUESTLOG_LEVEL            = "Level %s",
 MERCHANT_PAGE_COUNT       = "Page %d of %d",
 
 -- Character window stats side panel (modern-wow): category and row
@@ -1123,5 +1129,10 @@ SUPPORT_POPUP_MESSAGE     = "Give a like to this addon from the launcher",
 SUPPORT_POPUP_THANKS      = "THANKS FOR YOUR SUPPORT!",
 SUPPORT_POPUP_ALREADY_LIKED = "I already liked it",
 SUPPORT_POPUP_WILL_LIKE   = "OK, I will add a like",
+
+-- Shown in the middle of the screen when a gamepad is connected
+-- (core/gamepadnotice.lua) while gamepad support is held back.
+GAMEPAD_NOTICE            = "Gamepad support is still in development.\nIt will arrive in the next version of UnrealUI.",
+GAMEPAD_NOTICE_STOP       = "Disconnect the gamepad to stop this message.",
 
 })

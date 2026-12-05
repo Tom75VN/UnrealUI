@@ -46,6 +46,7 @@
 --   * knowledge.json / rendering.parent_alpha_not_propagated: every child
 --     region is shown and hidden explicitly, never via its parent.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

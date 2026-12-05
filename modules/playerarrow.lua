@@ -1,5 +1,6 @@
 -- unrealUI :: modules/playerarrow.lua
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local ARROW = U.RegisterModule("playerarrow")

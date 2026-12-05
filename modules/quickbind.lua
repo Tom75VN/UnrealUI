@@ -90,6 +90,7 @@
 --   * knowledge.json / scripts.child_onupdate_unreliable: this mode owns no
 --     OnUpdate. It is event and input driven only.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

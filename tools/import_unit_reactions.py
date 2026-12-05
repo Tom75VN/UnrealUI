@@ -5,9 +5,11 @@ The client gives a nameplate no reaction signal (no GetStatusBarColor, no
 unit token, a white name), so modules/nameplates.lua colours a plate it has
 not seen targeted or moused over from this table.
 
-Reaction follows VMaNGOS FactionTemplateEntry::IsHostileTo / IsFriendlyTo,
-checked both ways, between the creature's faction template and the race's
-player template: hostile wins, then friendly, otherwise neutral. Reputation is
+Reaction follows VMaNGOS FactionTemplateEntry::IsHostileTo / IsFriendlyTo
+between the creature's faction template and the race's player template:
+hostile if the creature is hostile to the player, then friendly, otherwise
+neutral. The player template's own hostility is ignored: it covers attackable
+neutrals such as Kobold Workers, which are yellow, not red. Reputation is
 not modelled (a faction the player is at war with, or exalted with, keeps its
 base reaction here); unrealUI's live target/mouseover reading overrides it.
 
@@ -75,7 +77,7 @@ def friendly_to(a, b):
 
 
 def reaction(creature, player):
-    if hostile_to(creature, player) or hostile_to(player, creature):
+    if hostile_to(creature, player):
         return 'H'
     if friendly_to(creature, player):
         return 'F'
@@ -107,7 +109,9 @@ def main():
         '-- VMaNGOS world database, creature_template patch <= %d, '
         'faction_template.' % PATCH,
         '',
-        'local U = UnrealUI',
+        'if not (UnrealUI or UnrealUIMobile) then return end '
+        '-- shared with mobile/nameplates.lua',
+        'local U = UnrealUIMobile or UnrealUI',
         '',
         'U.unitReactions = {',
         '  ["patch"] = %d,' % PATCH,

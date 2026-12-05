@@ -1,0 +1,2061 @@
+-- unrealUI :: mobile/gamepadbar.lua
+--
+-- Mobile client: the action bar shown while the last input came from a
+-- controller (user decision 2026-12-05, .claude/reference/gamepad.md section
+-- 12; art and geometry from sections 2, 7 and 8). Nothing held it shows the
+-- basic actions of WoW Forever's default bar and four D-pad spells; holding
+-- LT, RT, RB or LT + RT shows that spell page (bindings: gamepadbinds.lua).
+-- A tap of RB targets the nearest enemy (LB's tap is a binding).
+--
+-- Two states. bar.bound: a controller is connected and the setting is on, so
+-- the pad bindings and four-page wrapping apply, touching or not (the first
+-- pad press must already do the right thing). bar.active: bound, and the
+-- client says the last input was the controller (IsGamepadActive; on Android
+-- it turned on and off with GAMEPAD_ACTIVE_CHANGED, emulator 2026-12-05).
+-- While active the touch spell arc, its extra buttons, the page buttons and
+-- Jump / Target are placed off screen (hudarc.lua, hudextra.lua,
+-- pagebuttons.lua read bar.active); touch input brings them back (a Shift
+-- keyboard shortcut does not, see bar.InUse). This also
+-- happens in combat: no widget method is protected on this client (official
+-- documentation, Protected functions; NOT_TESTED in combat).
+--
+-- One top-level table (rules/unreal-ui.md, Lua local budget).
+
+if not UnrealUIMobile or not UnrealUI or not UnrealUI.Gamepad then return end
+
+local U = UnrealUI
+
+local bar = {
+  M = UnrealUIMobile,
+  TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\",
+  scale = 1.6,          -- Forever units (expanded bar) to UIParent units
+  zoom = 1.265,         -- whole bar, help line included (user: +15%, then +10%)
+  bottom = 8,           -- screen edge to the help line
+  margin = 60,          -- screen side to a half's outer edge (bar units)
+  legendHeight = 20,
+  slotGlyph = 32,       -- button glyph at a slot's top right (Forever units)
+  pages = 4,
+  strips = 16,
+  iconShare = 0.92,     -- round icon / ring: its edge stays under the metal
+  period = 0.2,         -- s between button refreshes (stock range check rate)
+  slow = 1,             -- s between glyph style and API lookups
+  settle = 2,           -- no binding writes this long after load
+  flash = 0.15,
+  combo = 0.07,         -- s one trigger waits for the other, see bar.Settle
+  tap = 0.2,            -- s RB may stay down and still be a tap
+  drawn = "",           -- the hold last painted (bar.Update)
+  tapping = nil,        -- RB is down and may still be a tap
+  buttons = {},
+  tabs = {},
+  legend = {},
+  shoulderPressed = {},
+  shoulderGlyphs = {},
+  down = {},            -- hold buttons seen pressed
+  hold = "",            -- held now
+  applied = "",         -- the hold page and bindings follow (bar.Turn)
+  shown = "",           -- the hold the bar draws
+  since = nil,          -- first frame that saw a hold that waits
+  bound = false,
+  active = false,
+  -- B / X / LB+RB+A context (bar.ReadContext, gamepadbinds.lua Wanted).
+  ctx = { esc = false, attack = false, sit = false },
+  castUntil = 0,        -- a cast runs until (SPELLCAST_* events)
+  channelUntil = 0,
+  melee = false,        -- melee auto attack on (PLAYER_ENTER / LEAVE_COMBAT)
+  flashRate = 0.4,      -- s per half of X's attack flash (stock attack button)
+  xIndex = 3,           -- bar.layout index of X
+}
+bar.M.gamepadBar = bar
+
+-- gamepad.md section 2: centre offsets and sizes of the expanded bar; L3 / R3
+-- sit outside the diamonds (section 12). DL / DR and X / B stand 4-5 further
+-- out than Forever's, room for the glyph at each slot's top right corner.
+bar.layout = {
+  { id = "A",  x =   70, y = -23, size = 40, round = true },
+  { id = "DD", x =  -75, y = -23, size = 38 },
+  { id = "X",  x =   27, y =   0, size = 40, round = true },
+  { id = "Y",  x =   70, y =  23, size = 40, round = true },
+  { id = "B",  x =  113, y =   0, size = 40, round = true },
+  { id = "DL", x = -123, y =   0, size = 38 },
+  { id = "DU", x =  -75, y =  23, size = 38 },
+  { id = "DR", x =  -27, y =   0, size = 38 },
+  { id = "LS", x = -164, y =  -4, size = 32, round = true, stick = true },
+  { id = "RS", x =  153, y =  -4, size = 32, round = true, stick = true },
+}
+
+-- The cross bar is split so the middle of the screen stays empty (user
+-- 2026-12-05): what lies left of its centre hangs from the left side of the
+-- screen, the rest from the right. `reach` is each half's outer edge from that
+-- centre. The four page numbers stay in the middle, at the bottom, `tabY` from
+-- the middle of the bar (Forever units; their glyphs sit 20 above).
+bar.reach = { left = 180, right = 169 }
+bar.tabY = -48
+-- Help entries of these buttons go under the left half.
+bar.leftHand = { DU = true, DD = true, DL = true, DR = true, LS = true,
+  LB = true, LT = true, BACK = true }
+
+-- WoW Forever's targeting shoulders beside the page tabs (section 2): green on
+-- the LB side, red on the RB side. Pixel rects in gamepad-targeting (512x256);
+-- centre offsets from its anchors (BOTTOM corner at +-108, 42; size 50x45).
+bar.shoulderWidth, bar.shoulderHeight = 50, 45
+bar.shoulders = {
+  { id = "LB", x = -133, y = 64.5, back = { 297, 347, 1, 46 },
+    icon = { 223, 273, 141, 186 }, pressed = { 453, 503, 1, 46 } },
+  { id = "RB", x = 133, y = 64.5, back = { 349, 399, 1, 46 },
+    icon = { 223, 273, 188, 233 }, pressed = { 297, 347, 48, 93 } },
+}
+
+-- Pixel rects { left, right, top, bottom } in gamepad-slots (2048x1024),
+-- gamepad.md section 8.
+bar.slotArt = {
+  round = {
+    border = { 1021, 1085, 1, 65 }, pressed = { 1021, 1085, 67, 131 },
+    selected = { 919, 999, 385, 465 }, shadow = { 919, 1007, 205, 293 },
+  },
+  square = {
+    border = { 1549, 1613, 67, 131 }, pressed = { 1615, 1679, 67, 131 },
+    selected = { 919, 999, 467, 547 }, shadow = { 919, 1007, 295, 383 },
+  },
+}
+bar.blank = { 919, 983, 681, 745 }   -- circleslot-blank-normal, under L3 / R3
+bar.emptyDpad = {
+  DU = { 1153, 1217, 925, 989 }, DD = { 1813, 1877, 67, 131 },
+  DL = { 1153, 1217, 265, 329 }, DR = { 1153, 1217, 595, 659 },
+}
+bar.emptyFace = {
+  xbox = {
+    A = { 1681, 1745, 1, 65 }, B = { 1087, 1151, 67, 131 },
+    X = { 1087, 1151, 397, 461 }, Y = { 1087, 1151, 727, 791 },
+  },
+  playstation = {
+    A = { 1021, 1085, 595, 659 }, B = { 1021, 1085, 265, 329 },
+    X = { 1021, 1085, 925, 989 }, Y = { 1351, 1415, 1, 65 },
+  },
+}
+-- Switch reverses the face letters (section 8, "Reverse"); it has no empty
+-- slot art of its own.
+bar.emptyFace.switch = {
+  A = bar.emptyFace.xbox.B, B = bar.emptyFace.xbox.A,
+  X = bar.emptyFace.xbox.Y, Y = bar.emptyFace.xbox.X,
+}
+
+-- Button glyphs (ForeverFrameXML atlas map, "-normal" atlases).
+bar.glyphs = {
+  xbox = { file = "gamepad-glyphs-xbox", width = 1024,
+    A = { 625, 701, 1, 76 }, B = { 1, 77, 78, 153 },
+    X = { 1, 77, 463, 538 }, Y = { 1, 77, 848, 923 },
+    DU = { 547, 623, 232, 307 }, DD = { 547, 623, 155, 230 },
+    DL = { 937, 1013, 155, 230 }, DR = { 157, 233, 925, 1000 },
+    LB = { 547, 623, 540, 615 }, RB = { 547, 623, 925, 1000 },
+    LT = { 937, 1013, 540, 615 }, RT = { 937, 1013, 617, 692 },
+    LS = { 547, 623, 386, 461 }, RS = { 703, 779, 463, 538 },
+    START = { 235, 311, 617, 692 }, BACK = { 703, 779, 694, 769 },
+  },
+  playstation = { file = "gamepad-glyphs-playstation", width = 2048,
+    A = { 1, 77, 617, 692 }, B = { 1, 77, 232, 307 },
+    X = { 79, 155, 1, 76 }, Y = { 79, 155, 386, 461 },
+    DU = { 391, 467, 617, 692 }, DD = { 157, 233, 540, 615 },
+    DL = { 157, 233, 925, 1000 }, DR = { 391, 467, 232, 307 },
+    LB = { 937, 1013, 540, 615 }, RB = { 1327, 1403, 1, 76 },
+    LT = { 937, 1013, 925, 1000 }, RT = { 1717, 1793, 1, 76 },
+    LS = { 703, 779, 463, 538 }, RS = { 859, 935, 1, 76 },
+    START = { 547, 623, 155, 230 }, BACK = { 547, 623, 925, 1000 },
+  },
+  switch = { file = "gamepad-glyphs-switch", width = 1024,
+    A = { 469, 545, 155, 230 }, B = { 79, 155, 925, 1000 },
+    X = { 157, 233, 463, 538 }, Y = { 859, 935, 155, 230 },
+    DU = { 79, 155, 155, 230 }, DD = { 1, 77, 386, 461 },
+    DL = { 1, 77, 617, 692 }, DR = { 625, 701, 78, 153 },
+    LB = { 625, 701, 309, 384 }, RB = { 313, 389, 386, 461 },
+    LT = { 703, 779, 771, 846 }, RT = { 937, 1013, 771, 846 },
+    LS = { 469, 545, 540, 615 }, RS = { 859, 935, 617, 692 },
+    START = { 235, 311, 540, 615 }, BACK = { 859, 935, 232, 307 },
+  },
+}
+
+-- The held pages, in page order, and the glyphs of what holds each.
+bar.holds = { "LT", "RT", "RB", "LT+RT" }
+bar.holdPage = { LT = 1, RT = 2, RB = 3, ["LT+RT"] = 4 }
+bar.holdGlyphs = { { "LT" }, { "RT" }, { "RB" }, { "LT", "RT" } }
+bar.holdButtons = { LT = true, RT = true, LB = true, RB = true }
+
+-- LB held: Forever's friendly targeting bar (FriendlyTargetingActionBar.lua).
+-- D-pad: party 1-4 in its class colour under a numeral; A self, X pet, B the
+-- target's target (not the player) as round portraits under a ring; Y the
+-- target's next raid marker. L3 and R3 stay empty. Rects in gamepad-targeting
+-- (512x256).
+bar.friendly = {
+  DU = { unit = "party1", mark = { 1, 73, 149, 221 } },
+  DR = { unit = "party2", mark = { 149, 221, 75, 147 } },
+  DD = { unit = "party3", mark = { 149, 221, 149, 221 } },
+  DL = { unit = "party4", mark = { 75, 147, 1, 73 } },
+  A = { unit = "player", portrait = true },
+  X = { unit = "pet", portrait = true },
+  B = { unit = "targettarget", portrait = true, notPlayer = true },
+  Y = { marker = true },
+}
+bar.raidIcons = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
+bar.friendlyRing = { 223, 287, 75, 139 }   -- gamepad-targeting-overlay
+
+-- Icons of the basic actions shown with nothing held.
+bar.fixed = { A = "hud-jump", X = "gossip-interact",
+  B = "quick-drawer-close", LS = "qa-autorun" }
+
+-- Help line: with nothing held, with LB alone, and none on a held page.
+bar.help = {
+  none = { { "Y", key = "GAMEPAD_TARGET_MENU" }, { "B", key = "GAMEPAD_CANCEL" },
+    { "LS" }, { "RS" }, { "LB", key = "GAMEPAD_HOLD_PARTY" },
+    { "START", key = "GAMEPAD_MENU" }, { "BACK" } },
+  page = {},
+  LB = { { "DU", key = "GAMEPAD_PARTY_ALL" }, { "A", key = "GAMEPAD_SELF" },
+    { "X", key = "GAMEPAD_PET" }, { "B", key = "GAMEPAD_TOT" },
+    { "Y", key = "GAMEPAD_RAID_MARK" } },
+}
+bar.commands = {
+  TARGETNEARESTENEMY = "GAMEPAD_ENEMY", TARGETNEARESTFRIEND = "GAMEPAD_FRIEND",
+  TARGETSELF = "GAMEPAD_SELF", ASSISTTARGET = "GAMEPAD_ASSIST",
+  CAMERAZOOM = "GAMEPAD_ZOOM", TOGGLEAUTORUN = "GAMEPAD_AUTORUN",
+  TOGGLEGAMEMENU = "GAMEPAD_MENU", OPENALLBAGS = "GAMEPAD_BAGS",
+}
+
+local function Call(object, method, a, b, c, d, e)
+  if not object or type(object[method]) ~= "function" then return false end
+  local ok, r1, r2, r3 = pcall(object[method], object, a, b, c, d, e)
+  if ok then return true, r1, r2, r3 end
+  return false
+end
+
+local function Api(name, a)
+  local fn = U.G(name)
+  if type(fn) ~= "function" then return false end
+  if a == nil then return pcall(fn) end
+  return pcall(fn, a)
+end
+
+local function Truthy(value)
+  return value and value ~= 0 and true or false
+end
+
+-- Read-only action queries, looked up once a second instead of on every
+-- call (U.G is a pcall of its own). UseAction / PlaceAction stay looked up
+-- at press time: actionpress.lua wraps them.
+bar.queries = { "GetActionTexture", "IsUsableAction", "IsActionInRange",
+  "IsCurrentAction", "IsAutoRepeatAction", "IsConsumableAction",
+  "GetActionCount", "GetActionCooldown" }
+bar.api = {}
+
+function bar.Resolve()
+  local n
+  for n = 1, table.getn(bar.queries) do
+    local fn = U.G(bar.queries[n])
+    bar.api[bar.queries[n]] = type(fn) == "function" and fn or nil
+  end
+end
+
+local function Query(name, a)
+  local fn = bar.api[name]
+  if not fn then return false end
+  return pcall(fn, a)
+end
+
+-- Art ------------------------------------------------------------------------------
+
+function bar.Crop(tex, file, width, rect)
+  tex:SetTexture(bar.TEXTURES .. file)
+  tex:SetTexCoord(rect[1] / width, rect[2] / width, rect[3] / 1024, rect[4] / 1024)
+end
+
+function bar.SlotArt(tex, rect)
+  bar.Crop(tex, "gamepad-slots", 2048, rect)
+end
+
+function bar.Glyph(tex, id)
+  local set = bar.glyphs[bar.family or "xbox"]
+  bar.Crop(tex, set.file, set.width, set[id])
+end
+
+function bar.Font(frame, size)
+  local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  local ok, path = Call(fs, "GetFont")
+  if ok and path then Call(fs, "SetFont", path, size, "OUTLINE") end
+  return fs
+end
+
+local function Sized(tex, parent, size, x, y)
+  tex:SetWidth(size)
+  tex:SetHeight(size)
+  tex:ClearAllPoints()
+  tex:SetPoint("CENTER", parent, "CENTER", x or 0, y or 0)
+end
+
+-- Centres `region` at `x` (Forever units from the cross bar's centre) on its
+-- half of the screen, `y` bar units above the middle of the bar.
+function bar.Place(region, x, y)
+  local s = bar.scale
+  if x < 0 then
+    region:SetPoint("CENTER", bar.frame, "LEFT",
+      bar.margin + (bar.reach.left + x) * s, y)
+  else
+    region:SetPoint("CENTER", bar.frame, "RIGHT",
+      (x - bar.reach.right) * s - bar.margin, y)
+  end
+end
+
+-- Round icons are horizontal strips cut to a circle (no mask API;
+-- textures.round_icon_by_horizontal_slices), made on `parent` around `button`.
+function bar.Strips(parent, button, size)
+  local st = {}
+  local half = size / 2
+  local h = size / bar.strips
+  local n
+  for n = 1, bar.strips do
+    local mid = math.abs((n - 0.5) * h - half)
+    if mid < half then
+      local hw = math.sqrt(half * half - mid * mid)
+      local tex = parent:CreateTexture(nil, "ARTWORK")
+      tex:SetWidth(hw * 2)
+      tex:SetHeight(h)
+      tex:SetPoint("TOPLEFT", button, "CENTER", -hw, half - (n - 1) * h)
+      tex.uuiCoord = {
+        0.08 + (half - hw) / size * 0.84, 0.08 + (half + hw) / size * 0.84,
+        0.08 + (n - 1) * h / size * 0.84, 0.08 + n * h / size * 0.84 }
+      tex.uuiRect = { -hw, half - (n - 1) * h, hw * 2, h }   -- see bar.Fit
+      table.insert(st, tex)
+    end
+  end
+  return st
+end
+
+-- Pages ----------------------------------------------------------------------------
+--
+-- Every page has its icons in a container of its own (a view), kept painted
+-- in the background one button per frame (bar.Warm). Turning a page hides one
+-- container and shows another: no icon is re-textured in that frame (user
+-- 2026-12-05: LT, RT and RB pages hitched when they appeared). Views: 0 =
+-- nothing held, 1-4 = the held pages; -1 (friendly bar) has none.
+
+bar.views = {}
+bar.viewCount = 5
+bar.fixedPath = {}
+
+-- The icon regions of one button inside a view: strips for a round slot, one
+-- texture inset in the slot art for a square one (follows its pressed size).
+function bar.Icons(view, button)
+  local s = bar.scale
+  local set = { path = false }
+  if button.spec.round then
+    set.regions = bar.Strips(view, button, button.spec.size * bar.iconShare * s)
+  else
+    local icon = view:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", button.empty, "TOPLEFT", 3 * s, -3 * s)
+    icon:SetPoint("BOTTOMRIGHT", button.empty, "BOTTOMRIGHT", -3 * s, 3 * s)
+    icon.uuiCoord = { 0.08, 0.92, 0.08, 0.92 }
+    set.regions = { icon }
+  end
+  return set
+end
+
+-- A round icon follows its ring, smaller and lower while pressed, so its edge
+-- never shows past it. A square one is anchored to the slot art and follows.
+function bar.Fit(set, button)
+  if not button.spec.round then return end
+  local down = button.uuiDown and true or false
+  if (set.down or false) == down then return end
+  set.down = down
+  local k = down and (button.spec.size - 4) / button.spec.size or 1
+  local y = down and -2 * bar.scale or 0
+  local n
+  for n = 1, table.getn(set.regions) do
+    local tex = set.regions[n]
+    local r = tex.uuiRect
+    tex:SetWidth(r[3] * k)
+    tex:SetHeight(r[4] * k)
+    tex:ClearAllPoints()
+    tex:SetPoint("TOPLEFT", button, "CENTER", r[1] * k, r[2] * k + y)
+  end
+end
+
+function bar.SetIcon(set, path)
+  if path == set.path then return end
+  set.path = path
+  local n
+  for n = 1, table.getn(set.regions) do
+    local tex = set.regions[n]
+    if path then
+      tex:SetTexture(path)
+      local c = tex.uuiCoord
+      tex:SetTexCoord(c[1], c[2], c[3], c[4])
+      tex:Show()
+    else
+      tex:Hide()
+    end
+  end
+end
+
+function bar.Tint(set, r, g, b)
+  local key = r + g * 10 + b * 100
+  if key == set.tint then return end
+  set.tint = key
+  local n
+  for n = 1, table.getn(set.regions) do
+    set.regions[n]:SetVertexColor(r, g, b)
+  end
+end
+
+-- The container of view `key`, made hidden between the buttons and their
+-- borders; its icon sets are made by bar.Paint.
+function bar.View(key)
+  local view = bar.views[key]
+  if view then return view end
+  view = CreateFrame("Frame", nil, bar.frame)
+  view:SetAllPoints(bar.frame)
+  view:SetFrameLevel(bar.buttons[1]:GetFrameLevel() + 1)
+  Call(view, "EnableMouse", false)
+  view:Hide()
+  view.sets = {}
+  bar.views[key] = view
+  return view
+end
+
+-- The view of what is drawn now.
+function bar.ViewKey()
+  if bar.Friendly() then return -1 end
+  return bar.holdPage[bar.shown] or 0
+end
+
+-- Action slot of button `index` in view `key`, or nil for a basic action.
+-- Page 1 follows the stance bar (hudextra.lua).
+function bar.ViewSlot(key, index)
+  if key == 0 then return bar.M.gamepadBinds.dpad[bar.layout[index].id] end
+  if key == 1 then
+    return bar.M.hudExtra and bar.M.hudExtra.Slot(index) or index
+  end
+  if key < 0 then return nil end
+  return (key - 1) * (tonumber(NUM_ACTIONBUTTONS) or 12) + index
+end
+
+-- Icon tint of a filled slot: r, g, b, out of range.
+function bar.Look(slot)
+  local _, usable, noMana = Query("IsUsableAction", slot)
+  local _, range = Query("IsActionInRange", slot)
+  if range == 0 then return 1, 0.35, 0.35, true end
+  if not Truthy(usable) then
+    if Truthy(noMana) then return 0.5, 0.5, 1, false end
+    return 0.4, 0.4, 0.4, false
+  end
+  return 1, 1, 1, false
+end
+
+-- Y with nothing held: whom its target menu is about, in the pad-y- art (user
+-- 2026-12-05). A friendly player outside the group gets "invite". An NPC or an
+-- enemy player gets the skull in a group (raid markers), else the magnifier:
+-- alone, an NPC's menu still offers Set Focus (emulator 2026-12-05).
+function bar.TargetKind()
+  local _, exists = Api("UnitExists", "target")
+  if not Truthy(exists) or bar.Cursor() then return "none" end
+  if bar.Both("UnitIsUnit", "target", "player") then return "self" end
+  if bar.Both("UnitIsUnit", "target", "pet") then return "pet" end
+  local _, player = Api("UnitIsPlayer", "target")
+  if Truthy(player) then
+    local _, party = Api("UnitInParty", "target")
+    local _, raid = Api("UnitInRaid", "target")
+    if Truthy(party) or Truthy(raid) then return "group" end
+    if bar.Both("UnitCanCooperate", "player", "target") then return "invite" end
+  end
+  local _, mate = Api("UnitExists", "party1")
+  local _, member = Api("UnitInRaid", "player")
+  if Truthy(mate) or Truthy(member) then return "mark" end
+  return "inspect"
+end
+
+function bar.Both(name, a, b)
+  local fn = U.G(name)
+  if type(fn) ~= "function" then return false end
+  local ok, value = pcall(fn, a, b)
+  return ok and Truthy(value)
+end
+
+-- Returns Y's texture, whether to dim it, whether the skull goes on it.
+bar.targetPath = {}
+function bar.TargetIcon()
+  local kind = bar.TargetKind()
+  local name = kind == "none" and "pad-y-inspect"
+    or kind == "mark" and "hud-menu-disc" or "pad-y-" .. kind
+  local path = bar.targetPath[name]
+  if not path then
+    path = bar.TEXTURES .. name
+    bar.targetPath[name] = path
+  end
+  return path, kind == "none", kind == "mark"
+end
+
+-- The client's skull marker on Y's plain disc.
+bar.skullShare = 0.5
+function bar.PaintSkull(view, set, button, shown)
+  local skull = set.skull
+  if not skull then
+    if not shown then return end
+    local size = button.spec.size * bar.skullShare * bar.scale
+    local tex = view:CreateTexture(nil, "OVERLAY")
+    tex:SetTexture(bar.raidIcons)
+    tex:SetTexCoord(0.75, 1, 0.25, 0.5)
+    tex:SetWidth(size)
+    tex:SetHeight(size)
+    tex:SetPoint("TOPLEFT", button, "CENTER", -size / 2, size / 2)
+    tex.uuiRect = { -size / 2, size / 2, size, size }
+    skull = { regions = { tex } }
+    set.skull = skull
+  end
+  if shown then
+    skull.regions[1]:Show()
+    bar.Fit(skull, button)
+  else
+    skull.regions[1]:Hide()
+  end
+end
+
+-- Paints button `index` in view `key` (making its icons the first time):
+-- returns slot, icon path, out of range.
+function bar.Paint(key, index)
+  local view = bar.View(key)
+  local set = view.sets[index]
+  if not set then
+    set = bar.Icons(view, bar.buttons[index])
+    view.sets[index] = set
+  end
+  bar.Fit(set, bar.buttons[index])
+  local slot = bar.ViewSlot(key, index)
+  local path, idle, native, skull
+  if slot then
+    local _, texture = Query("GetActionTexture", slot)
+    if type(texture) == "string" then path = texture end
+  elseif key == 0 then
+    local id = bar.layout[index].id
+    if id == "X" and bar.ctx.attack then
+      path = bar.AttackIcon()
+    elseif id == "X" then
+      path, idle, native = bar.InteractIcon()
+    elseif id == "Y" then
+      path, idle, skull = bar.TargetIcon()
+    elseif bar.fixed[id] then
+      path = bar.fixedPath[id]
+      if not path then
+        path = bar.TEXTURES .. bar.fixed[id]
+        bar.fixedPath[id] = path
+      end
+    end
+  end
+  local drawn
+  if key == 0 and index == bar.xIndex then
+    drawn = bar.PaintNative(view, set, bar.buttons[index], native and path or nil)
+  end
+  bar.SetIcon(set, not drawn and path or nil)
+  if key == 0 and bar.layout[index].id == "Y" then
+    bar.PaintSkull(view, set, bar.buttons[index], skull)
+  end
+  local r, g, b, far = 1, 1, 1, false
+  if slot and path then r, g, b, far = bar.Look(slot) end
+  if idle then r, g, b = 0.45, 0.45, 0.45 end
+  if key == 0 and index == bar.xIndex and bar.flashOn then r, g, b = 1, 0.35, 0.35 end
+  bar.Tint(set, r, g, b)
+  if drawn then bar.Tint(drawn, r, g, b) end
+  return slot, path, far
+end
+
+-- Forever's X shows the auto attack icon on an attackable target: here the
+-- main hand's icon (the stock Attack action shows it), else a sword.
+function bar.AttackIcon()
+  local fn = U.G("GetInventoryItemTexture")
+  if type(fn) == "function" then
+    local ok, texture = pcall(fn, "player", 16)
+    if ok and type(texture) == "string" then return texture end
+  end
+  return "Interface\\Icons\\INV_Sword_04"
+end
+
+-- X without a target to attack: what the client's interact button offers
+-- (interactbutton.lua), in the pad-x- art: no pointer arrow, and a margin so
+-- the round slot cuts nothing off (emulator 2026-12-05).
+-- Returns the path and whether to dim it (nothing to interact with, or out of
+-- range). An offer without art shows the gear.
+bar.interactPath = {}
+
+-- Offers the interact button's art names do not cover: the client's cursor
+-- name -> pad-x- art. Repair, innkeeper, fishing, open hand and directions have
+-- no art in the client itself (emulator grid 2026-12-05).
+bar.interactCursors = {
+  mine = "mine", gatherherbs = "herb", skin = "skin", picklock = "lock",
+  inspect = "inspect", pvp = "battlemaster", repair = "repairhammer",
+  repairnpc = "repair", innkeeper = "innkeeper", fishing = "fishing",
+  openhand = "openhand", directions = "directions",
+  skinalliance = "skinalliance", skinhorde = "skinhorde",
+  engineerskin = "engineer", questturnin = "questturnin", pickup = "buy",
+  disarmtrap = "disarmtrap", questinteract = "questinteract",
+  questrepeatable = "repeatablequest",
+}
+-- Without pad art: the client's own, by interaction type.
+bar.interactKinds = {
+  auction = "Interface\\Buttons\\MUI-Interact-Auction",
+  chest = "Interface\\Buttons\\MUI-Interact-Chest",
+  text = "Interface\\Buttons\\MUI-Interact-Text",
+  meetingstone = "Interface\\Buttons\\MUI-Interact-MeetingStone",
+}
+
+function bar.InteractIcon()
+  local own = bar.M.interactButton
+  local shown, name, far, key, kind
+  if own then shown, name, far, key, kind = own.Current() end
+  local native
+  if shown and key then
+    local _, _, cursor = string.find(key, "^interface\\cursor\\(.+)$")
+    if cursor then
+      local _, _, rest = string.find(cursor, "^unable(.+)$")
+      if rest then cursor, far = rest, true end
+    end
+    local own_art = cursor and bar.interactCursors[cursor]
+    if own_art then
+      name = own_art
+    else
+      native = kind and bar.interactKinds[kind]
+    end
+  end
+  local idle = own and (not shown or far) and true or false
+  local path = native
+  if not path then
+    name = name or "interact"
+    -- The disabled gear is grey art of its own, drawn untinted.
+    if idle and name == "interact" then name, idle = "interact-off", false end
+    path = bar.interactPath[name]
+    if not path then
+      path = bar.TEXTURES .. "pad-x-" .. name
+      bar.interactPath[name] = path
+    end
+  end
+  return path, idle, native and true or false
+end
+
+-- Client art fills its square, which the round crop would cut: it gets strips
+-- of its own, smaller and whole.
+bar.wholeShare = 0.7
+
+function bar.WholeStrips(parent, button, size)
+  local st = {}
+  local half = size / 2
+  local h = size / bar.strips
+  local n
+  for n = 1, bar.strips do
+    local y = half - (n - 1) * h
+    local tex = parent:CreateTexture(nil, "ARTWORK")
+    tex:SetWidth(size)
+    tex:SetHeight(h)
+    tex:SetPoint("TOPLEFT", button, "CENTER", -half, y)
+    tex.uuiCoord = { 0, 1, (n - 1) / bar.strips, n / bar.strips }
+    tex.uuiRect = { -half, y, size, h }
+    table.insert(st, tex)
+  end
+  return { regions = st, path = false }
+end
+
+-- Draws the client art `path` in a view's icon set (nil hides it); returns the
+-- strips drawn.
+function bar.PaintNative(view, set, button, path)
+  local want
+  if path then
+    want = set.native
+    if not want then
+      want = bar.WholeStrips(view, button,
+        button.spec.size * bar.wholeShare * bar.scale)
+      set.native = want
+    end
+  end
+  if set.drawn and set.drawn ~= want then bar.SetIcon(set.drawn, nil) end
+  set.drawn = want
+  if want then
+    bar.SetIcon(want, path)
+    bar.Fit(want, button)
+  end
+  return want
+end
+
+-- Forever flashes X while the melee auto attack runs (PLAYER_ENTER_COMBAT to
+-- PLAYER_LEAVE_COMBAT), as the stock attack button flashes. Every frame only
+-- while it runs.
+function bar.AttackFlash(now)
+  local on = false
+  if bar.melee and bar.active then
+    local step = math.floor(now / bar.flashRate)
+    on = step - 2 * math.floor(step / 2) == 0
+  end
+  if on == (bar.flashOn or false) then return end
+  bar.flashOn = on
+  if bar.viewKey == 0 then bar.Paint(0, bar.xIndex) end
+end
+
+-- One button of one hidden view per frame while the bar is up, so a page is
+-- ready before it is held (5 views x 10 buttons: every view within ~2 s).
+function bar.Warm()
+  local count = table.getn(bar.buttons)
+  local i = (bar.warmAt or 0) + 1
+  if i > bar.viewCount * count then i = 1 end
+  bar.warmAt = i
+  local key = math.floor((i - 1) / count)
+  if key ~= bar.viewKey then bar.Paint(key, i - key * count) end
+end
+
+-- Shows view `key`; true when it changed. Slots follow at once (clicks and
+-- flashes); the rest of each button is refreshed the next frame.
+function bar.ShowView(key)
+  if key == bar.viewKey then return false end
+  local old = bar.viewKey and bar.views[bar.viewKey]
+  if old then old:Hide() end
+  bar.viewKey = key
+  local view = key >= 0 and bar.View(key) or nil
+  local n
+  for n = 1, table.getn(bar.buttons) do
+    -- Not warmed yet (held within the first seconds): made now, once.
+    if view and not view.sets[n] then bar.Paint(key, n) end
+    if view then bar.Fit(view.sets[n], bar.buttons[n]) end
+    bar.buttons[n].uuiSlot = bar.ViewSlot(key, n)
+  end
+  if view then view:Show() end
+  return true
+end
+
+-- Buttons --------------------------------------------------------------------------
+
+function bar.Page()
+  local arc = bar.M.hudArc
+  return arc and arc.Page() or tonumber(CURRENT_ACTIONBAR_PAGE) or 1
+end
+
+-- LB held with no page: the friendly targeting bar is drawn.
+function bar.Friendly()
+  return bar.lb and bar.shown == "" and true or false
+end
+
+-- Action slot of a button with what is drawn now, or nil for a basic action
+-- or a targeting button.
+function bar.Action(index)
+  return bar.ViewSlot(bar.ViewKey(), index)
+end
+
+function bar.Click(button)
+  local slot = button.uuiSlot
+  if not slot then return end
+  local _, spell = Api("CursorHasSpell")
+  local _, item = Api("CursorHasItem")
+  if Truthy(spell) or Truthy(item) then
+    Api("PlaceAction", slot)
+  else
+    -- Looked up at press time: actionpress.lua wraps the global.
+    Api("UseAction", slot)
+  end
+end
+
+function bar.Drop(button)
+  if button.uuiSlot then Api("PlaceAction", button.uuiSlot) end
+end
+
+function bar.Build(index)
+  local spec = bar.layout[index]
+  local s = bar.scale
+  local size = spec.size * s
+  local button = CreateFrame("Button", "UnrealUIMobileGamepadButton" .. index, bar.frame)
+  button:SetWidth(size)
+  button:SetHeight(size)
+  bar.Place(button, spec.x, spec.y * s)
+  Call(button, "RegisterForClicks", "LeftButtonUp")
+  button:SetScript("OnClick", function() bar.Click(button) end)
+  button:SetScript("OnReceiveDrag", function() bar.Drop(button) end)
+
+  button.spec = spec
+  button.uuiIndex = index
+  button.art = spec.round and bar.slotArt.round or bar.slotArt.square
+  button.shadow = button:CreateTexture(nil, "BACKGROUND")
+  button.empty = button:CreateTexture(nil, "BORDER")
+  -- Icons live in the page views (bar.View).
+
+  -- Border, text and glyph sit on a child so they always draw over the icon.
+  local top = CreateFrame("Frame", nil, button)
+  top:SetAllPoints(button)
+  top:SetFrameLevel(button:GetFrameLevel() + 2)
+  Call(top, "EnableMouse", false)
+  button.top = top
+  button.border = top:CreateTexture(nil, "ARTWORK")
+  -- The glyph reaches past the button: a level up, so a neighbour's border
+  -- never cuts it.
+  local tip = CreateFrame("Frame", nil, top)
+  tip:SetAllPoints(button)
+  tip:SetFrameLevel(button:GetFrameLevel() + 3)
+  Call(tip, "EnableMouse", false)
+  button.glyph = tip:CreateTexture(nil, "OVERLAY")
+  button.cooldown = bar.Font(top, 20)
+  button.cooldown:SetPoint("CENTER", top, "CENTER", 0, 0)
+  button.count = bar.Font(top, 13)
+  button.count:SetPoint("BOTTOMRIGHT", top, "BOTTOMRIGHT", -5, 5)
+  bar.buttons[index] = button
+  bar.Dress(button)
+  return button
+end
+
+-- Sizes and art for the resting or pressed state (section 2: pressed is 4
+-- smaller and 2 lower).
+-- The border alone: all a slot turning current (or back) changes.
+function bar.Border(button)
+  local s = bar.scale
+  local down = button.uuiDown
+  local size = (button.spec.size - (down and 4 or 0)) * s
+  local state = down and "pressed" or button.uuiCurrent and "selected" or "border"
+  if state == button.uuiBorder then return end
+  button.uuiBorder = state
+  -- The selected art is drawn 4 pixels of 64 outside the button on each side.
+  Sized(button.border, button, state == "selected" and size * 80 / 64 or size,
+    0, down and -2 * s or 0)
+  bar.SlotArt(button.border, button.art[state])
+end
+
+function bar.Dress(button)
+  local s = bar.scale
+  local spec = button.spec
+  local down = button.uuiDown
+  local size = (spec.size - (down and 4 or 0)) * s
+  local y = down and -2 * s or 0
+
+  Sized(button.shadow, button, size * 88 / 64, 0, y)
+  bar.SlotArt(button.shadow, button.art.shadow)
+  Sized(button.empty, button, size, 0, y)
+  if spec.stick or button.uuiPlain then
+    bar.SlotArt(button.empty, bar.blank)
+  elseif spec.round then
+    bar.SlotArt(button.empty, bar.emptyFace[bar.family or "xbox"][spec.id])
+  else
+    bar.SlotArt(button.empty, bar.emptyDpad[spec.id])
+  end
+  if button.mark then bar.SizeFriendly(button, size, y) end
+  bar.Border(button)
+
+  -- Centred on the corner (a round slot: just outside its rim on the
+  -- diagonal), so it covers as little of the icon as it can (user request).
+  local corner = spec.round and spec.size * 0.43 or spec.size / 2 + 1
+  button.glyph:SetWidth(bar.slotGlyph * s)
+  button.glyph:SetHeight(bar.slotGlyph * s)
+  button.glyph:ClearAllPoints()
+  button.glyph:SetPoint("CENTER", button, "CENTER", corner * s, corner * s + y)
+  bar.Glyph(button.glyph, spec.id)
+end
+
+function bar.SetDown(button, down)
+  down = down and true or false
+  if (button.uuiDown or false) == down then return end
+  button.uuiDown = down
+  bar.Dress(button)
+  local view = bar.viewKey and bar.views[bar.viewKey]
+  local set = view and view.sets[button.uuiIndex]
+  if set then bar.Fit(set, button) end
+  if set and set.skull then bar.Fit(set.skull, button) end
+  bar.FollowBurst(button)
+end
+
+-- The touch HUD's press burst (roundbuttons.lua), landing on the pad ring.
+function bar.Burst(button)
+  local round = bar.M.roundButtons
+  if not bar.active or not round then return end
+  if not button.uuiBurst then button.uuiBurst = { button = button } end
+  -- The width share the ring has now.
+  local size = button.spec.size
+  button.uuiBurst.share = button.uuiDown and (size - 4) / size or 1
+  round.burst.Play(button.uuiBurst)
+  bar.FollowBurst(button)
+end
+
+-- The burst sits on the ring, lower while the slot is pressed.
+function bar.FollowBurst(button)
+  local st = button.uuiBurst
+  if not st or not st.frame then return end
+  st.frame:ClearAllPoints()
+  st.frame:SetPoint("CENTER", button, "CENTER", 0,
+    button.uuiDown and -2 * bar.scale or 0)
+end
+
+function bar.Cooldown(button, slot)
+  local text = ""
+  if slot then
+    local _, start, duration, enable = Query("GetActionCooldown", slot)
+    start, duration = tonumber(start), tonumber(duration)
+    -- The cooldown model draws nothing here; the global cooldown is not shown.
+    if start and duration and duration > 1.5 and enable ~= 0 then
+      local left = start + duration - GetTime()
+      if left >= 60 then
+        text = math.ceil(left / 60) .. "m"
+      elseif left > 0 then
+        text = tostring(math.ceil(left))
+      end
+    end
+  end
+  if text ~= button.uuiCooldownText then
+    button.uuiCooldownText = text
+    button.cooldown:SetText(text)
+  end
+end
+
+-- Button `index` in the shown view: its icon and tint (bar.Paint), then the
+-- parts every view shares.
+function bar.Refresh(index)
+  local button = bar.buttons[index]
+  local key = bar.viewKey or bar.ViewKey()
+  local friendly = key < 0
+  local slot, path, outOfRange = nil, nil, false
+  if not friendly then slot, path, outOfRange = bar.Paint(key, index) end
+  -- Nothing held, X always has an icon, some see-through: a plain face, or the
+  -- empty slot's engraved letter shows through.
+  local plain = key == 0 and index == bar.xIndex or nil
+  if plain ~= button.uuiPlain then
+    button.uuiPlain = plain
+    bar.Dress(button)
+  end
+  button.uuiSlot = slot
+  local current, count = false, ""
+  local mouse = slot and true or false
+  if mouse ~= button.uuiMouse then
+    button.uuiMouse = mouse
+    Call(button, "EnableMouse", mouse)
+  end
+
+  if slot and path then
+    local _, now = Query("IsCurrentAction", slot)
+    current = Truthy(now)
+    if not current then
+      local _, repeating = Query("IsAutoRepeatAction", slot)
+      current = Truthy(repeating)
+    end
+    local _, consumable = Query("IsConsumableAction", slot)
+    if Truthy(consumable) then
+      local _, n = Query("GetActionCount", slot)
+      count = tostring(tonumber(n) or 0)
+    end
+  end
+  -- Forever checks X while the melee auto attack runs.
+  if key == 0 and index == bar.xIndex then current = bar.melee and true or false end
+  if outOfRange ~= button.uuiOutOfRange then
+    button.uuiOutOfRange = outOfRange
+    button.glyph:SetVertexColor(1, outOfRange and 0.2 or 1, outOfRange and 0.2 or 1)
+  end
+  if current ~= (button.uuiCurrent or false) then
+    button.uuiCurrent = current
+    bar.Border(button)
+  end
+  if count ~= button.uuiCountText then
+    button.uuiCountText = count
+    button.count:SetText(count)
+  end
+  bar.Cooldown(button, path and slot or nil)
+  bar.PaintFriendly(button, friendly and bar.friendly[button.spec.id])
+end
+
+-- Friendly targeting ----------------------------------------------------------------
+
+-- Parts made the first time LB is held: most players never pay for them.
+function bar.FriendlyParts(button)
+  if button.mark then return end
+  local s = bar.scale
+  local spec = button.spec
+  if spec.round then
+    -- The client paints portraits as circles (merchant.lua header, user
+    -- screenshot 2026-12-04): no strips needed.
+    button.portrait = button:CreateTexture(nil, "ARTWORK")
+  else
+    button.fill = button:CreateTexture(nil, "ARTWORK")
+    button.fill:SetTexture("Interface\\BUTTONS\\WHITE8X8")
+  end
+  -- Over the icon, under the border.
+  button.mark = button.top:CreateTexture(nil, "BORDER")
+  local rect = bar.friendly[spec.id].mark or bar.friendlyRing
+  button.mark:SetTexture(bar.TEXTURES .. "gamepad-targeting")
+  button.mark:SetTexCoord(rect[1] / 512, rect[2] / 512, rect[3] / 256, rect[4] / 256)
+  bar.Dress(button)
+end
+
+-- Sizes of the targeting parts; `size` and `y` as bar.Dress has them.
+function bar.SizeFriendly(button, size, y)
+  local s = bar.scale
+  if button.portrait then Sized(button.portrait, button, size - 6 * s, 0, y) end
+  if button.fill then Sized(button.fill, button, size - 8 * s, 0, y) end
+  Sized(button.mark, button, button.spec.round and size or size - 6 * s, 0, y)
+end
+
+local function Show(region, shown)
+  if not region then return end
+  if shown then region:Show() else region:Hide() end
+end
+
+-- `want` is the button's bar.friendly entry while LB is held, else nil.
+-- Missing units leave the empty slot art, as Forever disables the button.
+function bar.PaintFriendly(button, want)
+  if not want then
+    if button.uuiFriendly then
+      button.uuiFriendly, button.uuiUnitKey = nil, nil
+      Show(button.portrait, false)
+      Show(button.fill, false)
+      Show(button.mark, false)
+    end
+    return
+  end
+  bar.FriendlyParts(button)
+  button.uuiFriendly = true
+  if want.marker then return bar.PaintMarker(button) end
+  local unit = want.unit
+  local _, exists = Api("UnitExists", unit)
+  exists = Truthy(exists)
+  if exists and want.notPlayer then
+    local fn = U.G("UnitIsUnit")
+    if type(fn) == "function" then
+      local ok, same = pcall(fn, "player", unit)
+      if ok and Truthy(same) then exists = false end
+    end
+  end
+  if want.portrait then
+    Show(button.mark, true)
+    if not exists then
+      button.uuiUnitKey = nil
+      Show(button.portrait, false)
+      return
+    end
+    -- Painted again only when the unit changes (it renders a portrait).
+    local _, name = Api("UnitName", unit)
+    local key = tostring(name)
+    if key ~= button.uuiUnitKey then
+      button.uuiUnitKey = key
+      if type(SetPortraitTexture) ~= "function"
+        or not pcall(SetPortraitTexture, button.portrait, unit) then
+        button.portrait:SetTexture(bar.TEXTURES .. "hud-target")
+      end
+    end
+    Show(button.portrait, true)
+    return
+  end
+  -- Party: the numerals show while in a party, dimmed on an empty seat.
+  local _, party = Api("UnitExists", "party1")
+  Show(button.mark, Truthy(party))
+  button.mark:SetAlpha(exists and 1 or 0.4)
+  if not exists then
+    Show(button.fill, false)
+    return
+  end
+  local _, _, class = Api("UnitClass", unit)
+  local media = U.media
+  local r, g, b
+  if media and type(media.ClassColor) == "function" then r, g, b = media.ClassColor(class) end
+  button.fill:SetVertexColor(r or 0.5, g or 0.5, b or 0.5)
+  Show(button.fill, true)
+end
+
+-- The marker LB + Y would set next (dimmed: the next press removes it), as
+-- Forever's inspect button shows it while a targeting modifier is held.
+function bar.PaintMarker(button)
+  Show(button.mark, true)
+  local _, exists = Api("UnitExists", "target")
+  local mark, shown = 0, nil
+  if Truthy(exists) then
+    mark = bar.MarkerAfter()
+    local _, current = Api("GetRaidTargetIndex", "target")
+    shown = mark > 0 and mark or tonumber(current)
+  end
+  if not shown or shown < 1 then
+    button.uuiUnitKey = nil
+    Show(button.portrait, false)
+    return
+  end
+  local key = "mark" .. shown .. (mark > 0 and "" or "x")
+  if key ~= button.uuiUnitKey then
+    button.uuiUnitKey = key
+    local row = math.floor((shown - 1) / 4)
+    local col = shown - 1 - 4 * row
+    button.portrait:SetTexture(bar.raidIcons)
+    button.portrait:SetTexCoord(col / 4, (col + 1) / 4, row / 4, (row + 1) / 4)
+    button.portrait:SetAlpha(mark > 0 and 1 or 0.4)
+  end
+  Show(button.portrait, true)
+end
+
+-- Forever's next friendly raid marker (TargetActionBars/Shared.lua): one up
+-- from the target's, 0 (remove) after the last. Forever also skips markers in
+-- use; that needs every unit's marker and is left out.
+function bar.MarkerAfter()
+  local _, current = Api("GetRaidTargetIndex", "target")
+  local mark = (tonumber(current) or 0) + 1
+  if mark > 8 then return 0 end
+  return mark
+end
+
+-- LB + Y released: sets that marker on the target.
+function bar.NextMarker()
+  local _, exists = Api("UnitExists", "target")
+  local fn = U.G("SetRaidTarget")
+  if not Truthy(exists) or type(fn) ~= "function" then return end
+  pcall(fn, "target", bar.MarkerAfter())
+  bar.dirty = true
+end
+
+-- Held pages -----------------------------------------------------------------------
+
+function bar.Select(page)
+  if bar.M.pageButtons then bar.M.pageButtons.Select(page) end
+end
+
+-- One return of GetGamepadHeldModifiers as text.
+function bar.ModifierText(value)
+  if type(value) == "string" then return value end
+  if type(value) ~= "table" then return "" end
+  local found = ""
+  local k, v
+  for k, v in pairs(value) do
+    if type(v) == "string" then found = found .. " " .. v end
+    if type(k) == "string" and Truthy(v) then found = found .. " " .. k end
+  end
+  return found
+end
+
+-- What GetGamepadHeldModifiers names, as one string. It is undocumented and
+-- read "" with nothing held, "LB" with LB held (emulator 2026-12-05); tables
+-- naming a modifier are read too. Read every frame while active, so the
+-- function is looked up once and a lone string costs no allocation.
+function bar.Modifiers()
+  local fn = bar.heldFn
+  if fn == nil then
+    fn = U.G("GetGamepadHeldModifiers")
+    if type(fn) ~= "function" then fn = false end
+    bar.heldFn = fn
+  end
+  if not fn then return "" end
+  local ok, a, b, c = pcall(fn)
+  if not ok then return "" end
+  if b == nil and c == nil and type(a) == "string" then return a end
+  return bar.ModifierText(a) .. " " .. bar.ModifierText(b) .. " " .. bar.ModifierText(c)
+end
+
+-- The held page's hold, or "". RT and RB are seen through the button events;
+-- LT and LB are the client's modifiers.
+function bar.Hold()
+  local found = bar.Modifiers()
+  bar.lb = (bar.down.LB or string.find(found, "LB", 1, true)) and true or false
+  local lt = bar.down.LT or string.find(found, "LT", 1, true)
+  if lt and bar.down.RT then return "LT+RT" end
+  if bar.down.RB then return "RB" end
+  if bar.down.RT then return "RT" end
+  if lt then return "LT" end
+  return ""
+end
+
+-- Brings page and bindings in line with what is held. `full` (the periodic
+-- refresh) also puts back a held page something else turned.
+-- RB that may still be a tap turns nothing: a page change and binding writes
+-- cost frames, and a tap only targets (user 2026-12-05: no hitch when
+-- targeting). Its page comes once the tap ends or another button goes down.
+-- RT and RB pages turn no client page either (the client then refreshes its
+-- whole HUD): their slots are fired from the press event (bar.PressSlot).
+-- When RB stops being a tap its page is painted at once and its bindings are
+-- written the frame after (bar.defer), so writes and repaint never share a
+-- frame (user: RB page appeared with a hitch) and the page shows without
+-- delay (user: pages felt late). A press clears bar.defer: it needs them now.
+function bar.Turn(full)
+  if full then bar.ReadContext() end
+  local hold = bar.bound and bar.Hold() or ""
+  if hold ~= bar.hold then bar.hold, bar.since = hold, nil end
+  local apply = hold
+  if (hold == "RB" and bar.tapping) or bar.defer then apply = bar.applied end
+  local page = bar.holdPage[apply]
+  if bar.M.gamepadBinds.byPress[apply] then page = nil end
+  if apply ~= bar.applied then
+    bar.applied = apply
+    -- A page change costs a frame of its own: only a real one is sent.
+    if bar.Page() ~= (page or 1) then bar.Select(page or 1) end
+  elseif full and page and bar.Page() ~= page then
+    bar.Select(page)
+  end
+  -- The help line reads what it wants, not these writes (bar.HelpCommand).
+  -- LB + RB is Forever's HUD modifier: A sits or stands.
+  bar.ctx.sit = bar.lb and apply == "RB" or false
+  if GetTime() >= bar.readyAt then
+    bar.M.gamepadBinds.Sync(bar.bound, apply, bar.ctx)
+  end
+  if not bar.Wait(hold) then bar.shown = hold end
+end
+
+-- Basic actions that follow the context ---------------------------------------------
+
+-- A window Escape would close (vanilla CloseWindows): the client's panels,
+-- popups, the drop-down menu and UISpecialFrames.
+bar.panelFns = { "GetLeftFrame", "GetCenterFrame", "GetDoublewideFrame",
+  "GetFullScreenFrame" }
+bar.popups = { "StaticPopup1", "StaticPopup2", "StaticPopup3", "StaticPopup4",
+  "DropDownList1" }
+
+function bar.Visible(frame)
+  local ok, shown = Call(frame, "IsVisible")
+  return ok and Truthy(shown)
+end
+
+function bar.WindowOpen()
+  local n
+  for n = 1, table.getn(bar.panelFns) do
+    local ok, frame = Api(bar.panelFns[n])
+    if ok and bar.Visible(frame) then return bar.panelFns[n] end
+  end
+  for n = 1, table.getn(bar.popups) do
+    if bar.Visible(U.G(bar.popups[n])) then return bar.popups[n] end
+  end
+  local list = U.G("UISpecialFrames")
+  if type(list) == "table" then
+    for n = 1, table.getn(list) do
+      if bar.Visible(U.G(list[n])) then return tostring(list[n]) end
+    end
+  end
+  return false
+end
+
+-- A living target the player can attack (Forever's "attackable target").
+function bar.CanAttack()
+  local _, exists = Api("UnitExists", "target")
+  if not Truthy(exists) then return false end
+  local _, dead = Api("UnitIsDead", "target")
+  if Truthy(dead) then return false end
+  local fn = U.G("UnitCanAttack")
+  if type(fn) ~= "function" then return false end
+  local ok, can = pcall(fn, "player", "target")
+  return ok and Truthy(can)
+end
+
+-- What B and X do now (gamepadbinds.lua Wanted). Read on the periodic refresh
+-- and the frame after a cast, attack or target event.
+-- esc: the client's Escape has something to cancel. SpellStopCasting and
+-- SpellStopTargeting are protected on this client (official documentation),
+-- so a cast or a targeting cursor keeps B on Escape; it then stops the cast
+-- before the menu (user test 2026-12-05: Escape cleared the target, and opened
+-- the menu with nothing to cancel).
+function bar.ReadContext()
+  local ctx = bar.ctx
+  if not bar.bound then
+    ctx.esc, ctx.attack = false, false
+    return
+  end
+  local now = GetTime()
+  local _, targeting = Api("SpellIsTargeting")
+  local why = (now < bar.castUntil and "cast") or (now < bar.channelUntil and "channel")
+    or (Truthy(targeting) and "targeting") or (bar.Cursor() and "cursor")
+    or bar.WindowOpen()
+  ctx.esc = why and true or false
+  bar.escWhy = why
+  local attack = bar.CanAttack()
+  if attack ~= ctx.attack then
+    ctx.attack = attack
+    -- X's icon: repainted in every view-0 container.
+    if bar.views[0] then bar.Paint(0, bar.xIndex) end
+  end
+end
+
+-- B or X with nothing held, when the context left it unbound: B clears the
+-- target (Forever: stop casting, else stop targeting, else clear target; the
+-- first two stay with Escape), X starts the attack on an attackable target
+-- (Forever calls AttackTarget, a toggle here: never while it runs).
+-- TEMPORARY (B still opened the menu, user 2026-12-05): what B saw, in
+-- UnrealUIDiagDB.gamepadB. Remove once read.
+function bar.DiagB(stage)
+  if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
+  local list = UnrealUIDiagDB.gamepadB
+  if type(list) ~= "table" or list.marker ~= 1 then
+    list = { marker = 1 }
+    UnrealUIDiagDB.gamepadB = list
+  end
+  local binds = bar.M.gamepadBinds
+  local _, command = binds.Read(nil, "B")
+  local _, target = Api("UnitExists", "target")
+  local _, held = Api("GetGamepadHeldModifiers")
+  table.insert(list, {
+    stage = stage, t = GetTime(), command = tostring(command),
+    esc = bar.ctx.esc, why = tostring(bar.escWhy), attack = bar.ctx.attack,
+    bound = bar.bound, active = bar.active, applied = bar.applied,
+    hold = bar.hold, lb = bar.lb, done = tostring(binds.done),
+    target = Truthy(target), cursor = bar.Cursor(), held = tostring(held),
+    readyIn = bar.readyAt - GetTime(),
+  })
+  while table.getn(list) > 20 do table.remove(list, 1) end
+end
+
+function bar.Basic(id)
+  local _, command = bar.M.gamepadBinds.Read(nil, id)
+  if command then return end
+  if id == "B" then
+    Api("ClearTarget")
+  elseif not bar.melee and bar.CanAttack() then
+    Api("AttackTarget")
+  end
+end
+
+-- A cast or channel of `ms` started (0: it ended). Without a duration it is
+-- held 10 s at most; the stop events end it.
+function bar.Casting(field, ms)
+  if ms == 0 then
+    bar[field] = 0
+  else
+    bar[field] = GetTime() + (tonumber(ms) or 10000) / 1000 + 0.2
+  end
+  if bar.bound then bar.dirty = true end
+end
+
+-- Action slot a non-hold press fires itself, or nil: the D-pad with nothing
+-- held, every slot of an RT / RB page (their buttons are unbound while held;
+-- gamepadbinds.lua). LB's layer keeps the buttons it binds.
+function bar.PressSlot(id)
+  local binds = bar.M.gamepadBinds
+  local apply = bar.applied
+  if apply == "" then
+    if bar.lb then return nil end
+    return binds.dpad[id]
+  end
+  if not binds.byPress[apply] then return nil end
+  if bar.lb and binds.friendly[id] then return nil end
+  local n
+  for n = 1, table.getn(binds.slots) do
+    if binds.slots[n] == id then
+      return (bar.holdPage[apply] - 1) * (tonumber(NUM_ACTIONBUTTONS) or 12) + n
+    end
+  end
+  return nil
+end
+
+-- Seconds a hold must last before it is drawn, or nil to draw it at once.
+function bar.Wait(hold)
+  if hold == "LT" or hold == "RT" then return bar.combo end
+  if hold == "RB" and bar.tapping then return bar.tap end
+  return nil
+end
+
+-- Once a frame. LT and RT never go down or up in the same instant: one of them
+-- alone is drawn only once it stays, so LT + RT does not flash page 1 or 2.
+-- RB waits too while it may be a tap, which ends when it stays.
+-- The frame a press lands in can last longer than the wait (120-200 ms seen,
+-- emulator 2026-12-05) with the other trigger still queued behind it, so the
+-- wait starts at the first frame after the press, never at the press itself.
+function bar.Settle()
+  local hold = bar.hold
+  local wait = bar.Wait(hold)
+  if not wait or bar.shown == hold then return end
+  if not bar.since then
+    bar.since = GetTime()
+  elseif GetTime() - bar.since >= wait then
+    -- No longer a tap: painted now, bindings next frame (bar.Turn).
+    if bar.tapping then bar.tapping, bar.defer = nil, true end
+    bar.shown = hold
+  end
+end
+
+-- The client's pad cursor is steering a window.
+function bar.Cursor()
+  local _, cursor = Api("IsGamepadCursorActive")
+  return Truthy(cursor)
+end
+
+-- RB went down or up. Released soon, with nothing else pressed meanwhile, it
+-- was a tap: Forever's "target the nearest enemy".
+function bar.Tap(down)
+  if down then
+    bar.tapping = bar.hold == "" and not bar.lb and not bar.Cursor() or nil
+  elseif bar.tapping then
+    bar.tapping = nil
+    Api("TargetNearestEnemy")
+    return true
+  end
+end
+
+-- Y with nothing held: the client's own unit menu of the target.
+function bar.TargetMenu()
+  local _, exists = Api("UnitExists", "target")
+  if Truthy(exists) and U.ShowUnitFrameMenu then
+    U.ShowUnitFrameMenu(nil, "target")
+  end
+end
+
+-- A pad button went down or up (GAMEPAD_BUTTON_PRESSED / RELEASED).
+function bar.Press(id, down)
+  if not bar.bound or type(id) ~= "string" then return end
+  -- Any press needs the bindings of what is held now.
+  bar.defer = nil
+  if down and id ~= "RB" then bar.tapping = nil end
+  if id == "B" then bar.DiagB(down and "down" or "up") end
+  local tap
+  if bar.holdButtons[id] then
+    if id == "RB" then
+      -- A tap only counts with nothing held: read LT / LB first.
+      if down then bar.Turn() end
+      tap = bar.Tap(down) or bar.tapping
+    end
+    bar.down[id] = down or nil
+  elseif down then
+    -- LT and LB are seen only by polling: read them now, or a D-pad press in
+    -- the frame LT went down would fire both the LT layer and the slot below.
+    bar.Turn()
+  end
+  if id == "START" then
+    -- Start is unbound (gamepadbinds.lua): the quick menu, not the Game Menu.
+    if down and bar.M.quickActions then bar.M.quickActions.Toggle() end
+  elseif down and not bar.holdButtons[id] and not bar.Cursor() then
+    local slot = bar.PressSlot(id)
+    if slot then
+      Api("UseAction", slot)
+    elseif id == "Y" and bar.applied == "" then
+      -- LB + Y: the raid marker, else the target menu (both on release).
+      if bar.lb then bar.marking = true else bar.inspect = true end
+    elseif (id == "B" or id == "X") and bar.applied == "" and not bar.lb then
+      bar.Basic(id)
+    end
+  elseif not down and id == "Y" and bar.inspect then
+    -- As Forever, the target menu opens when Y is let go.
+    bar.inspect = nil
+    bar.TargetMenu()
+  elseif not down and id == "Y" and bar.marking then
+    bar.marking = nil
+    bar.NextMarker()
+  end
+  local n
+  for n = 1, table.getn(bar.buttons) do
+    local button = bar.buttons[n]
+    if button.spec.id == id then
+      button.uuiUntil = nil
+      bar.SetDown(button, down)
+      if down then bar.Burst(button) end
+    end
+  end
+  -- RB, RT and LT repaint only their shoulder here: the page is drawn when
+  -- bar.shown changes, a frame after any binding write. LB shows the
+  -- friendly bar at once.
+  if tap or (bar.holdButtons[id] and id ~= "LB") then
+    bar.Turn()
+    if bar.active then bar.PaintShoulders() end
+  elseif id == "LB" then
+    bar.Update()
+  end
+end
+
+-- Four page numbers, each under the glyphs that hold it.
+function bar.BuildTabs()
+  local s = bar.scale
+  local n, i
+  for n = 1, table.getn(bar.holds) do
+    local x = (n - 2.5) * 40
+    local tab = CreateFrame("Frame", nil, bar.frame)
+    tab:SetWidth(20 * s)
+    tab:SetHeight(20 * s)
+    tab:SetPoint("CENTER", bar.frame, "CENTER", x * s, bar.tabY * s)
+    -- Idle and selected art both made once: a page change only shows / hides.
+    tab.art = tab:CreateTexture(nil, "ARTWORK")
+    tab.art:SetAllPoints(tab)
+    tab.art:SetTexture(bar.TEXTURES .. "page-button")
+    tab.sel = tab:CreateTexture(nil, "ARTWORK")
+    tab.sel:SetAllPoints(tab)
+    tab.sel:SetTexture(bar.TEXTURES .. "page-button-selected")
+    tab.sel:Hide()
+    tab.text = bar.Font(tab, 15)
+    -- This font draws right of and above its anchor (measured on an emulator
+    -- screenshot): nudged back to the middle of the circle.
+    tab.text:SetPoint("CENTER", tab, "CENTER", -1.75, -0.75)
+    tab.text:SetText(tostring(n))
+    tab.glyphs = {}
+    local ids = bar.holdGlyphs[n]
+    local count = table.getn(ids)
+    for i = 1, count do
+      local glyph = tab:CreateTexture(nil, "ARTWORK")
+      glyph:SetWidth(25.5 * s)
+      glyph:SetHeight(25.5 * s)
+      glyph:SetPoint("CENTER", bar.frame, "CENTER",
+        (x + (i - (count + 1) / 2) * 26) * s, (bar.tabY + 20) * s)
+      glyph.uuiId = ids[i]
+      bar.Glyph(glyph, ids[i])
+      tab.glyphs[i] = glyph
+    end
+    -- Two holds at once: a plus between their glyphs.
+    if count > 1 then
+      local plus = bar.Font(tab, 18)
+      plus:SetPoint("CENTER", bar.frame, "CENTER", x * s - 1.75,
+        (bar.tabY + 20) * s - 1.5)
+      plus:SetText("+")
+    end
+    bar.tabs[n] = tab
+  end
+end
+
+function bar.PaintTabs()
+  local page = bar.holdPage[bar.shown]
+  local n
+  for n = 1, table.getn(bar.tabs) do
+    local tab = bar.tabs[n]
+    local selected = n == page
+    if selected ~= (tab.uuiSelected or false) then
+      tab.uuiSelected = selected
+      if selected then
+        tab.art:Hide()
+        tab.sel:Show()
+      else
+        tab.sel:Hide()
+        tab.art:Show()
+      end
+    end
+  end
+end
+
+-- Targeting shoulders ---------------------------------------------------------------
+
+function bar.BuildShoulders()
+  local s = bar.scale
+  local n
+  for n = 1, table.getn(bar.shoulders) do
+    local spec = bar.shoulders[n]
+    local function Part(layer, rect)
+      local tex = bar.frame:CreateTexture(nil, layer)
+      tex:SetWidth(bar.shoulderWidth * s)
+      tex:SetHeight(bar.shoulderHeight * s)
+      bar.Place(tex, spec.x, spec.y * s)
+      tex:SetTexture(bar.TEXTURES .. "gamepad-targeting")
+      tex:SetTexCoord(rect[1] / 512, rect[2] / 512, rect[3] / 256, rect[4] / 256)
+      return tex
+    end
+    Part("BACKGROUND", spec.back)
+    Part("BORDER", spec.icon)
+    local pressed = Part("ARTWORK", spec.pressed)
+    pressed:Hide()
+    bar.shoulderPressed[spec.id] = pressed
+    -- The bumper's glyph, top right as on the slots.
+    local glyph = bar.frame:CreateTexture(nil, "OVERLAY")
+    glyph:SetWidth(bar.slotGlyph * s)
+    glyph:SetHeight(bar.slotGlyph * s)
+    glyph:SetPoint("CENTER", pressed, "TOPRIGHT", -2 - 7.5 * s, -2 - 7.5 * s)
+    bar.Glyph(glyph, spec.id)
+    bar.shoulderGlyphs[spec.id] = glyph
+  end
+end
+
+-- The pressed frame while the bumper is held.
+function bar.PaintShoulders()
+  local id, tex
+  for id, tex in pairs(bar.shoulderPressed) do
+    local held
+    if id == "LB" then held = bar.lb else held = bar.down.RB end
+    held = held and true or false
+    if held ~= (tex.uuiHeld or false) then
+      tex.uuiHeld = held
+      if held then tex:Show() else tex:Hide() end
+    end
+  end
+end
+
+-- Help line ----------------------------------------------------------------------------
+
+function bar.CommandText(command)
+  if not command then return nil end
+  local _, _, party = string.find(command, "^TARGETPARTYMEMBER(%d)$")
+  if party then
+    return string.format(bar.M.L("GAMEPAD_PARTY"), tonumber(party))
+  end
+  if bar.commands[command] then return bar.M.L(bar.commands[command]) end
+  local name = U.G("BINDING_NAME_" .. command)
+  return type(name) == "string" and name or command
+end
+
+-- One container per held state ("none", "LB", "page"): a page change shows
+-- one and hides another; text is laid out only when it changes (bar.BuildHelp).
+bar.helpBoxes = {}
+
+function bar.HelpHeld()
+  return bar.shown ~= "" and "page" or bar.lb and "LB" or "none"
+end
+
+function bar.HelpBox(held)
+  local box = bar.helpBoxes[held]
+  if box then return box end
+  box = CreateFrame("Frame", nil, bar.frame)
+  box:SetAllPoints(bar.frame)
+  Call(box, "EnableMouse", false)
+  box:Hide()
+  box.legend = {}
+  bar.helpBoxes[held] = box
+  return box
+end
+
+function bar.Entry(box, n)
+  local entry = box.legend[n]
+  if entry then return entry end
+  entry = {
+    glyph = box:CreateTexture(nil, "ARTWORK"),
+    text = bar.Font(box, 13),
+  }
+  entry.glyph:SetWidth(bar.legendHeight)
+  entry.glyph:SetHeight(bar.legendHeight)
+  box.legend[n] = entry
+  return entry
+end
+
+-- Shows the box of what is held; builds it the first time only.
+function bar.PaintHelp()
+  local held = bar.HelpHeld()
+  if held == bar.helpHeld then return end
+  local old = bar.helpHeld and bar.helpBoxes[bar.helpHeld]
+  if old then old:Hide() end
+  bar.helpHeld = held
+  local box = bar.HelpBox(held)
+  if not box.signature then bar.LayHelp(held, box) end
+  box:Show()
+end
+
+-- The command a help item names. Buttons the bar writes itself are read from
+-- what it wants with nothing held, so its own RT / RB writes never change the
+-- line (GAMEPAD_BINDINGS_CHANGED would rebuild it on every page).
+function bar.HelpCommand(item)
+  local binds = bar.M.gamepadBinds
+  local id = item[1]
+  if item.layer == "LB" and binds.friendly[id] then return binds.friendly[id] end
+  if not item.layer and bar.bound and binds.Store().original then
+    local i
+    for i = 1, table.getn(binds.base) do
+      if binds.base[i] == id then
+        local base = binds.Wanted("")
+        return base[id]
+      end
+    end
+  end
+  local _, command = binds.Read(item.layer, id)
+  return command
+end
+
+-- Lays out again every box made so far whose text changed (bindings, glyph
+-- style). Run from the periodic refresh, never in a frame that turns a page.
+function bar.BuildHelp()
+  bar.helpDirty = nil
+  local held, box
+  for held, box in pairs(bar.helpBoxes) do bar.LayHelp(held, box) end
+end
+
+function bar.LayHelp(held, box)
+  local list = bar.help[held]
+  local shown, signature = {}, held .. (bar.family or "")
+  local n
+  for n = 1, table.getn(list) do
+    local item = list[n]
+    local text
+    if item.key then
+      text = bar.M.L(item.key)
+    else
+      text = bar.CommandText(bar.HelpCommand(item))
+    end
+    if text then
+      table.insert(shown, { id = item[1], text = text })
+      signature = signature .. item[1] .. text
+    end
+  end
+  if signature == box.signature then return end
+  box.signature = signature
+
+  -- One line under each half, from its screen side.
+  local right = 0
+  for n = 1, table.getn(shown) do
+    local entry = bar.Entry(box, n)
+    bar.Glyph(entry.glyph, shown[n].id)
+    entry.text:SetText(shown[n].text)
+    local ok, width = Call(entry.text, "GetStringWidth")
+    entry.width = bar.legendHeight + 4 + (ok and tonumber(width) or 80)
+    entry.side = bar.leftHand[shown[n].id] and "LEFT" or "RIGHT"
+    if entry.side == "RIGHT" then
+      right = right + entry.width + (right > 0 and 16 or 0)
+    end
+  end
+  local x = { LEFT = bar.margin, RIGHT = -bar.margin - right }
+  local y = -43 * bar.scale - bar.legendHeight / 2 - 4
+  for n = 1, table.getn(box.legend) do
+    local entry = box.legend[n]
+    if n <= table.getn(shown) then
+      entry.glyph:ClearAllPoints()
+      entry.glyph:SetPoint("LEFT", bar.frame, entry.side, x[entry.side], y)
+      entry.text:ClearAllPoints()
+      entry.text:SetPoint("LEFT", entry.glyph, "RIGHT", 4, 0)
+      entry.glyph:Show()
+      entry.text:Show()
+      x[entry.side] = x[entry.side] + entry.width + 16
+    else
+      entry.glyph:Hide()
+      entry.text:Hide()
+    end
+  end
+end
+
+-- Bar ----------------------------------------------------------------------------------
+
+function bar.Create()
+  if bar.frame then return end
+  local s = bar.scale
+  local frame = CreateFrame("Frame", "UnrealUIMobileGamepadBar", UIParent)
+  -- As wide as the screen; it takes no mouse, so the middle stays free.
+  frame:SetHeight(86 * s)
+  frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0,
+    bar.bottom + bar.legendHeight + 4)
+  frame:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0,
+    bar.bottom + bar.legendHeight + 4)
+  frame:SetFrameStrata("MEDIUM")
+  frame:SetScale(bar.zoom)
+  frame:Hide()
+  bar.frame = frame
+  local n
+  for n = 1, table.getn(bar.layout) do bar.Build(n) end
+  bar.BuildTabs()
+  bar.BuildShoulders()
+end
+
+function bar.SetFamily(family)
+  if family ~= "playstation" and family ~= "switch" then family = "xbox" end
+  if family == bar.family then return end
+  bar.family = family
+  if not bar.frame then return end
+  local n
+  for n = 1, table.getn(bar.buttons) do bar.Dress(bar.buttons[n]) end
+  local i
+  for n = 1, table.getn(bar.tabs) do
+    for i = 1, table.getn(bar.tabs[n].glyphs) do
+      bar.Glyph(bar.tabs[n].glyphs[i], bar.tabs[n].glyphs[i].uuiId)
+    end
+  end
+  local id, glyph
+  for id, glyph in pairs(bar.shoulderGlyphs) do bar.Glyph(glyph, id) end
+  -- Glyphs of every help box are set again on the next refresh.
+  local held, box
+  for held, box in pairs(bar.helpBoxes) do box.signature = nil end
+  bar.helpDirty = true
+end
+
+function bar.Enabled()
+  return not bar.M.gamepadBinds.Store().off
+end
+
+function bar.SetEnabled(value)
+  bar.M.gamepadBinds.Store().off = (not value) and true or nil
+  bar.Update()
+end
+
+-- The touch HUD leaves or comes back at once.
+function bar.MoveTouchHud()
+  local arc, pages = bar.M.hudArc, bar.M.pageButtons
+  if pages then pages.settleUntil = GetTime() + pages.settle end
+  if arc then
+    arc.Settle()
+    arc.Apply()
+  end
+end
+
+function bar.SetActive(active)
+  if active == bar.active then return end
+  bar.active = active
+  if active then
+    bar.Create()
+    local family = U.Gamepad.Detect()
+    bar.family = nil
+    bar.SetFamily(family)
+    bar.familyAt = GetTime() + bar.slow
+    bar.flashing = nil
+    local n
+    for n = 1, table.getn(bar.buttons) do
+      bar.buttons[n].uuiUntil = nil
+      bar.SetDown(bar.buttons[n], false)
+    end
+    -- From now on hudarc.lua and pagebuttons.lua also move buttons in combat.
+    bar.movesHud = true
+    -- Nothing held is page 1, whatever touch had selected.
+    if bar.applied == "" or bar.M.gamepadBinds.byPress[bar.applied] then bar.Select(1) end
+  else
+    if bar.frame then bar.frame:Hide() end
+  end
+  bar.MoveTouchHud()
+end
+
+function bar.SetBound(bound)
+  if bound == bar.bound then return end
+  bar.bound = bound
+  -- Without the controller, touch paging starts from page 1 again.
+  if not bound then
+    bar.down, bar.hold, bar.shown, bar.lb = {}, "", "", false
+    bar.applied, bar.tapping = "", nil
+    bar.Select(1)
+  end
+end
+
+-- The cursor, which a finger moves; nil when unreadable. (Not bar.Cursor:
+-- that is the pad cursor, and one name hid the other: B always counted as
+-- "in a window", user 2026-12-05.)
+function bar.Pointer()
+  local read = U.G("GetCursorPosition")
+  if type(read) ~= "function" then return nil end
+  local ok, x, y = pcall(read)
+  if ok then return x, y end
+end
+
+function bar.ShiftDown()
+  local read = U.G("IsShiftKeyDown")
+  if type(read) ~= "function" then return false end
+  local ok, down = pcall(read)
+  return ok and down and down ~= 0 and true or false
+end
+
+-- The client's movement stick, kept off screen while the pad HUD is held.
+function bar.HoldStick(on, show)
+  local stick = bar.M.moveStick
+  if stick then stick.Suppress(on, show) end
+end
+
+-- Whether the HUD should be the controller's right now. A keyboard shortcut
+-- with Shift (Shift+Win+S, a screenshot) also ends the client's "last input
+-- was the pad": if Shift is down as that happens, the pad HUD stays until the
+-- pad is used again or the cursor moves (a touch).
+function bar.InUse()
+  if not bar.bound then
+    bar.keyHeld = nil
+    bar.HoldStick(false, true)
+    return false
+  end
+  if U.Gamepad.Active() then
+    bar.keyHeld = nil
+    bar.HoldStick(false)
+    return true
+  end
+  if not bar.active then return false end
+  local x, y = bar.Pointer()
+  if not bar.keyHeld then
+    if not bar.ShiftDown() then return false end
+    bar.keyHeld, bar.keyX, bar.keyY = true, x, y
+  elseif x ~= bar.keyX or y ~= bar.keyY then
+    bar.keyHeld = nil
+    bar.HoldStick(false, true)
+    return false
+  end
+  bar.HoldStick(true)
+  return true
+end
+
+-- The client's interact button (InteractFrame: its X hint, button and name all
+-- hang from its centre) is not drawn while the pad holds the HUD: the X slot
+-- shows what it offers (user 2026-12-05). It is parked off screen, not hidden:
+-- bar.InteractIcon reads whether InteractButton is visible. The client gives it
+-- one point on WorldFrame (emulator probe 2026-12-05); that point comes back
+-- with the touch HUD. Checked again on every refresh, in case the client places
+-- it again.
+bar.interactAway = 20000
+
+function bar.MoveInteract(on)
+  if not on and not bar.interactHome then return end
+  local frame = U.G("InteractFrame")
+  if not frame then return end
+  local ok, point, rel, relPoint, x, y = pcall(frame.GetPoint, frame, 1)
+  if not ok or not point then return end
+  local name = rel
+  if type(rel) ~= "string" then
+    local _, read = Call(rel, "GetName")
+    name = read
+  end
+  local ours = name == "UnrealUIMobileGamepadBar"
+  if on then
+    if ours then return end
+    bar.interactHome = { point, rel, relPoint, x, y }
+    frame:ClearAllPoints()
+    -- Anchored to the bar: its name marks the point as ours.
+    frame:SetPoint("CENTER", bar.frame, "RIGHT", bar.interactAway, 0)
+  else
+    local home = bar.interactHome
+    bar.interactHome = nil
+    if not ours then return end
+    frame:ClearAllPoints()
+    frame:SetPoint(home[1], home[2], home[3], home[4], home[5])
+  end
+end
+
+-- Follows the client's own HUD: hidden whenever its spell buttons are.
+function bar.HudVisible()
+  if bar.M.chat and bar.M.chat.full then return false end
+  local _, main = Call(U.G("ActionButton1"), "IsVisible")
+  local _, bonus = Call(U.G("BonusActionButton1"), "IsVisible")
+  return Truthy(main) or Truthy(bonus)
+end
+
+function bar.Update(full)
+  local bound = bar.M.gamepad.IsOn() and bar.Enabled() and true or false
+  bar.SetBound(bound)
+  bar.Turn(full)
+  bar.drawn = bar.shown
+  bar.SetActive(bar.InUse())
+  bar.MoveInteract(bar.active)
+  if not bar.active then return end
+  if not bar.HudVisible() then
+    if bar.frame:IsShown() then bar.frame:Hide() end
+    return
+  end
+  if not bar.frame:IsShown() then bar.frame:Show() end
+  local now = GetTime()
+  if now >= (bar.resolveAt or 0) then
+    bar.resolveAt = now + bar.slow
+    bar.Resolve()
+  end
+  -- A page change only swaps prepared containers (view, tabs, help line);
+  -- the buttons' own state follows next frame.
+  local turned = bar.ShowView(bar.ViewKey())
+  bar.PaintTabs()
+  bar.PaintShoulders()
+  bar.PaintHelp()
+  if turned then
+    bar.dirty = true
+    return
+  end
+  local n
+  for n = 1, table.getn(bar.buttons) do bar.Refresh(n) end
+  if bar.helpDirty then bar.BuildHelp() end
+end
+
+-- A short flash for a shown slot used any other way, a tap included.
+function bar.Used(slot)
+  if not bar.active then return end
+  local n
+  for n = 1, table.getn(bar.buttons) do
+    local button = bar.buttons[n]
+    if button.uuiSlot == slot and not button.uuiDown then
+      button.uuiUntil = GetTime() + bar.flash
+      bar.flashing = true
+      bar.SetDown(button, true)
+      bar.Burst(button)
+    end
+  end
+end
+
+-- Ends flashes on time, every frame while one runs (the refresh is slower).
+function bar.Unflash(now)
+  local left = nil
+  local n
+  for n = 1, table.getn(bar.buttons) do
+    local button = bar.buttons[n]
+    if button.uuiUntil then
+      if now >= button.uuiUntil then
+        button.uuiUntil = nil
+        bar.SetDown(button, false)
+      else
+        left = true
+      end
+    end
+  end
+  bar.flashing = left
+end
+
+function bar.Hook()
+  if bar.hooked then return end
+  bar.hooked = true
+  if type(U.RegisterActionUsed) == "function" then U.RegisterActionUsed(bar.Used) end
+end
+
+U.RegisterEvent("GAMEPAD_BUTTON_PRESSED", function(_, id) bar.Press(id, true) end)
+U.RegisterEvent("GAMEPAD_BUTTON_RELEASED", function(_, id) bar.Press(id, false) end)
+-- A release can be lost with the controller.
+U.RegisterEvent("GAMEPAD_DISCONNECTED", function()
+  bar.down, bar.tapping = {}, nil
+end)
+-- Connected / setting changes (mobile/gamepad.lua polls and listens).
+bar.M.gamepad.OnChange(function() bar.dirty = true end)
+
+-- Context of B and X (bar.ReadContext). SPELLCAST_START carries the cast time
+-- in ms second; a channel's may come first or second (castbar.lua reads both).
+U.RegisterEvent("SPELLCAST_START", function(_, _, ms) bar.Casting("castUntil", ms) end)
+U.RegisterEvent("SPELLCAST_DELAYED", function(_, ms)
+  if bar.castUntil > 0 then bar.castUntil = bar.castUntil + (tonumber(ms) or 0) / 1000 end
+end)
+U.RegisterEvent("SPELLCAST_STOP", function() bar.Casting("castUntil", 0) end)
+U.RegisterEvent("SPELLCAST_FAILED", function() bar.Casting("castUntil", 0) end)
+U.RegisterEvent("SPELLCAST_INTERRUPTED", function()
+  bar.Casting("castUntil", 0)
+  bar.Casting("channelUntil", 0)
+end)
+U.RegisterEvent("SPELLCAST_CHANNEL_START", function(_, a, b)
+  bar.Casting("channelUntil", tonumber(a) or tonumber(b))
+end)
+U.RegisterEvent("SPELLCAST_CHANNEL_UPDATE", function(_, ms) bar.Casting("channelUntil", ms) end)
+U.RegisterEvent("SPELLCAST_CHANNEL_STOP", function() bar.Casting("channelUntil", 0) end)
+U.RegisterEvent("PLAYER_ENTER_COMBAT", function()
+  bar.melee = true
+  if bar.bound then bar.dirty = true end
+end)
+U.RegisterEvent("PLAYER_LEAVE_COMBAT", function()
+  bar.melee = false
+  if bar.bound then bar.dirty = true end
+end)
+U.RegisterEvent("PLAYER_TARGET_CHANGED", function()
+  if bar.bound then bar.dirty = true end
+end)
+U.RegisterEvent("RAID_TARGET_UPDATE", function()
+  if bar.bound then bar.dirty = true end
+end)
+
+bar.driver = CreateFrame("Frame", nil, UIParent)
+bar.elapsed = 0
+bar.readyAt = GetTime() + bar.settle
+-- GAMEPAD_ACTIVE_CHANGED and GAMEPAD_BINDINGS_CHANGED were seen firing on
+-- Android (emulator 2026-12-05); GAMEPAD_FAMILY_CHANGED is a name only. The
+-- input source is still polled at bar.period, in case one does not fire.
+bar.events = { "PLAYER_ENTERING_WORLD", "GAMEPAD_ACTIVE_CHANGED",
+  "GAMEPAD_FAMILY_CHANGED", "GAMEPAD_BINDINGS_CHANGED" }
+do
+  local n
+  for n = 1, table.getn(bar.events) do
+    pcall(bar.driver.RegisterEvent, bar.driver, bar.events[n])
+  end
+end
+bar.driver:SetScript("OnEvent", function(_, name)
+  if name == "GAMEPAD_ACTIVE_CHANGED" then
+    bar.dirty = true
+  elseif name == "GAMEPAD_FAMILY_CHANGED" then
+    bar.familyAt, bar.dirty = 0, true
+  elseif name == "GAMEPAD_BINDINGS_CHANGED" then
+    bar.helpDirty = true
+  else
+    bar.readyAt = GetTime() + bar.settle
+    bar.down, bar.tapping = {}, nil
+    bar.castUntil, bar.channelUntil, bar.melee = 0, 0, false
+  end
+end)
+bar.driver:SetScript("OnUpdate", function()
+  local now = GetTime()
+  if bar.lastTick then bar.elapsed = bar.elapsed + (now - bar.lastTick) end
+  bar.lastTick = now
+  -- Every frame only while the pad drives the HUD: LT and LB are seen only by
+  -- polling GetGamepadHeldModifiers. RT / RB come from button events, the
+  -- input source from GAMEPAD_ACTIVE_CHANGED; both are polled at bar.period.
+  -- No controller: nothing but this timer.
+  -- bar.defer: a page was painted last frame; its bindings are written now,
+  -- even without the pad active. A hold drawn differently from bar.drawn
+  -- (changed here or by a press event) is painted this frame.
+  local lb, deferred = bar.lb, bar.defer
+  bar.defer = nil
+  if bar.active or deferred then bar.Turn() end
+  if bar.bound then bar.Settle() end
+  if bar.flashing then bar.Unflash(now) end
+  -- Every frame, so a stick the client shows late does not linger.
+  if bar.keyHeld then bar.HoldStick(true) end
+  if bar.melee or bar.flashOn then bar.AttackFlash(now) end
+  if not bar.dirty and bar.shown == bar.drawn and bar.lb == lb
+    and bar.elapsed < bar.period then
+    -- Idle frames keep the hidden pages painted, one button each.
+    if bar.active and bar.resolveAt and bar.viewKey then bar.Warm() end
+    return
+  end
+  if not bar.ready then
+    if not U.G("ActionButton1") then
+      bar.elapsed = 0
+      return
+    end
+    bar.ready = true
+    bar.Hook()
+  end
+  bar.dirty, bar.elapsed = nil, 0
+  if bar.active and now >= (bar.familyAt or 0) then
+    bar.familyAt = now + bar.slow
+    bar.SetFamily(U.Gamepad.Detect())
+  end
+  bar.Update(true)
+end)

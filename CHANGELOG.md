@@ -4,6 +4,133 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-04
+
+### Added
+
+- Mobile: unit frames in every theme, with auras below them, cast bars, heal prediction, HoT icons and raid-style party.
+- Mobile: ready-made HUD layout, Edit Mode panel, nameplates and unit frame text; your own changes always win.
+- Mobile: a touch Edit Mode: drag frames without holding, tap one for its options in a large side panel you can move across.
+- Mobile: Unit Frames and Party & Raid settings pages, with a live frame preview, colour pickers and Edit Mode.
+- Mobile: "Tap to keep spell page" option (off), with page 1 beside movement.
+- Mobile: a new Inventory window with categories, search, Sort and Stack; tap an item for its details and actions, like Equip for gear.
+- Mobile: make your own Inventory categories in Settings, shared with desktop.
+- Mobile: item details show what you have equipped and what changes if you swap.
+- Mobile: bankers open a Bank window beside your Inventory, with Deposit, Withdraw, Sort and Stack.
+- Mobile: hold an item, then drag it to another slot, even between your Inventory and bank.
+- Mobile: a new mailbox window beside your Inventory: read, Open All, reply, and send items or money.
+- Mobile: a new trade window beside your Inventory; tap an item, then Offer, and see what each side gives.
+- Mobile: in a trade, tap your "Will not be traded" slot to pick equipped or bag gear for an enchant.
+- Mobile: the trade window shows the latest chat message; tap it to read the chat and reply.
+- Mobile: equip or remove bags from the Bag Slots tab; items in a removed bag move for you.
+- Mobile: a fullscreen Spellbook; place spells on any action bar slot, missing ones glow.
+- Mobile: a new crafting window with profession switching, filters, search, item stats and a movable tracked-recipe list.
+- Mobile: a fullscreen Character window with your gear, stats and a 3D model you drag to turn.
+- Mobile: the Stats tab shows all desktop stats, like crit and spell power; tap one for details.
+- Mobile: Reputation, Skills and Honor pages inside the Character window, with progress bars and foldable groups.
+- Mobile: inspecting a player opens a fullscreen window with gear, guild and honor, kept until closed.
+- Mobile: a fullscreen Social window for friends, ignores, Who and guild; tap a name to whisper or invite, a column to sort.
+- Mobile: the Group Finder opens full screen in the same look as the Spellbook and Quest Log.
+- Mobile: a new fullscreen Emotes window to find emotes by category or search and keep favorites.
+- Connecting a gamepad shows a message: gamepad support is coming in the next version (on mobile it repeats every minute until you disconnect it).
+- Mobile: character gear slots use the new transparent gold equipment border.
+- Mobile: large Character previews fill their space and stand on race-themed pedestals with soft shadows.
+- Mobile: Modern WoW talent trees with full artwork and a slide-in Build Advisor that marks your next talent ("Show advice" on).
+- Mobile: a full-screen touch settings window with large switches, Apply and Cancel; tap the unrealUI icon by the minimap.
+- Mobile: lists, bags, quest pages and menus scroll smoothly under your finger and glide after a flick.
+- Mobile: swipe the settings menu to scroll smoothly through its buttons when they don't all fit.
+- Mobile: bag, talent advice, minimap and camera trail options in the settings, plus a HUD button reset.
+- Mobile: Unreal Quest and Unreal Map options sit in the same touch settings, with large switches.
+- Mobile: the Quick Menu's Addons tab opens Unreal Quest and Unreal Map settings.
+- Mobile: the settings language flags now also change the language of the mobile windows.
+- Mobile: tip windows in the Unreal UI look, with a "Don't show tips at login" box; "Show tips at login" option (on).
+- Mobile: the Main Menu wears the desktop Modern WoW look, full screen height with large buttons to tap, including Edit Mode.
+- Mobile: a new loot window with large rows to tap, item quality colours, big page buttons and the looted item sliding out.
+- Mobile: new group loot roll cards with large Need, Greed and Pass buttons and a time bar.
+- Mobile: the damaged armour figure is larger, fully on screen and movable in Edit Mode.
+- Mobile: a new merchant window to buy, buy back, repair and sell junk, with your Inventory beside it.
+- Mobile: a new fullscreen trainer window in the Spellbook look, with filters, search, requirements and cost.
+- Mobile: a new NPC dialogue window with large, easy-to-tap quests and choices.
+- Mobile: new quest accept and turn-in windows; tap a reward to see its details.
+- Mobile: at a merchant, tap an item to see its details over your Inventory and buy it there.
+- Mobile: the Inventory's "..." menu shows your saved bank, deletes grey items and opens Bag Settings.
+- Mobile: new, 25% larger movement stick, moved a little away from the screen edge.
+- Mobile: the Shop icon around the minimap now lives in the Quick Menu with the other addon icons.
+- Mobile: the minimap now sits at the right edge of the screen, with your buffs, a bit smaller, right beside it.
+- Mobile: Rogues see the remaining charges on their weapon poison icons.
+- Mobile: Rogues tap a poison in the Inventory, then "Main hand" or "Off hand" to apply it.
+- Mobile: round spell bar page buttons on an arc around the movement stick, with chat kept above them.
+- Mobile: taller, clearer chat without the combat log; typing opens it full screen without the HUD.
+- Mobile: swipe the full screen chat to scroll smoothly back through older messages.
+- Mobile: drag to turn the camera, with a long glowing trail behind your finger anywhere on screen.
+- Mobile: "RGB camera trail" option (off) turns your camera trail rainbow.
+- Mobile: round spell, jump and target buttons with a gold rim on the bottom-right action wheel, in stances and forms too.
+- Mobile: a shorter XP bar with the Modern WoW look now sits at the top of the screen.
+- Mobile: a Quick Menu bounces in from the right with quick actions and game windows; its tabs glide.
+- Mobile: the Quick Menu sorts game windows into Character, Adventure and Social & System, with plain dividers.
+- Mobile: the Quick Menu's Addons page lists your minimap icons; addon icons leave the minimap.
+- Mobile: the unrealUI icon joins the other addon icons in the Quick Menu's Addons page.
+- Mobile: put quick actions on the HUD and hold one to move it.
+- Mobile: pick a quick action's shortcut from a list beside the Quick Menu, with a slider on small screens.
+- Mobile: "Customize HUD" in the Quick Menu's Game tab puts window buttons on your screen; hold one to move it.
+- Mobile: the Quick Menu button sits under the minimap.
+- Mobile: square minimap in the top right corner; tap the zone name above it to close or open it.
+- Mobile: the Quick Menu's Professions button opens a launcher with skill bars and Craft, Fish or Cook buttons.
+- Mobile: the group finder icon moved from the minimap to the Quick Menu.
+- Mobile: spells sit on two rings around a large main attack button, your key spells larger and closest, on a soft dark arc; 10 slots on every bar.
+- Mobile: a larger target button right beside the attack button, with jump below it, also on bars 2-4.
+- Mobile: a golden flash around a spell button shows it went off.
+- Mobile: round pet and stance buttons on an arc around the movement stick, clear of the bar buttons.
+- Mobile: full-screen Quest Log with zone artwork, search, rewards and Track, even without Unreal Quest.
+- Mobile: full-screen World Map with zoom, drag, locate and a zone picker, even without Unreal Map.
+- Mobile: nameplates in your theme's look, with target debuffs, cast bar, combo points and raid marks; all options in the settings, with a live preview.
+- Mobile: Modern WoW aligns player and target health/power bars top-left, with party below and smaller text.
+- Mobile: swing bar for your attack timing, movable in Edit Mode; "Show auto attack swing bar" option (on).
+- Edit mode: turn the swing bar off from its own panel with "Enable".
+- Mobile: screen edges flash red at 35% health or below; "Show low-health screen edges" option (on).
+- Mobile: sharper icons on the interact button and NPC marker, also when out of range.
+- Quest log: the quest page shows its zone, capital, dungeon, raid, class or profession artwork (Modern WoW look).
+- Talents: "Show advice" in the Build Advisor hides its talent highlights when you want to choose alone (on).
+- Quest log: without Unreal Quest, same look: quest levels, difficulty colours and coloured objective progress.
+
+### Changed
+
+- Nameplates: in Modern WoW, the level now sits to the right of the health bar.
+- Nameplates: new defaults with a wider bar, smaller name and closer debuffs. Saved choices are kept.
+- Nameplates: "Abbreviate long names" is now on by default. Saved choices are kept.
+- Nameplates: "Show combo points on the target" is now off by default. Saved choices are kept.
+- Mobile: after this update, and on a new profile, no quick action or window button starts on your HUD.
+- Mobile: the Quick Menu now opens on Game Menu, with Actions as the second tab.
+- Mobile: spell button rings have smoother circular edges.
+- Mobile: item and spell tooltips now use the bronze frame of the mobile windows.
+- Mobile: the chat channel menus use the bronze frame of the mobile windows.
+- Mobile: tooltips fade out faster, with a new "Tooltip fade-out" setting (500 ms).
+- Quick Menu: renamed the Minimap tab to Addons.
+- Quick Menu: shorter footers with vertically centered labels and icons.
+- Edit mode: elements and windows keep their place (edge, corner or centre) when the resolution or UI scale changes.
+- Game menu: the Donation Rewards button is always clickable and red like the others in Modern WoW.
+
+### Fixed
+
+- Loot: after moving the loot window, it could open faded and impossible to loot from.
+- Edit mode: in Classic WoW, unit frame anchors now cover the whole frame.
+- Nameplates: raid marks stayed visible after turning off "Show raid marks".
+- Nameplates: in Modern WoW, the health text sat low inside the bar.
+- Mobile: the Quest Log's right frame border is now clearly visible.
+- Mobile: selected Quest Log and Inventory tabs no longer show seams between texture pieces.
+- Nameplates: some neutral creatures and NPCs showed red instead of yellow.
+- Nameplates: a second level number could appear below the health bar.
+- Nameplates: the level showed in a washed-out colour instead of its difficulty colour.
+- Mobile: party frames covered the target frame.
+- Quest log: dragging the window dropped the framerate sharply.
+- Edit mode: the micro bar, buffs, pet bar and other elements could end up off screen after changing the UI scale.
+- Unit frames: power text size was ignored on player and pet in Modern WoW; "Default" needed a reload.
+
+### Removed
+
+- Mobile: latency and speaker icons below the movement stick.
+- Mobile: Unreal UI is reduced to the movement stick while it is rebuilt for touch.
+
 ## [0.13.1] - 2026-11-27
 
 ### Added

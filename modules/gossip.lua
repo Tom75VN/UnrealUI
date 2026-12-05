@@ -18,6 +18,7 @@
 -- design.md classifies portraits as meaningful content imagery to preserve,
 -- not decorative chrome to strip.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local GS = U.RegisterModule("gossip")

@@ -6,6 +6,7 @@
 -- U.OpenSettings, and both /uui and the minimap button will call through that
 -- single entry point so they can never diverge.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 -- ---------------------------------------------------------------------------
@@ -137,6 +138,7 @@ end
 -- translated field name is worse than useless, and they are behind
 -- `/uui help diag` so the listing a player actually reads stays short.
 local DIAGNOSTIC_HELP = {
+  "  |cffffff00/uui gamepad [raw]|r - show the detected controller, or nil",
   "  |cffffff00/uui menu|r - dump the game menu rows and the UnrealUI entries",
   "  |cffffff00/uui bindscan|r - dump the client binding table",
   "  |cffffff00/uui keytest|r - measure whether key events reach addon frames",
@@ -175,6 +177,8 @@ local DIAGNOSTIC_HELP = {
     "one party subsystem removed per phase",
   "  |cffffff00/uui perf group|r - charge frame time to the group size it was " ..
     "rendered at (leave on across an invite)",
+  "  |cffffff00/uui perf login|r - profile the next /reload's first 30s " ..
+    "(login freeze)",
   "  |cffffff00/uui perf runs|r - list the stored runs (one slot each, 12 kept)",
   "  |cffffff00/uui perf clear|r - empty the stored run log",
   "  |cffffff00/uui nosuppress|r - skip native frame suppression (needs /reload)",
@@ -1669,6 +1673,34 @@ handlers["heal"] = function(rest)
   end
   U.HealPredictDebugDump()
 end
+-- Mobile: the loot window with made-up items (mobile/loot.lua).
+handlers["loot"] = function(rest)
+  local mobile = U.G("UnrealUIMobile")
+  if not (mobile and mobile.lootWindow) then
+    U.Print("loot test is only for the mobile client")
+    return
+  end
+  mobile.lootWindow.Test(tonumber(Trim(rest or "")))
+end
+-- Mobile: made-up armour damage on the durability figure
+-- (mobile/durability.lua).
+handlers["durability"] = function(rest)
+  local mobile = U.G("UnrealUIMobile")
+  if not (mobile and mobile.durability) then
+    U.Print("durability test is only for the mobile client")
+    return
+  end
+  mobile.durability.Test(string.lower(Trim(rest or "")))
+end
+-- Mobile: made-up group loot rolls (mobile/lootroll.lua).
+handlers["roll"] = function(rest)
+  local mobile = U.G("UnrealUIMobile")
+  if not (mobile and mobile.lootRoll) then
+    U.Print("roll test is only for the mobile client")
+    return
+  end
+  mobile.lootRoll.Test(tonumber(Trim(rest or "")))
+end
 handlers["map"] = function()
   if type(U.WorldMapDebugDump) ~= "function" then
     U.Print("map dump unavailable - modules/worldmap.lua did not load")
@@ -2084,6 +2116,14 @@ handlers["perf"] = function(rest)
   U.PerfCommand(rest)
 end
 
+handlers["gamepad"] = function(rest)
+  if not U.Gamepad then
+    U.Print("gamepad detection unavailable - core/gamepad.lua did not load")
+    return
+  end
+  U.Gamepad.Command(Trim(rest))
+end
+
 -- The settings window cannot safely create an EditBox on this client, so its
 -- Create button uses a generated name and this chat command is the supported
 -- path for a custom one. Chat input is owned by the native UI and does not use
@@ -2148,6 +2188,18 @@ handlers["fakeparty"] = function(rest)
   if not U.FakeParty then return end
   local arg = string.lower(Trim(rest))
   U.FakeParty.Set(arg ~= "off" and not (arg == "" and U.FakeParty.active))
+end
+-- Shows mobile/bagsdetail.lua's poison buttons on any carried item, on any
+-- class; a tap only reports. Not saved: a reload ends it.
+handlers["poisontest"] = function()
+  if not U.mobile then
+    U.Print("poison test: mobile client only")
+    return
+  end
+  U.poisonTest = not U.poisonTest or nil
+  U.Print(U.poisonTest and
+    "poison test |cff55ff55on|r - tap any item in your Inventory; nothing is used" or
+    "poison test |cffff5555off|r")
 end
 handlers["theme"] = function(rest)
   local id = string.lower(Trim(rest))

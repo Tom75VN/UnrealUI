@@ -63,6 +63,7 @@
 --     the anchor's own captured corner and a nominal row height, not by
 --     reading a buff button.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -195,7 +196,6 @@ local driving = false
 local editShown = nil      -- advanced visibility gate; nil follows config
 local toggle = nil         -- the collapse arrow beside the row
 local toggleOffsetX = nil  -- last x offset written for it, to avoid rewrites
-local chargeOverlays = {}
 -- Forward declaration: SetEditShown below refreshes the arrow, which cannot be
 -- built until the anchor exists further down the file.
 local UpdateToggle
@@ -238,37 +238,6 @@ local function IsVisible(frame)
   return (ok and shown and shown ~= 0) and true or false
 end
 
--- Resolved by exact stock name each pass; no native child is retained or used
--- as a persistent anchor.
-local TEMP_ENCHANT_BUTTONS = { "TempEnchant1", "TempEnchant2" }
-
-local function HideChargeOverlays()
-  local i
-  for i = 1, table.getn(chargeOverlays) do
-    chargeOverlays[i]:Hide()
-  end
-end
-
-local function ChargeOverlay(index)
-  local overlay = chargeOverlays[index]
-  if overlay then return overlay end
-
-  overlay = CreateFrame("Frame", nil, anchor)
-  overlay:SetWidth(NATIVE_ICON_SIZE)
-  overlay:SetHeight(NATIVE_ICON_SIZE)
-  overlay.label = U.CreateLabel(overlay, {
-    size = M.fontSize.small,
-    color = M.color.text,
-    inherits = "GameFontNormalSmall",
-  })
-  if overlay.label then
-    overlay.label:SetPoint("BOTTOMRIGHT", overlay, "BOTTOMRIGHT", -1, 1)
-  end
-  overlay:Hide()
-  chargeOverlays[index] = overlay
-  return overlay
-end
-
 local function FrameRect(frame)
   if not frame then return nil end
 
@@ -284,72 +253,11 @@ local function FrameRect(frame)
   return left, bottom, width, height
 end
 
-local function PlaceChargeOverlay(index, count)
-  local button = U.G(TEMP_ENCHANT_BUTTONS[index])
-  if not count or count < 1 or not button or not IsVisible(button) then
-    local overlay = chargeOverlays[index]
-    if overlay then overlay:Hide() end
-    return
-  end
-
-  local left, bottom, width, height = FrameRect(button)
-  local anchorLeft, anchorBottom = FrameRect(anchor)
-  if not left or not anchorLeft then
-    local overlay = chargeOverlays[index]
-    if overlay then overlay:Hide() end
-    return
-  end
-
-  local overlay = ChargeOverlay(index)
-  local x, y = left - anchorLeft, bottom - anchorBottom
-  if overlay.uuiX ~= x or overlay.uuiY ~= y or
-     overlay.uuiWidth ~= width or overlay.uuiHeight ~= height then
-    overlay:ClearAllPoints()
-    overlay:SetPoint("BOTTOMLEFT", anchor, "BOTTOMLEFT", x, y)
-    overlay:SetWidth(width)
-    overlay:SetHeight(height)
-    overlay.uuiX, overlay.uuiY = x, y
-    overlay.uuiWidth, overlay.uuiHeight = width, height
-  end
-
-  local okLevel, level = pcall(button.GetFrameLevel, button)
-  level = okLevel and tonumber(level) or nil
-  if level and overlay.uuiLevel ~= level then
-    pcall(overlay.SetFrameLevel, overlay, level + 5)
-    overlay.uuiLevel = level
-  end
-
-  local text = tostring(math.floor(count))
-  if overlay.uuiText ~= text then
-    overlay.uuiText = text
-    if overlay.label then overlay.label:SetText(text) end
-  end
-  if overlay.label then overlay:Show() end
-end
-
+-- The overlays themselves are modules/roguepoison.lua's, shared with mobile.
 local function UpdatePoisonCharges()
   local shown = editShown
   if shown == nil then shown = IconsShown() end
-  if not shown or not anchor or type(U.IsRogue) ~= "function" or
-     not U.IsRogue() then
-    HideChargeOverlays()
-    return
-  end
-
-  local get = U.G("GetWeaponEnchantInfo")
-  if type(get) ~= "function" then
-    HideChargeOverlays()
-    return
-  end
-
-  local ok, main, mainTime, mainCharges, off, offTime, offCharges = pcall(get)
-  if not ok then
-    HideChargeOverlays()
-    return
-  end
-
-  PlaceChargeOverlay(1, main and tonumber(mainCharges) or nil)
-  PlaceChargeOverlay(2, off and tonumber(offCharges) or nil)
+  U.UpdatePoisonCharges(anchor, shown)
 end
 
 local function EnforceVisibility()
@@ -722,6 +630,10 @@ function debuffs.Apply(unlocked)
     position = HoldStoredCorner(debuffs.anchor, debuffs.MOVER_ID, position,
                                 debuffs.point)
   end
+  if not unlocked then
+    -- Same screen clamp core/mover.lua applies, or this would undo it.
+    position = U.ClampPositionToScreen(debuffs.anchor, position)
+  end
   if not unlocked and AnchorDrifted(debuffs.anchor, position) then
     U.ApplyFramePoint(debuffs.anchor, position)
   end
@@ -994,6 +906,10 @@ local function Apply()
   if not unlocked then
     position = HoldStoredCorner(anchor, "buffs", position,
                                 auraLayout.Corner(rootPoint))
+  end
+  if not unlocked then
+    -- Same screen clamp core/mover.lua applies, or this would undo it.
+    position = U.ClampPositionToScreen(anchor, position)
   end
   if not unlocked and AnchorDrifted(anchor, position) then
     U.ApplyFramePoint(anchor, position)

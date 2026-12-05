@@ -6,7 +6,8 @@
 -- snapshot deliberately return nil and keep using the live-client fallback in
 -- core/itemcategory.lua and core/itemsort.lua.
 
-local U = UnrealUI
+if not (UnrealUI or UnrealUIMobile) then return end -- shared with mobile/bags.lua
+local U = UnrealUIMobile or UnrealUI
 local SD = {}
 
 SD.CATEGORY_SPAN = 67108864

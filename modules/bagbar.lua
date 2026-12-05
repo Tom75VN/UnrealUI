@@ -63,6 +63,7 @@
 -- resolved through U.G, type-checked before use and called inside pcall, and a
 -- control whose global is missing is simply not shown rather than shown broken.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

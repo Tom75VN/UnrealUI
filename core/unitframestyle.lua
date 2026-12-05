@@ -19,6 +19,7 @@
 -- own their textures, sizes and anchors from build time, so switching the
 -- stored id alone would leave a half-converted interface on screen.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local FALLBACK_STYLE = "minimal"

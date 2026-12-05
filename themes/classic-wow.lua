@@ -9,6 +9,7 @@
 -- but draws from the live ContainerFrame and item-slot assets. Addon-owned HUD
 -- extras use the Classic palette below. The theme is never an addon-off switch.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 U.RegisterThemeStyle("classic-wow", {

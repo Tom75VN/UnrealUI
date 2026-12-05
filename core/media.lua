@@ -9,6 +9,7 @@
 -- reload. unrealUI persists short media *ids* only (see core/config.lua) and
 -- rebuilds every real path from this table at runtime.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 U.media = {}
@@ -67,7 +68,12 @@ M.fontSize = {
 -- request, 2026-11-26): the unified game settings window, the /uui window and
 -- the client's own option panels hosted there. U.SetFont matches a FontString
 -- to these by its ancestors' frame names.
-M.settingsTextTrim = 2
+-- Mobile client: no trim (user request, 2026-12-03: the fullscreen settings
+-- window is optimised for a phone screen, where the trimmed size is too small).
+M.settingsTextTrim = U.mobile and 0 or 2
+-- Mobile client, modern-wow theme: unit-frame text (font role "unitframe")
+-- draws at this fraction of its authored size (user request, 2026-12-03).
+M.mobileUnitFrameTextScale = U.mobile and 0.8 or 1
 M.settingsTextRoots = {
   UnrealUIGameSettings = true,
   UnrealUISettings = true,
@@ -130,11 +136,9 @@ M.texture = {
   -- (2026-10-20), generated with ChatGPT's image model; 64x64 uncompressed
   -- 32-bit TGA.
   mapZoomHint = "Interface\\AddOns\\unrealUI\\media\\Textures\\mousewheel-zoom",
-  -- The modern unit frame's resting flipbook. This is an addon-owned copy of
-  -- the user-supplied 42-cell sheet used by modern-wow, kept outside that
-  -- theme's media tree so the two visual families do not depend on each
-  -- other's tokens or paths.
-  restingFlipbook = "Interface\\AddOns\\unrealUI\\media\\resting-flipbook",
+  -- The modern unit frame's resting flipbook: the user-supplied 42-cell sheet,
+  -- one file shared with modern-wow (no duplicate copy).
+  restingFlipbook = "Interface\\AddOns\\unrealUI\\media\\Textures\\modern-wow\\unitframes\\resting-flipbook",
   -- Party-leader star. unrealUI's own art rather than the stock GroupFrame
   -- leader icon: knowledge.json / textures.separate_coin_paths_not_rendered
   -- is a confirmed case of Vanilla texture paths that simply do not draw on
@@ -870,6 +874,8 @@ M.modernWow.moveUI = {
   -- Every anchor is drawn at once in edit mode, so an idle one is held back
   -- from the full-strength selection Blizzard uses for its single system.
   alpha = { idle = 0.75, hover = 1.00, selected = 1.00 },
+  -- Mobile: discreet outlines around the gold selection.
+  mobileIdle = 0.55,
   -- The centre fills are authored at alpha 128; these scale that down so the
   -- moved element stays readable under its own anchor.
   fillAlpha = { idle = 0.35, hover = 0.45, selected = 0.55 },
@@ -1833,6 +1839,32 @@ M.modernWow.questLog.bookIcon = {
   x     = 2,
   y     = -2,
   grow  = 4,
+}
+
+-- UnrealQuest's category artwork (zone, dungeon, raid, class, profession) along
+-- the top of the details parchment, which starts on the left piece: `right` is
+-- a fraction of the RIGHT piece's width, the rest of the window. `width` is the
+-- whole parchment.
+--
+-- `path` holds this addon's own cut of each picture, made for exactly this box
+-- (tools/make_questlog_art.py: BOX mirrors it) and faded into this page's torn
+-- edge; core/questlogart.lua lists which exist. Any other art key falls back to
+-- UnrealQuest's 4:1 file (`aspect`), whose left half is transparent: `cropLeft`
+-- drops that share and the rest is enlarged to the box, keeping its middle.
+M.modernWow.questLog.categoryArt = {
+  right  = 227 / 298,
+  top    = 74 / 440,
+  width  = 288 / 676,
+  height = 80 / 440,
+  path   = M.modernWow.path .. "questlog-art\\",
+  aspect = 4,
+  cropLeft = 0.33,
+  -- The summary's gap under the title, and how much further down it starts
+  -- while there is art, so no text runs over the picture.
+  summaryGap  = 5,
+  summaryDrop = 27,
+  -- Detail scroll past this hides the art, which does not scroll.
+  scrollTolerance = 1,
 }
 
 -- The Quests / Completed count boxes across the top of the list page, laid out
@@ -3933,7 +3965,8 @@ M.modernWow.equipmentManager = {
 --     wider `column` is centred on it.
 M.modernWow.reputation = {
   texture = {
-    listExpand = M.modernWow.path .. "ui\\character\\reputation-list-expand",
+    -- The same OptionsExpandListButton sheet as forever-wow's: one file.
+    listExpand = "Interface\\AddOns\\unrealUI\\media\\Textures\\forever-wow\\settings\\list-expand",
     highlight = M.modernWow.path .. "ui\\character\\reputation-line-highlight",
     barFrame = M.modernWow.path .. "ui\\character\\reputation-bar-frame",
     fill = M.modernWow.path .. "ui\\character\\reputation-bar-fill",
@@ -4139,6 +4172,9 @@ M.editModeChrome = {
   -- Label height on the red button face: a 2026-11-26 screenshot measured the
   -- caps ~1.5 units below the face's centre at U.BUTTON_LABEL_OFFSET_Y (-2).
   buttonLabelY = -0.5,
+  -- Mobile client: the confirm dialog is drawn this much larger, less only
+  -- when it would not fit the screen inside `margin` (U.EditModeScale).
+  mobile = { scale = 1.5, margin = 8 },
 }
 
 -- The Game Settings housing keeps Forever's ButtonFrameTemplateNoPortrait
@@ -6301,6 +6337,10 @@ M.talentAdvisor = {
         -- 2026-09-21), and it draws 20% thinner than the authored bar: height
         -- scales the three-slice, so its caps come down with it.
         divider = { y = -24, inset = 6, height = 8 },
+        -- "Show advice" (user request, 2026-12-02): the game settings
+        -- checkbox under the title's rule. `shift` moves every row below it
+        -- (choices, list rules, builds and the minimum height) down by its band.
+        advice = { y = -35, shift = 26 },
         -- The same rule again between the context/role choices and the build
         -- list (user request, 2026-09-21). `yPlain` is where it lands for a
         -- class whose drawer draws no role row.
@@ -6549,6 +6589,9 @@ M.talentAdvisor = {
         -- carries the accent, and a second accent line under it read as a
         -- divider competing with the title.
         divider = { y = -31, inset = 8, height = 1, color = M.color.border },
+        -- "Show advice": the flat checkbox under the title's rule; `shift`
+        -- moves every row below it down by its band.
+        advice = { y = -40, shift = 24 },
         -- The choice rows sit in their own band, with the same 10 units of
         -- drawer above them as below (user request, 2026-09-21), and the
         -- build list keeps 8 units clear of the rule at each end (user

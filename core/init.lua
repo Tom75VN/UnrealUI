@@ -5,11 +5,45 @@
 -- This file must stay dependency-free: it is the first entry in the .toc and
 -- every other core file assumes UnrealUI already exists when it loads.
 
+-- Mobile client: the desktop addon is re-enabled one file at a time (user
+-- request, 2026-12-02). UnrealUI exists with U.mobile = true, and every
+-- desktop file not yet adapted opens with
+--   if not UnrealUI or UnrealUI.mobile then return end
+-- so it stays off. Files on the plain `if not UnrealUI` guard run on both
+-- clients; today that is the settings window (modules\settings.lua,
+-- gamesettings, gamesettingslist), the game menu (modules\gamemenu.lua), the
+-- low-health warning (modules\screenalerts.lua), the swing bar
+-- (modules\swingbar.lua, with autoattack.lua's state reads), the Character
+-- stat readout (modules\characterstats.lua) and the core
+-- layers they draw with. Every theme also shares the desktop unit, party and
+-- raid frames with their auras, castbars, heal prediction, HoT icons, exact
+-- creature vitals,
+-- edit mode (mover panels and samples), the /uui commands and the party
+-- tests; Modern WoW's other desktop theme surfaces stay off on mobile. To
+-- turn another desktop file on for mobile, switch its guard back.
+-- Sibling addons (unrealMap, unrealQuest) see the host and register their
+-- settings pages in its window, as on desktop.
+-- Features written for mobile live in mobile\ and run only when
+-- UnrealUIMobile exists. The item data and bag engines (Database\item_sort.lua,
+-- core\pricedata, itemsortdata, itemcategory, itemsort, itemstack) and the
+-- creature name and reaction tables (Database\unit_names*, unit_reactions) are
+-- hosted by UnrealUIMobile there (`UnrealUIMobile or UnrealUI`).
+-- IsAndroidClient: api.isandroidclient_mobile_check (BEHAVIOR_VERIFIED).
+local isMobile = false
+if type(IsAndroidClient) == "function" then
+  local ok, mobile = pcall(IsAndroidClient)
+  if ok and mobile and mobile ~= 0 then
+    UnrealUIMobile = {}
+    isMobile = true
+  end
+end
+
 UnrealUI = {}
 local U = UnrealUI
+U.mobile = isMobile
 
 U.name      = "unrealUI"
-U.version   = "0.13.1"
+U.version   = "0.14.0"
 U.modules   = {}       -- name -> module table
 U.moduleOrder = {}     -- load/enable order, registration order
 U.ready     = false    -- set once PLAYER_LOGIN work has run
@@ -527,6 +561,8 @@ local function Initialise()
   initialised = true
 
   U.LoadConfig()       -- core/config.lua
+  -- modules/performance.lua; one load, armed by /uui perf login.
+  if type(U.StartLoginProfile) == "function" then U.StartLoginProfile() end
   -- core/locale.lua; must precede every module-owned UI creation, because a
   -- label is translated once when it is built and never re-read afterwards.
   U.LoadLanguage()

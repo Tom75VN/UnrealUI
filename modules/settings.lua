@@ -17,6 +17,7 @@
 -- on a parent's visibility reaching its children. Every region is toggled by
 -- hand, which is what the per-page widget lists are for.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -62,6 +63,11 @@ local integrated = {
   -- scroll frame moves rather than the canvas, so the stepper pad inside the
   -- sheet is not clipped.
   shiftX = -10,
+  -- How far a page may grow past its authored width to fill the box. 1 on
+  -- desktop; on the mobile client the window is fullscreen (modules/
+  -- gamesettings.lua gs.FitMobileScreen) and pages grow for touch-sized
+  -- controls and text (user request, 2026-12-03).
+  maxScale = U.mobile and 1.35 or 1,
 }
 
 -- ---------------------------------------------------------------------------
@@ -985,6 +991,17 @@ local function SetIntegratedOffset(value)
   IntegratedPaintArrows()
 end
 
+-- Mobile finger drag (modules/gamesettings.lua gs.MobileDrag): `units` in the
+-- canvas root's own units, positive scrolls the page down. The page moves
+-- 1:1 with the finger, so the sheet's fit scale is divided back out.
+function U.ScrollIntegratedSettingsBy(units)
+  if not integrated.root then return false end
+  local scale = tonumber(integrated.scale) or 1
+  if scale <= 0 then scale = 1 end
+  SetIntegratedOffset((integrated.offset or 0) + (tonumber(units) or 0) / scale)
+  return true
+end
+
 local function IntegratedLeftPad()
   local gs = U.gameSettings
   if gs and type(gs.DropdownStepperPads) == "function" then
@@ -1063,7 +1080,7 @@ local function LayoutIntegratedCanvas()
   pcall(integrated.canvas.SetWidth, integrated.canvas, integrated.width)
   local page = integrated.mounted and integrated.mounted.pageFrame
   if page then pcall(page.SetWidth, page, integrated.width) end
-  local scale = math.min(1, viewportWidth / contentWidth)
+  local scale = math.min(integrated.maxScale or 1, viewportWidth / contentWidth)
   integrated.scale = scale
   pcall(integrated.sheet.SetScale, integrated.sheet, scale)
 
@@ -1938,8 +1955,17 @@ local function BuildGeneralPage(parent)
     -- settings page. Anchor it below the leftmost row so its width stays
     -- within the content panel instead of starting under the last column.
     U.AnchorSettingsDescription(themeHint, themes.firstRow)
-    themeHint:SetText(U.L("SETTINGS_THEME_HINT"))
+    themeHint:SetText(U.L(U.mobile and "SETTINGS_THEME_HINT_MOBILE" or
+                          "SETTINGS_THEME_HINT"))
     table.insert(widgets, themeHint)
+  end
+
+  -- Mobile: the language and the theme are all this page holds there. The
+  -- theme sets the unit frames' and nameplates' look (mobile/theme.lua); the
+  -- font and every toggle below belong to desktop modules that are off on
+  -- mobile (core/init.lua). Mobile options: mobile/settings.lua.
+  if U.mobile then
+    return widgets, function() themes.SetValue(U.GetThemeStyle(), false) end
   end
 
   -- In the game settings window, the page header's own rule separates the
@@ -2229,6 +2255,18 @@ local function BuildClassicModulesPage(parent)
   end
 
   local modules = U.GetClassicModernModules()
+  -- Mobile: only the unit and party frames take a Classic -> Modern WoW
+  -- override there (mobile/theme.lua); every other window is mobile's own.
+  if U.mobile then
+    local mobileModules = {}
+    local m
+    for m = 1, table.getn(modules) do
+      if modules[m].id == "unitframes" or modules[m].id == "partyframes" then
+        table.insert(mobileModules, modules[m])
+      end
+    end
+    modules = mobileModules
+  end
   local lastRowAnchor
   local firstBox
   local i
@@ -2298,6 +2336,7 @@ end
 function S:OnInit()
   U.RegisterSettingsTab("general", U.L("SETTINGS_PAGE_GENERAL"), BuildGeneralPage)
   local profilesAfter = "general"
+  -- Mobile lists it too, with the unit and party frame entries only.
   if U.GetActiveThemeStyle() == "classic-wow" then
     U.RegisterSettingsTab("classic-modules", U.L("CLASSIC_MODULES_PAGE"),
                           BuildClassicModulesPage, { after = "general" })

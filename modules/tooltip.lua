@@ -41,6 +41,7 @@
 --     call the probe did not cover; it matches UnrealPfUI's working tooltip
 --     module (WORKING_SOURCE), not measured runtime evidence.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local TT = U.RegisterModule("tooltip")
@@ -1374,174 +1375,6 @@ function U.PositionItemCompare()
   PositionCompareTooltips()
 end
 
--- ---------------------------------------------------------------------------
--- Comparison stat scraping
---
--- Both items' stat lines are read straight off the two populated tooltips, so
--- no item database and no table of localized stat names is involved. Only the
--- equipped item's tooltip is written to: the hovered item's own lines are left
--- exactly as the client drew them, so nothing on the new item is recoloured.
---
--- A line is reduced to a locale-independent key by replacing every number in it
--- with a marker and dropping whitespace and case: "+10 Stamina" becomes
--- "+#stamina" carrying the value 10, and the worn item's "+7 Stamina" produces
--- the same key carrying 7. Keys present on both items are compared by value; a
--- key only one side carries counts as that side's full amount.
---
--- Numbered rows that are not stats (durability, level requirements, weapon
--- speed, charges) are skipped. Their templates come from the client's own
--- global strings, so the exclusion follows the game locale instead of a list of
--- English words. No compact evidence names these globals on this client, so
--- every candidate spelling is listed and a missing one is simply skipped; the
--- structural "# / #" rule below is the durability backstop that does not depend
--- on a global existing at all.
--- ---------------------------------------------------------------------------
-
-local COMPARE_IGNORE_GLOBALS = {
-  "DURABILITY_TEMPLATE",
-  "ITEM_MIN_LEVEL",
-  "ITEM_REQ_LEVEL",
-  "ITEM_MIN_SKILL",
-  "ITEM_REQ_SKILL",
-  "ITEM_LEVEL",
-  "ITEM_SPELL_CHARGES",
-  "SPEED",
-}
-
-local compareIgnore
-
-local function StripEscapes(text)
-  text = string.gsub(text, "|c%x%x%x%x%x%x%x%x", "")
-  text = string.gsub(text, "|r", "")
-  return text
-end
-
--- "+10 Stamina" -> "+#stamina", 10. Returns nil for a line carrying no number,
--- which is every flavour, binding, class and slot row.
-local function StatLineKey(text)
-  if type(text) ~= "string" or text == "" then return nil end
-  text = StripEscapes(text)
-
-  local key, total, pos = "", nil, 1
-  while true do
-    local first, last = string.find(text, "%-?%d+%.?%d*", pos)
-    if not first then break end
-    key = key .. string.sub(text, pos, first - 1) .. "#"
-    total = (total or 0) + (tonumber(string.sub(text, first, last)) or 0)
-    pos = last + 1
-  end
-  if not total then return nil end
-
-  key = string.gsub(key .. string.sub(text, pos), "%s", "")
-  if key == "" then return nil end
-  return string.lower(key), total
-end
-
--- The ignore templates go through the same normalisation, with their format
--- specifiers standing in for the numbers: "Durability %d / %d" becomes
--- "durability#/#", which is exactly the key "Durability 55 / 55" produces.
-local function CompareIgnoreKeys()
-  if compareIgnore then return compareIgnore end
-
-  compareIgnore = {}
-  local i
-  for i = 1, table.getn(COMPARE_IGNORE_GLOBALS) do
-    local template = U.G(COMPARE_IGNORE_GLOBALS[i])
-    if type(template) == "string" and template ~= "" then
-      local key = string.gsub(template, "%%%d?%$?[%-%d%.]*[dsfg]", "#")
-      key = string.lower(string.gsub(key, "%s", ""))
-      if key ~= "" then table.insert(compareIgnore, key) end
-    end
-  end
-  return compareIgnore
-end
-
-local function IsIgnoredStatKey(key)
-  -- A pair of numbers around a slash is a durability-style readout, never a
-  -- stat. This holds in every locale and without any global string, so it stays
-  -- correct even where the template lookup above finds nothing.
-  if string.find(key, "#/#", 1, true) then return true end
-
-  local keys = CompareIgnoreKeys()
-  local i
-  for i = 1, table.getn(keys) do
-    if string.find(key, keys[i], 1, true) == 1 then return true end
-  end
-  return false
-end
-
--- Capitalises each word without touching the rest of it, so a line written in
--- sentence case reads as a stat name ("damage per second" -> "Damage Per
--- Second") while one the client already capitalised keeps its own spelling
--- ("PvE Power"). Only ASCII letters are matched, which is what string.upper
--- can raise here; any other script is left exactly as the client wrote it.
-local function TitleCaseWords(text)
-  local result = string.gsub(text, "(%a)([%w']*)", function(first, rest)
-    return string.upper(first) .. rest
-  end)
-  return result
-end
-
--- Turns one populated tooltip line into the stat name a change row can be
--- labelled with, or nil for a line whose shape does not name a stat. This
--- client's item tooltips carry a stat in three shapes:
---
---   "+27 Stamina", "1767 Armor"            -- value first, name after
---   "(38.1 damage per second)"             -- the same, inside parentheses
---   "Equip: Increases spell power by 61."  -- a sentence, value last
---
--- The third is trimmed structurally rather than against a word list, because
--- the text is in the *client's* locale, which is not the addon's selected
--- language and may not be a language this file could list words for: the
--- leading token goes because a trigger line always opens with a verb, and a
--- trailing token of one or two characters goes because that is the connector
--- in front of the number ("by", "de", "um") and no stat name is that short.
---
--- Anything that does not fit is left unlabelled and simply never becomes a
--- change row -- a proc line ("Chance on hit: Blasts your target for 40 Fire
--- damage.") carries its number mid-sentence and drops out here, as do the
--- numbered rows that are not stats at all ("Item Level 69", "ID 247109"),
--- whose number does not lead and whose line has no trigger prefix.
-local function CompareStatLabel(text)
-  if type(text) ~= "string" or text == "" then return nil end
-
-  local body = string.gsub(StripEscapes(text), "^%s+", "")
-  body = string.gsub(body, "%s+$", "")
-
-  local trigger
-  local _, _, prefixed = string.find(body, "^[^:%d]-:%s*(.+)$")
-  if prefixed then
-    body = prefixed
-    trigger = true
-  end
-
-  local _, _, inner = string.find(body, "^%((.+)%)$")
-  if inner then body = inner end
-
-  local label
-  if trigger then
-    local _, _, sentence = string.find(body, "^(.-)%s+[+-]?%d+%.?%d*[%s%p]*$")
-    if sentence then
-      label = string.gsub(sentence, "^%S+%s+", "")
-      label = string.gsub(label, "%s+%S%S?$", "")
-    end
-  else
-    local _, _, named = string.find(body, "^[+-]?%d+%.?%d*%s+(.+)$")
-    label = named
-  end
-
-  if type(label) ~= "string" then return nil end
-  label = string.gsub(label, "^[%s%p]+", "")
-  label = string.gsub(label, "[%s%p]+$", "")
-
-  -- A leftover digit means the line was a range or a second value rather than
-  -- one stat ("94 - 134 Damage"), and a label with no letter names nothing.
-  if label == "" or string.find(label, "%d") then return nil end
-  if not string.find(label, "%a") then return nil end
-  if string.len(label) > 48 then return nil end
-  return TitleCaseWords(label)
-end
-
 -- Where a comparison frame's own item text ends. The change summary this
 -- module appends below it is a readout of the comparison, not stats the item
 -- grants, so a scan has to stop in front of it -- an appended "-27 Stamina"
@@ -1569,10 +1402,9 @@ local function CompareNativeLineCount(name, lineCount)
   return lineCount
 end
 
--- Every numbered line of one populated tooltip, keyed as above, with the
--- readable stat name each key was first seen with and the order they appeared
--- in. Both text sides are read: this client puts armour and damage on the left
--- and the secondary weapon columns on the right.
+-- Every line text of one populated tooltip, for core/itemcompare.lua. Both text
+-- sides are read: this client puts armour and damage on the left and the
+-- secondary weapon columns on the right.
 --
 -- Every read goes through U.TooltipLineText, which drops a line region that is
 -- not currently shown. That guard is what keeps a right-hand column honest:
@@ -1582,7 +1414,7 @@ end
 -- right-hand text of whatever was in the frame before it. Read unguarded, the
 -- "30 yd range" a spell tooltip leaves on GameTooltipTextRight2 became a
 -- "+30 Yd Range" stat on a cloth robe.
-local function StatMapFor(name)
+local function TooltipTexts(name)
   local tooltip = U.G(name)
   if not tooltip or not tooltip.IsShown then return nil end
 
@@ -1595,24 +1427,15 @@ local function StatMapFor(name)
   lineCount = CompareNativeLineCount(name, lineCount)
   if lineCount < 1 then return nil end
 
-  local map, info = {}, { order = {}, labels = {} }
+  local texts = {}
   local index, sideIndex
   for index = 1, lineCount do
     for sideIndex = 1, table.getn(COMPARE_TEXT_SIDES) do
       local text = U.TooltipLineText(name, COMPARE_TEXT_SIDES[sideIndex], index)
-      if text then
-        local key, value = StatLineKey(text)
-        if key and not IsIgnoredStatKey(key) then
-          if map[key] == nil then
-            table.insert(info.order, key)
-            info.labels[key] = CompareStatLabel(text)
-          end
-          map[key] = (map[key] or 0) + value
-        end
-      end
+      if text then table.insert(texts, text) end
     end
   end
-  return map, info
+  return texts
 end
 
 -- ---------------------------------------------------------------------------
@@ -1645,34 +1468,14 @@ end
 -- (knowledge.json / tooltip.line_geometry_is_fixed_at_settext).
 -- ---------------------------------------------------------------------------
 
--- Long enough for a full set of secondary stats, short enough that a novelty
--- item cannot push the block past the frame's own line pool.
-local COMPARE_SUMMARY_MAX_ROWS = 12
-
 local compareSummary = {}
 
--- "-38.1", "+1767". A fractional delta keeps one decimal, which is what a
--- damage-per-second row carries; everything else reads as a whole number.
-local function FormatCompareDelta(value)
-  local size = math.abs(value)
-  size = math.floor(size * 10 + 0.5) / 10
-
-  local text
-  if size == math.floor(size) then
-    text = string.format("%d", size)
-  else
-    text = string.format("%.1f", size)
-  end
-  return ((value > 0) and "+" or "-") .. text
-end
-
--- The change rows for one comparison frame: the hovered item's own stat order
--- first, then whatever the worn item carries that the hovered one does not.
+-- The change rows for one comparison frame, coloured and headed.
 local function CompareSummaryRows(name)
-  local hovered, hoveredInfo = StatMapFor("GameTooltip")
+  local hovered = TooltipTexts("GameTooltip")
   if not hovered then return nil end
 
-  local worn, wornInfo = StatMapFor(name)
+  local worn = TooltipTexts(name)
   if not worn then return nil end
 
   local better = M.itemCompare and M.itemCompare.better
@@ -1680,44 +1483,25 @@ local function CompareSummaryRows(name)
   local accent = M.color and M.color.accent
   if not better or not worse or not accent then return nil end
 
-  local sources = { hoveredInfo, wornInfo }
-  local rows, seen = {}, {}
-  local sourceIndex, index
-  for sourceIndex = 1, table.getn(sources) do
-    local order = sources[sourceIndex].order
-    for index = 1, table.getn(order) do
-      local key = order[index]
-      if not seen[key] then
-        seen[key] = true
-
-        -- Both sides produce the same label for a shared key; either may be
-        -- the one that resolved it, since only one side may carry the line.
-        local label = hoveredInfo.labels[key] or wornInfo.labels[key]
-        local delta = (hovered[key] or 0) - (worn[key] or 0)
-        if label and delta ~= 0 and
-           table.getn(rows) < COMPARE_SUMMARY_MAX_ROWS then
-          local color = (delta > 0) and better or worse
-          table.insert(rows, {
-            text = FormatCompareDelta(delta) .. " " .. label,
-            r = color[1], g = color[2], b = color[3],
-          })
-        end
-      end
-    end
-  end
-
-  if table.getn(rows) == 0 then return nil end
+  local changes = U.compare.Changes(hovered, worn)
+  if table.getn(changes) == 0 then return nil end
 
   -- One blank row separates the block from the item's own text, the way the
   -- client separates its own tooltip sections, and the heading takes the
   -- accent: it is addon text about the comparison, not item content.
-  table.insert(rows, 1, {
-    text = " ", r = accent[1], g = accent[2], b = accent[3],
-  })
-  table.insert(rows, 2, {
-    text = U.L("TOOLTIP_COMPARE_SUMMARY"),
-    r = accent[1], g = accent[2], b = accent[3],
-  })
+  local rows = {
+    { text = " ", r = accent[1], g = accent[2], b = accent[3] },
+    { text = U.L("TOOLTIP_COMPARE_SUMMARY"),
+      r = accent[1], g = accent[2], b = accent[3] },
+  }
+  local index
+  for index = 1, table.getn(changes) do
+    local color = changes[index].gain and better or worse
+    table.insert(rows, {
+      text = changes[index].text,
+      r = color[1], g = color[2], b = color[3],
+    })
+  end
   return rows
 end
 

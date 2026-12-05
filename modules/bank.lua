@@ -40,6 +40,7 @@
 -- neutralises its Show by design. Alpha and scale were the first attempt and
 -- this client ignored both -- see NeutraliseNativeBank.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

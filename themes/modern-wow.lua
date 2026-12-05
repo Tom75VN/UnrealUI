@@ -19,6 +19,7 @@
 -- which owns both this theme's complete implementation and the same complete
 -- per-module paths Classic can explicitly select.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 U.RegisterThemeStyle("modern-wow", {

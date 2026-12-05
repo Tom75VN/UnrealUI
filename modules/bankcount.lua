@@ -33,6 +33,7 @@
 -- behavior record on this client (see core/itemslot.lua's header), so nothing
 -- is called directly and no result is trusted.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local BC = U.RegisterModule("bankcount")
 

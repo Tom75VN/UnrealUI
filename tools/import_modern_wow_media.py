@@ -1582,11 +1582,8 @@ def import_equipment_manager(dest_root):
 # compression noise (max channel difference 5).
 # (destination, source under RETAIL_ART_ROOT, crop or None, note)
 CHARACTER_REPUTATION_ART = [
-    ("ui/character/reputation-list-expand",
-     "Options/OptionsExpandListButton.BLP", None,
-     "FileDataID 4571485 (atlas 1974): `Options_ListExpand_Left`, "
-     "`_Options_ListExpand_Middle`, `Options_ListExpand_Right` and "
-     "`Options_ListExpand_Right_Expanded`, ReputationHeaderTemplate's bar"),
+    # ui/character/reputation-list-expand is not imported: the reputation
+    # list draws forever-wow/settings/list-expand, the same sheet.
     ("ui/character/reputation-line-highlight",
      "GLUES/CHARACTERCREATE/CharacterCreate.BLP", (2029, 1, 2045, 41),
      "FileDataID 1253496 (atlas 708): "

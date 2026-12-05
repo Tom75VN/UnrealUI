@@ -4,7 +4,11 @@
 -- Retail 12.1.0 drives LowHealth at 35% and pulses its additive texture; the
 -- current Retail source does not reference OutOfControl, so the blue art is
 -- driven by this client's documented HasFullControl state.
+--
+-- Mobile client: the low-health warning only (user request, 2026-12-03). The
+-- out-of-control frame, its poll and its settings row stay off there.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -168,39 +172,42 @@ local function BuildSettingsPage(parent)
     table.insert(widgets, healthHint)
   end
 
-  local control = U.CreateCheckbox(parent, {
-    name = "UnrealUIScreenAlertsOutOfControl",
-    text = U.L("SCREEN_ALERTS_OUT_OF_CONTROL"),
-    value = config.outOfControl,
-    onChange = function(value)
-      Config().outOfControl = value
-      U.ApplyScreenAlerts()
-    end,
-  })
-  if healthHint then
-    control.SetPoint("TOPLEFT", healthHint, "BOTTOMLEFT", 0, -12)
-  else
-    control.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -78)
-  end
-  table.insert(widgets, control)
+  local control
+  if not U.mobile then
+    control = U.CreateCheckbox(parent, {
+      name = "UnrealUIScreenAlertsOutOfControl",
+      text = U.L("SCREEN_ALERTS_OUT_OF_CONTROL"),
+      value = config.outOfControl,
+      onChange = function(value)
+        Config().outOfControl = value
+        U.ApplyScreenAlerts()
+      end,
+    })
+    if healthHint then
+      control.SetPoint("TOPLEFT", healthHint, "BOTTOMLEFT", 0, -12)
+    else
+      control.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -78)
+    end
+    table.insert(widgets, control)
 
-  local controlHint = U.CreateSettingsLabel(parent, {
-    size = M.fontSize.small,
-    color = M.color.textDim,
-    inherits = "GameFontNormalSmall",
-    justify = "LEFT",
-    width = PAGE_WIDTH,
-  })
-  if controlHint then
-    U.AnchorSettingsDescription(controlHint, control.box)
-    controlHint:SetText(U.L("SCREEN_ALERTS_OUT_OF_CONTROL_HINT"))
-    table.insert(widgets, controlHint)
+    local controlHint = U.CreateSettingsLabel(parent, {
+      size = M.fontSize.small,
+      color = M.color.textDim,
+      inherits = "GameFontNormalSmall",
+      justify = "LEFT",
+      width = PAGE_WIDTH,
+    })
+    if controlHint then
+      U.AnchorSettingsDescription(controlHint, control.box)
+      controlHint:SetText(U.L("SCREEN_ALERTS_OUT_OF_CONTROL_HINT"))
+      table.insert(widgets, controlHint)
+    end
   end
 
   local function Refresh()
     config = Config()
     health.SetValue(config.lowHealth)
-    control.SetValue(config.outOfControl)
+    if control then control.SetValue(config.outOfControl) end
   end
 
   return widgets, Refresh
@@ -216,13 +223,15 @@ end
 function SA:OnEnable()
   lowHealth = CreateAlert("UnrealUILowHealthFrame",
                           M.texture.fullscreenLowHealth, 0.15, 1.0, 0.5)
-  outOfControl = CreateAlert("UnrealUIOutOfControlFrame",
-                             M.texture.fullscreenOutOfControl, 0.2, 0.75)
+  if not U.mobile then
+    outOfControl = CreateAlert("UnrealUIOutOfControlFrame",
+                               M.texture.fullscreenOutOfControl, 0.2, 0.75)
+    U.RegisterUpdate("screenalerts.control", 0.1, RefreshOutOfControl)
+  end
 
   U.RegisterEvent("UNIT_HEALTH", RefreshLowHealth)
   U.RegisterEvent("UNIT_MAXHEALTH", RefreshLowHealth)
   U.RegisterEvent("PLAYER_ENTERING_WORLD", OnEnteringWorld)
-  U.RegisterUpdate("screenalerts.control", 0.1, RefreshOutOfControl)
   U.RegisterUpdate("screenalerts.pulse", 0.03, UpdatePulse)
 
   U.ApplyScreenAlerts()

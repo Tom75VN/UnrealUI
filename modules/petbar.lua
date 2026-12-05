@@ -60,6 +60,7 @@
 --     (query_compat.py returns no match, events.json holds no pet capture), so
 --     they are accelerators only. The slow shared updater is the guarantee.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 
 local PB = U.RegisterModule("petbar")
@@ -778,6 +779,10 @@ local function Apply()
   -- StopMovingOrSizing, so it is only re-applied while locked. The native bar
   -- is anchored *to* the anchor rather than positioned alongside it, so it
   -- tracks the handle live during the drag with no second write.
+  if not unlocked then
+    -- Same screen clamp core/mover.lua applies, or this would undo it.
+    position = U.ClampPositionToScreen(anchor, position)
+  end
   if not unlocked and AnchorDrifted(anchor, position) then
     U.ApplyFramePoint(anchor, position)
   end

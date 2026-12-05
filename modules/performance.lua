@@ -39,6 +39,7 @@
 --
 -- One table, few top-level locals (rules/unreal-ui.md, local budget).
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -129,15 +130,12 @@ function U.PerfScratchTables()
            pf.page }
 end
 
--- The hook. Level 2 is the function running when it fired, level 3 its
--- caller. The heap is read first, so this call's own getinfo tables land in
--- the next sample's difference; pf.selfKb (measured at start) is taken off.
-function pf.Hook()
-  local cur = pf.cur
-  if not cur then return end
-  local kb = collectgarbage("count")
-  local info = debug.getinfo(2, "Sn")
-  if not info then return end
+-- Whose code a hook sample landed in. Called straight from a hook (never as a
+-- tail call), so level 3 is the function running when it fired and level 4
+-- its caller. Returns owner, source, linedefined, name; nil if unreadable.
+function pf.Attribute()
+  local info = debug.getinfo(3, "Sn")
+  if not info then return nil end
 
   local source = info.source or "?"
   local line = info.linedefined or 0
@@ -145,7 +143,7 @@ function pf.Hook()
   local owner = pf.ownerCache[source]
   if owner == nil then owner = pf.Owner(source) end
   if owner == false then
-    local caller = debug.getinfo(3, "Sn")
+    local caller = debug.getinfo(4, "Sn")
     local callerSource = caller and caller.source
     local callerOwner = callerSource and pf.ownerCache[callerSource]
     if callerSource and callerOwner == nil then callerOwner = pf.Owner(callerSource) end
@@ -158,6 +156,17 @@ function pf.Hook()
       owner = pf.CLIENT_OTHER
     end
   end
+  return owner, source, line, name
+end
+
+-- The hook. The heap is read first, so this call's own getinfo tables land in
+-- the next sample's difference; pf.selfKb (measured at start) is taken off.
+function pf.Hook()
+  local cur = pf.cur
+  if not cur then return end
+  local kb = collectgarbage("count")
+  local owner, source, line, name = pf.Attribute()
+  if not owner then return end
 
   cur.cpu[owner] = (cur.cpu[owner] or 0) + 1
   cur.samples = cur.samples + 1
@@ -273,6 +282,192 @@ function pf.RestoreClientHook()
   if type(setup) == "function" then pcall(setup) end
   local ok, existing = pcall(debug.gethook)
   pf.hookLost = not (ok and existing == "external hook")
+end
+
+-- ---------------------------------------------------------------------------
+-- Login profile (/uui perf login)
+--
+-- One capture of the next load, for a freeze the page's recorder cannot see:
+-- it only starts once the player opens it. The same count hook runs from
+-- unrealUI's config load (core/init.lua) for LOGIN_SECONDS, cut into frames
+-- by the shared driver. Frame 1 holds everything from that point to the
+-- first driver tick: every module's init and enable and the login events.
+-- Instruction share, not ms: native C work shows as a long frame with few
+-- samples. GetTime can read 0 during load, so the window starts at frame 1.
+-- ---------------------------------------------------------------------------
+pf.LOGIN_SECONDS = 30
+pf.LOGIN_MAX_FRAMES = 6000
+pf.LOGIN_LONG_MS = 50
+pf.LOGIN_HEAVY_MS = 100
+pf.LOGIN_HEAVY_SAMPLES = 200
+pf.LOGIN_KEEP = 20
+pf.LOGIN_LONG_KEEP = 80
+pf.LOGIN_TOP_FRAME = 12
+pf.LOGIN_TOP_TOTAL = 30
+
+function U.ArmLoginProfile()
+  if not U.db or not pf.HasDebug() then return false end
+  U.db.perfLoginProfile = true
+  return true
+end
+
+function pf.LoginFrame()
+  return { samples = 0, cpu = {}, funcs = {}, kb0 = collectgarbage("count") }
+end
+
+function pf.LoginHook()
+  local lp = pf.login
+  if not lp then return end
+  local owner, source, line, name = pf.Attribute()
+  if not owner then return end
+  local frame = lp.frame
+  frame.samples = frame.samples + 1
+  frame.cpu[owner] = (frame.cpu[owner] or 0) + 1
+  local byLine = frame.funcs[source]
+  if not byLine then
+    byLine = {}
+    frame.funcs[source] = byLine
+  end
+  byLine[line] = (byLine[line] or 0) + 1
+  if name then
+    local names = lp.names[source]
+    if not names then
+      names = {}
+      lp.names[source] = names
+    end
+    if not names[line] then names[line] = name end
+  end
+end
+
+function U.StartLoginProfile()
+  if not U.db or not U.db.perfLoginProfile then return end
+  U.db.perfLoginProfile = false
+  if pf.login or pf.recording or not pf.HasDebug() then return end
+  local ok, existing = pcall(debug.gethook)
+  if ok and type(existing) == "function" then return end
+  local lp = {
+    clientHook = ok and existing == "external hook",
+    index = 0, samples = 0, cpu = {}, funcs = {}, names = {},
+    heavy = {}, long = {}, last = GetTime(),
+  }
+  lp.frame = pf.LoginFrame()
+  pf.login = lp
+  if not pcall(debug.sethook, pf.LoginHook, "", pf.HOOK_EVERY) then
+    pf.login = nil
+    return
+  end
+  U.RegisterUpdate("performance.login", 0, pf.LoginTick)
+end
+
+-- Busiest functions as SavedVariables-safe text: no backslashes, no AddOns
+-- prefix.
+function pf.LoginTop(funcs, names, limit)
+  local list = {}
+  local source, byLine, line, n
+  for source, byLine in pairs(funcs) do
+    for line, n in pairs(byLine) do
+      table.insert(list, { source, line, n })
+    end
+  end
+  table.sort(list, function(a, b) return a[3] > b[3] end)
+  local out = {}
+  local i
+  for i = 1, math.min(limit, table.getn(list)) do
+    local entry = list[i]
+    local short = string.gsub(entry[1], "\\", "/")
+    short = string.gsub(short, "^.-AddOns/", "")
+    local name = names[entry[1]] and names[entry[1]][entry[2]]
+    table.insert(out, tostring(entry[3]) .. " " .. short .. ":" ..
+                 tostring(entry[2]) .. (name and (" " .. name) or ""))
+  end
+  return out
+end
+
+function pf.LoginOwners(cpu)
+  local list = {}
+  local owner, n
+  for owner, n in pairs(cpu) do table.insert(list, { owner, n }) end
+  table.sort(list, function(a, b) return a[2] > b[2] end)
+  local out = {}
+  local i
+  for i = 1, table.getn(list) do
+    table.insert(out, tostring(list[i][2]) .. " " .. tostring(list[i][1]))
+  end
+  return out
+end
+
+function pf.LoginTick()
+  local lp = pf.login
+  if not lp then return end
+  local now = GetTime()
+  local frame = lp.frame
+  lp.frame = pf.LoginFrame()
+  lp.index = lp.index + 1
+
+  local ms
+  if lp.last and lp.last > 0 and now > lp.last then
+    ms = math.floor((now - lp.last) * 1000 + 0.5)
+  end
+  lp.last = now
+  if not lp.started and now > 0 then lp.started = now end
+
+  lp.samples = lp.samples + frame.samples
+  local owner, n, source, byLine, line
+  for owner, n in pairs(frame.cpu) do lp.cpu[owner] = (lp.cpu[owner] or 0) + n end
+  for source, byLine in pairs(frame.funcs) do
+    local total = lp.funcs[source]
+    if not total then
+      total = {}
+      lp.funcs[source] = total
+    end
+    for line, n in pairs(byLine) do total[line] = (total[line] or 0) + n end
+  end
+
+  local kb = math.floor(collectgarbage("count") - frame.kb0 + 0.5)
+  if ms and ms >= pf.LOGIN_LONG_MS and
+     table.getn(lp.long) < pf.LOGIN_LONG_KEEP then
+    table.insert(lp.long, "frame " .. lp.index .. ": " .. ms .. "ms, " ..
+                 frame.samples .. " samples, " .. kb .. "kb")
+  end
+  if (lp.index == 1 or (ms and ms >= pf.LOGIN_HEAVY_MS) or
+      frame.samples >= pf.LOGIN_HEAVY_SAMPLES) and
+     table.getn(lp.heavy) < pf.LOGIN_KEEP then
+    table.insert(lp.heavy, {
+      frame = lp.index, ms = ms or -1, samples = frame.samples, kb = kb,
+      owners = pf.LoginOwners(frame.cpu),
+      top = pf.LoginTop(frame.funcs, lp.names, pf.LOGIN_TOP_FRAME),
+    })
+  end
+
+  if (lp.started and now - lp.started >= pf.LOGIN_SECONDS) or
+     lp.index >= pf.LOGIN_MAX_FRAMES then
+    pf.FinishLoginProfile()
+  end
+end
+
+function pf.FinishLoginProfile()
+  local lp = pf.login
+  if not lp then return end
+  pf.login = nil
+  U.UnregisterUpdate("performance.login")
+  local ok, existing = pcall(debug.gethook)
+  if ok and existing == pf.LoginHook then
+    pcall(debug.sethook)
+    if lp.clientHook then pf.RestoreClientHook() end
+  end
+  U.SaveDiagnostic("loginProfile", {
+    frames = lp.index,
+    seconds = lp.started and math.floor((lp.last - lp.started) * 10) / 10 or -1,
+    samples = lp.samples,
+    instructionsPerSample = pf.HOOK_EVERY,
+    clientHookLost = pf.hookLost and true or false,
+    owners = pf.LoginOwners(lp.cpu),
+    top = pf.LoginTop(lp.funcs, lp.names, pf.LOGIN_TOP_TOTAL),
+    heavy = lp.heavy,
+    long = lp.long,
+  })
+  U.Print("perf login: profile saved - |cffffff00/reload|r to write it to " ..
+          U.SavedVariablesHint())
 end
 
 -- Closes the open period into the history and the running totals.
@@ -917,7 +1112,10 @@ end
 
 function PF:OnEnable()
   -- Never leave the hook installed past the session.
-  U.RegisterEvent("PLAYER_LOGOUT", function() pf.Stop() end)
+  U.RegisterEvent("PLAYER_LOGOUT", function()
+    pf.Stop()
+    pf.FinishLoginProfile()
+  end)
 end
 
 -- The memory walk reports progress through here, so the page moves while it

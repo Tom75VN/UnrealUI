@@ -15,6 +15,7 @@
 -- WORKING_SOURCE only, never runtime verified. Every call stays inside pcall
 -- and every result is treated as optional.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -641,39 +642,6 @@ end
 -- reported to the player one time instead of once per slot.
 local bankTemplateReported = false
 
--- GetItemInfo's documented eighth result is its INVTYPE_* token. Each token
--- maps to its documented paper-doll slot name, which GetInventorySlotInfo
--- resolves for this client. Rings and trinkets intentionally return both
--- candidates so the two native shopping tooltips can show both worn items.
-local COMPARE_SLOTS = {
-  INVTYPE_HEAD = { "HeadSlot" },
-  INVTYPE_NECK = { "NeckSlot" },
-  INVTYPE_SHOULDER = { "ShoulderSlot" },
-  INVTYPE_BODY = { "ShirtSlot" },
-  INVTYPE_CHEST = { "ChestSlot" },
-  INVTYPE_ROBE = { "ChestSlot" },
-  INVTYPE_WAIST = { "WaistSlot" },
-  INVTYPE_LEGS = { "LegsSlot" },
-  INVTYPE_FEET = { "FeetSlot" },
-  INVTYPE_WRIST = { "WristSlot" },
-  INVTYPE_HAND = { "HandsSlot" },
-  INVTYPE_FINGER = { "Finger0Slot", "Finger1Slot" },
-  INVTYPE_TRINKET = { "Trinket0Slot", "Trinket1Slot" },
-  INVTYPE_CLOAK = { "BackSlot" },
-  INVTYPE_WEAPON = { "MainHandSlot" },
-  INVTYPE_2HWEAPON = { "MainHandSlot" },
-  INVTYPE_WEAPONMAINHAND = { "MainHandSlot" },
-  INVTYPE_WEAPONOFFHAND = { "SecondaryHandSlot" },
-  INVTYPE_SHIELD = { "SecondaryHandSlot" },
-  INVTYPE_HOLDABLE = { "SecondaryHandSlot" },
-  INVTYPE_RANGED = { "RangedSlot" },
-  INVTYPE_RANGEDRIGHT = { "RangedSlot" },
-  INVTYPE_THROWN = { "RangedSlot" },
-  INVTYPE_RELIC = { "RangedSlot" },
-  INVTYPE_TABARD = { "TabardSlot" },
-  INVTYPE_AMMO = { "AmmoSlot" },
-}
-
 function U.HideItemCompare()
   local i
   for i = 1, 2 do
@@ -688,62 +656,47 @@ end
 -- quest-link adapter. Both paths render the same ShoppingTooltip frames.
 function U.ShowItemCompare(link)
   U.HideItemCompare()
-  if type(link) ~= "string" then return end
 
-  local infoOk, _, _, _, _, _, _, _, equipLoc = pcall(GetItemInfo, link)
-  if not infoOk or type(equipLoc) ~= "string" then return end
-
-  local slots = COMPARE_SLOTS[equipLoc]
-  if not slots then return end
-
+  local worn = U.compare.Worn(link)
   local anchor = U.G("GameTooltip")
-  local inventoryLink = U.G("GetInventoryItemLink")
-  local inventorySlotInfo = U.G("GetInventorySlotInfo")
-  if not anchor or type(inventoryLink) ~= "function" or
-     type(inventorySlotInfo) ~= "function" then return end
+  if not anchor then return end
 
   local previous = anchor
   local i
-  for i = 1, table.getn(slots) do
-    local slotOk, inventorySlot = pcall(inventorySlotInfo, slots[i])
-    local hasItem, wornLink = false, nil
-    if slotOk and inventorySlot then
-      hasItem, wornLink = pcall(inventoryLink, "player", inventorySlot)
-    end
-    if hasItem and wornLink then
-      local name = "ShoppingTooltip" .. i
-      local tooltip = U.G(name)
-      if tooltip and type(tooltip.SetInventoryItem) == "function" then
-        -- Provisional anchor only: a frame has to be positioned before it can
-        -- be populated and measured. modules/tooltip.lua does the real
-        -- placement once every frame in this comparison is sized, because
-        -- whether this chain fits to the left of the item tooltip at all
-        -- depends on where the item tooltip ended up on screen.
-        pcall(tooltip.SetOwner, tooltip, anchor, "ANCHOR_NONE")
-        pcall(tooltip.ClearAllPoints, tooltip)
-        pcall(tooltip.SetPoint, tooltip, "BOTTOMRIGHT", previous,
-              "BOTTOMLEFT", -3, 0)
+  for i = 1, table.getn(worn) do
+    local inventorySlot, wornLink = worn[i].slot, worn[i].link
+    local name = "ShoppingTooltip" .. i
+    local tooltip = U.G(name)
+    if tooltip and type(tooltip.SetInventoryItem) == "function" then
+      -- Provisional anchor only: a frame has to be positioned before it can
+      -- be populated and measured. modules/tooltip.lua does the real
+      -- placement once every frame in this comparison is sized, because
+      -- whether this chain fits to the left of the item tooltip at all
+      -- depends on where the item tooltip ended up on screen.
+      pcall(tooltip.SetOwner, tooltip, anchor, "ANCHOR_NONE")
+      pcall(tooltip.ClearAllPoints, tooltip)
+      pcall(tooltip.SetPoint, tooltip, "BOTTOMRIGHT", previous,
+            "BOTTOMLEFT", -3, 0)
 
-        local setOk, populated = pcall(tooltip.SetInventoryItem, tooltip,
-                                       "player", inventorySlot)
-        if setOk and populated then
-          -- Rarity colour before the heading is inserted: the shift below
-          -- copies each row's colour along with its text, so line 1's colour
-          -- travels with the name to the row it ends up on.
-          if type(U.ColorCompareTooltipItemName) == "function" then
-            U.ColorCompareTooltipItemName(name, wornLink)
-          end
-          -- SetInventoryItem does not add CURRENTLY_EQUIPPED. modules/
-          -- tooltip.lua inserts it as the tooltip's own first line, shifting
-          -- the native item lines down rather than appending an addon row.
-          if type(U.ShowCompareTooltipHeader) == "function" then
-            pcall(U.ShowCompareTooltipHeader, tooltip, name)
-          end
-          -- modules/tooltip.lua owns ShoppingTooltip styling for every native
-          -- and addon-driven comparison path.
-          pcall(tooltip.Show, tooltip)
-          previous = tooltip
+      local setOk, populated = pcall(tooltip.SetInventoryItem, tooltip,
+                                     "player", inventorySlot)
+      if setOk and populated then
+        -- Rarity colour before the heading is inserted: the shift below
+        -- copies each row's colour along with its text, so line 1's colour
+        -- travels with the name to the row it ends up on.
+        if type(U.ColorCompareTooltipItemName) == "function" then
+          U.ColorCompareTooltipItemName(name, wornLink)
         end
+        -- SetInventoryItem does not add CURRENTLY_EQUIPPED. modules/
+        -- tooltip.lua inserts it as the tooltip's own first line, shifting
+        -- the native item lines down rather than appending an addon row.
+        if type(U.ShowCompareTooltipHeader) == "function" then
+          pcall(U.ShowCompareTooltipHeader, tooltip, name)
+        end
+        -- modules/tooltip.lua owns ShoppingTooltip styling for every native
+        -- and addon-driven comparison path.
+        pcall(tooltip.Show, tooltip)
+        previous = tooltip
       end
     end
   end

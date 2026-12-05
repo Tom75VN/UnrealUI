@@ -7,6 +7,7 @@
 -- relays out the live frames at once. Built with the same control specs and
 -- shared widgets as modules/nameplatesettings.lua.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -69,6 +70,12 @@ rfs.PAGE = {
   { type = "slider", key = "healthHeight", text = "RF_HEALTH_HEIGHT", col = 2 },
   { type = "slider", key = "powerHeight", text = "RF_POWER_HEIGHT" },
 }
+
+-- The page's rows and dropdown labels, for the mobile settings window
+-- (mobile/settingsunitframes.lua), which draws them as its own rows.
+function U.RaidFrameSettingsRows()
+  return rfs.PAGE, rfs.ITEM_TEXT
+end
 
 function rfs.Build(parent, spec, x, y, paired)
   local name = "UnrealUISettingsRaid" .. (spec.key or "")

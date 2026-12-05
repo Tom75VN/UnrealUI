@@ -9,6 +9,7 @@
 -- The language selector uses flags, so this language can always be left again
 -- even if every other string renders blank.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 UnrealUI.RegisterLocale("zhCN", {
 
 -- Startup chat line, printed once the modules are enabled.
@@ -55,6 +56,7 @@ LOADING_FPS_DEPENDENT     = "时长取决于 FPS。未来客户端更新后将�
 MOVER_TITLE               = "编辑界面",
 MOVER_HINT_MAGNET         = "|cfff5ae0a靠近其他元素|r：自动吸附",
 MOVER_HINT_ARROWS         = "|cfff5ae0a点击框体|r：方向键每次移动 1 像素",
+MOVER_HINT_TOUCH          = "|cfff5ae0a点击框体|r查看选项，拖动即可移动",
 MOVER_GRID                = "显示对齐网格",
 MOVER_MAGNET              = "磁吸元素（防止重叠）",
 MOVER_GROUP               = "一起移动相邻的锚点",
@@ -159,6 +161,7 @@ SETTINGS_THEME_STYLE      = "主题风格",
 SETTINGS_THEME_CHANGED    = "主题已更改",
 SETTINGS_THEME_RELOAD     = "输入 /reload 以应用“%s”主题。",
 SETTINGS_THEME_HINT       = "“Classic WoW”会在重载后恢复原版原生界面，同时保留游戏菜单中的 UnrealUI 与“快速绑定”入口。“Modern WoW”仍在开发中。",
+SETTINGS_THEME_HINT_MOBILE = "设置单位框体、队伍框体和姓名板的外观。输入 /reload 以应用。",
 SETTINGS_FONT             = "字体",
 SETTINGS_FONT_DEFAULT     = "默认字体",
 SETTINGS_FONT_HINT        = "UnrealUI 自身文字使用的字体。“默认字体”保留客户端自带的字体。",
@@ -875,6 +878,8 @@ TA_ROLE_TANK             = "坦克",
 TA_ROLE_HEALER           = "治疗",
 TA_ROLE_HYBRID           = "混合",
 TA_LEGEND                = "|cffffd119金色|r：现在 / |cffffffff白色|r：后续 / |cffff3838红色|r：方案外",
+TA_SHOW_ADVICE           = "显示建议",
+TA_ADVICE_OFF            = "建议已关闭：不标记任何天赋。",
 TA_STATUS_NEXT           = "下一点：%s（%d/%d）",
 TA_STATUS_COMPLETE       = "此方案已完成。",
 TA_STATUS_EARN_POINT     = "等级%d：方案还差%d点。请先获得天赋点。",
@@ -990,6 +995,7 @@ CMD_PROFILE_CREATED       = "已创建并选择配置文件 |cffffff00%s|r - 输
 -- Quest Log count boxes (modern-wow theme).
 QUESTLOG_COUNT            = "任务：|cffffffff%d/%d|r",
 QUESTLOG_COMPLETED        = "已完成：|cffffffff%d/%d|r",
+QUESTLOG_LEVEL            = "等级 %s",
 MERCHANT_PAGE_COUNT       = "第 %d 页，共 %d 页",
 
 -- 角色窗口属性侧栏（modern-wow）。
@@ -1092,6 +1098,9 @@ SUPPORT_POPUP_MESSAGE     = "请在启动器中为此插件点赞",
 SUPPORT_POPUP_THANKS      = "感谢您的支持！",
 SUPPORT_POPUP_ALREADY_LIKED = "我已经点赞了",
 SUPPORT_POPUP_WILL_LIKE   = "好的，我会去点赞",
+
+GAMEPAD_NOTICE            = "手柄支持仍在开发中。\n将在 UnrealUI 的下一个版本中推出。",
+GAMEPAD_NOTICE_STOP       = "断开手柄即可停止此提示。",
 
 })
 

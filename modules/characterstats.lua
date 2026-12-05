@@ -1,7 +1,8 @@
 -- unrealUI :: modules/characterstats.lua
 --
 -- The Character window's stat readout: what the stats side panel
--- (modules/characterstatspanel.lua) lists. Data only -- nothing here draws.
+-- (modules/characterstatspanel.lua) and the mobile Stats page
+-- (mobile/character.lua) list. Data only -- nothing here draws.
 --
 -- The list follows ForeverFrameXML's Camelot PAPERDOLL_STATCATEGORIES, cut to
 -- what this client can answer (knowledge.json / character.modern_stat_apis_absent,
@@ -31,6 +32,7 @@
 --
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
+if not UnrealUI then return end -- mobile too: mobile/character.lua's Stats page
 local U = UnrealUI
 
 local CS = {
@@ -945,7 +947,7 @@ function CS.Resistances(rows, gear)
   end
 end
 
--- The whole readout: a list of { title, rows }. Categories with no rows are
+-- The whole readout: a list of { key, title, rows }. Categories with no rows are
 -- left out. Every section is guarded on its own, so one failing read costs
 -- that section, not the panel.
 function CS.Collect()
@@ -976,7 +978,7 @@ function CS.Collect()
     local ok, err = pcall(sections[i][2], rows)
     if not ok then U.Debug("characterstats " .. sections[i][1] .. ": " .. tostring(err)) end
     if table.getn(rows) > 0 then
-      table.insert(out, { title = U.L(sections[i][1]), rows = rows })
+      table.insert(out, { key = sections[i][1], title = U.L(sections[i][1]), rows = rows })
     end
   end
   return out

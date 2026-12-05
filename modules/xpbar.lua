@@ -14,6 +14,7 @@
 -- evidence from a working implementation on this same client, not runtime
 -- verification.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

@@ -55,6 +55,7 @@
 --     its stamp runs out is re-stamped rather than dropped, so a set-bonus HoT
 --     shows a restarting radial rather than vanishing three seconds early.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 -- id        stable key, used by modules/hots.lua for its per-unit store

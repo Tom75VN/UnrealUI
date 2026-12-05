@@ -9,6 +9,7 @@
 -- measured against GetTime (knowledge.json /
 -- scripts.onupdate_elapsed_only_via_arg1, BEHAVIOR_VERIFIED).
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local active = {}
 local getTime = U.G("GetTime")

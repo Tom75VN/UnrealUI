@@ -8,6 +8,7 @@
 -- "one / other" pair: a counted noun takes three different forms, and the
 -- form depends on the last one or two digits, not on whether the count is 1.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 UnrealUI.RegisterLocale("ruRU", {
 
 -- Startup chat line, printed once the modules are enabled.
@@ -54,6 +55,7 @@ LOADING_FPS_DEPENDENT     = "Длительность зависит от FPS. �
 MOVER_TITLE               = "Редактор интерфейса",
 MOVER_HINT_MAGNET         = "|cfff5ae0aРядом с другим элементом|r: примагничивание",
 MOVER_HINT_ARROWS         = "|cfff5ae0aЩелчок по рамке|r: стрелки смещают на 1 пиксель",
+MOVER_HINT_TOUCH          = "|cfff5ae0aКоснитесь рамки|r: настройки, перетащите для перемещения",
 MOVER_GRID                = "Показывать сетку выравнивания",
 MOVER_MAGNET              = "Примагничивать элементы (без наложения)",
 MOVER_GROUP               = "Перемещать соприкасающиеся якоря вместе",
@@ -160,6 +162,7 @@ SETTINGS_THEME_STYLE      = "Стиль оформления",
 SETTINGS_THEME_CHANGED    = "Оформление изменено",
 SETTINGS_THEME_RELOAD     = "Введите /reload, чтобы применить оформление «%s».",
 SETTINGS_THEME_HINT       = "«Classic WoW» после перезагрузки восстанавливает исходный интерфейс клиента, сохраняя пункты UnrealUI и «Быстрые привязки» в игровом меню. «Modern WoW» ещё в разработке.",
+SETTINGS_THEME_HINT_MOBILE = "Меняет вид рамок юнитов, группы и индикаторов здоровья. Введите /reload, чтобы применить.",
 SETTINGS_FONT             = "Шрифт",
 SETTINGS_FONT_DEFAULT     = "Шрифт по умолчанию",
 SETTINGS_FONT_HINT        = "Шрифт собственного текста UnrealUI. «Шрифт по умолчанию» сохраняет шрифт клиента.",
@@ -894,6 +897,8 @@ TA_ROLE_TANK             = "Танк",
 TA_ROLE_HEALER           = "Лекарь",
 TA_ROLE_HYBRID           = "Гибрид",
 TA_LEGEND                = "|cffffd119Золото|r: сейчас / |cffffffffБелый|r: позже / |cffff3838Красный|r: вне сборки",
+TA_SHOW_ADVICE           = "Показывать советы",
+TA_ADVICE_OFF            = "Советы отключены: таланты не отмечаются.",
 TA_STATUS_NEXT           = "Следующий: %s (%d/%d)",
 TA_STATUS_COMPLETE       = "Эта сборка завершена.",
 TA_STATUS_EARN_POINT     = "Уровень %d: осталось %d очков. Получите очко таланта.",
@@ -1009,6 +1014,7 @@ CMD_PROFILE_CREATED       = "создан и выбран профиль |cfffff
 -- Quest Log count boxes (modern-wow theme).
 QUESTLOG_COUNT            = "Задания: |cffffffff%d/%d|r",
 QUESTLOG_COMPLETED        = "Выполнено: |cffffffff%d/%d|r",
+QUESTLOG_LEVEL            = "Уровень %s",
 MERCHANT_PAGE_COUNT       = "Страница %d из %d",
 
 -- Боковая панель характеристик персонажа (modern-wow).
@@ -1111,6 +1117,9 @@ SUPPORT_POPUP_MESSAGE     = "Поставьте лайк этому аддону
 SUPPORT_POPUP_THANKS      = "СПАСИБО ЗА ПОДДЕРЖКУ!",
 SUPPORT_POPUP_ALREADY_LIKED = "Я уже поставил лайк",
 SUPPORT_POPUP_WILL_LIKE   = "ОК, поставлю лайк",
+
+GAMEPAD_NOTICE            = "Поддержка геймпада ещё в разработке.\nОна появится в следующей версии UnrealUI.",
+GAMEPAD_NOTICE_STOP       = "Отключите геймпад, чтобы убрать это сообщение.",
 
 })
 

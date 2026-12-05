@@ -108,6 +108,7 @@
 --     numbers and booleans are persisted. Neither icon paths nor aura names nor
 --     timer stamps are stored -- every one of them is re-derived at runtime.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -139,6 +140,10 @@ local defaults = {
   partyIconSize     = 100,
   showTimers        = true,
   belowFrame        = false,
+  -- Mobile keeps its own copy, on by default (user request, 2026-12-03): the
+  -- profile is shared with desktop, whose stored `belowFrame` must not decide
+  -- it. MobileKey routes every read and write of `belowFrame` there.
+  mobileBelowFrame  = true,
   size              = 24,
   perRow            = 8,
   maxIcons          = 16,
@@ -172,7 +177,13 @@ local function Config()
   return settings
 end
 
+local function MobileKey(key)
+  if U.mobile and key == "belowFrame" then return "mobileBelowFrame" end
+  return key
+end
+
 function U.GetAuraSetting(key)
+  key = MobileKey(key)
   local value = Config()[key]
   if value == nil then return defaults[key] end
   return value
@@ -185,6 +196,7 @@ end
 -- Only keys this module actually owns are accepted; the native display by the
 -- minimap belongs to modules/buffframe.lua and has its own accessors.
 function U.SetAuraSetting(key, value)
+  key = MobileKey(key)
   if defaults[key] == nil then return false end
   Config()[key] = value
   U.ApplyAuras()
@@ -785,7 +797,10 @@ local function CreateIcon(row, index)
   local icon = CreateFrame("Frame", "UnrealUIAura" .. row.id .. index, row)
   icon:SetWidth(size)
   icon:SetHeight(size)
-  icon.uuiRadialOnly = row.radialOnly
+  -- The mobile client's frame auras write no number inside the icon, by
+  -- request; nameplate rows keep theirs.
+  icon.uuiRadialOnly = row.radialOnly or
+                       (not row.nameplate and U.IsMobileClient())
   icon.nativeAuraChrome = row.nativeAuraChrome
   icon.modernWowAuraChrome = row.modernWowAuraChrome
 
@@ -1118,8 +1133,9 @@ local function RefreshTimer(icon, now, enabled)
 
   U.SetRadialWipeProgress(icon.wipe, elapsed / entry.duration)
 
-  -- Compact party icons use the radial as their only duration indicator. This
-  -- keeps the artwork readable while preserving the useful expiry motion.
+  -- Compact party icons, and mobile frame auras, use the radial as their only
+  -- duration indicator. This keeps the artwork readable while preserving the
+  -- useful expiry motion.
   if icon.uuiRadialOnly then
     HideTimerText(icon)
     return true
@@ -2050,6 +2066,122 @@ function U.RefreshNameplateAuraPreview(pair, active)
 end
 
 -- ---------------------------------------------------------------------------
+-- Unit frame settings preview (mobile touch settings, user request
+-- 2026-12-04): the player and target preview frames
+-- (modules/unitframes.lua U.DrawUnitFramePreview) carry the live rows'
+-- placement, stacking, geometry, chrome, switches, filters and timers, fed
+-- placeholder auras frozen part-way through. Unregistered rows: no scan,
+-- event or edit-mode sample reaches them.
+-- ---------------------------------------------------------------------------
+previewAuras.units = {
+  player = {
+    buffs = {
+      { texture = "Interface\\Icons\\Spell_Holy_WordFortitude", elapsed = 300, duration = 1800 },
+      { texture = "Interface\\Icons\\Spell_Nature_Regeneration", elapsed = 600, duration = 1800 },
+      { texture = "Interface\\Icons\\Spell_Holy_MagicalSentry", elapsed = 120, duration = 1800 },
+    },
+    debuffs = {
+      { texture = "Interface\\Icons\\Spell_Shadow_ShadowWordPain", type = "Magic",
+        elapsed = 6, duration = 18 },
+    },
+  },
+  target = {
+    buffs = {
+      { texture = "Interface\\Icons\\Ability_Warrior_BattleShout", elapsed = 40, duration = 120 },
+    },
+    debuffs = previewAuras.list,
+  },
+}
+
+-- Two rows on `frame`, as A:OnEnable builds them for the live frame of the
+-- same id ("player" or "target").
+function U.CreateUnitFrameAuraPreview(frame, id)
+  if not frame or not previewAuras.units[id] then return nil end
+  previewAuras.count = previewAuras.count + 1
+  local prefix = "ufpreview" .. previewAuras.count
+  local master = id == "player" and "showOnPlayerFrame" or "showOnTargetFrame"
+  local pair = {
+    id = id,
+    buffs = BuildRow(prefix .. "Buff", id, false, id .. "BuffEnabled",
+                     { anchor = frame, master = master, noSample = true,
+                       unregistered = true }),
+    debuffs = BuildRow(prefix, id, true, id .. "Enabled",
+                       { anchor = frame, master = master, noSample = true,
+                         unregistered = true }),
+  }
+  if not pair.buffs or not pair.debuffs then return nil end
+  -- BuildRow points a target row's below-frame fallback at the live
+  -- target-of-target; the preview has none.
+  pair.buffs.belowAnchor, pair.debuffs.belowAnchor = nil, nil
+  return pair
+end
+
+-- One row drawn from placeholders, stacked `offset` out; returns its height.
+function U.RefreshUnitFrameAuraPreviewRow(row, list, offset)
+  local i
+  if not RowEnabled(row) then
+    for i = 1, table.getn(row.icons) do HideIcon(row.icons[i]) end
+    row:Hide()
+    return 0
+  end
+  local size, spacing, perRow = RowGeometry(row)
+  local maxIcons = row.maxIcons or
+                   U.GetAuraSetting(row.harmful and "maxIcons" or "maxBuffs")
+  local below = U.GetAuraSetting("belowFrame")
+  local timers = U.GetAuraSetting("showTimers")
+  local now = Now()
+  PositionRow(row, below, offset)
+
+  local shown = 0
+  for i = 1, table.getn(list) do
+    local aura = list[i]
+    if shown < maxIcons and (not row.harmful or PassesFilter(aura.type)) then
+      shown = shown + 1
+      local icon = row.icons[shown] or CreateIcon(row, shown)
+      -- No tooltip: there is no real aura behind the icon.
+      pcall(icon.EnableMouse, icon, false)
+      icon.uuiIndex = nil
+      PlaceIcon(row, icon, shown, size, spacing, perRow, below)
+      ApplyIcon(icon, aura.texture, aura.count,
+                row.harmful and TypeColor(aura.type) or BUFF_COLOR, size,
+                { start = now - aura.elapsed, duration = aura.duration },
+                now, timers)
+    end
+  end
+  for i = shown + 1, table.getn(row.icons) do HideIcon(row.icons[i]) end
+  if shown == 0 then
+    row:Hide()
+    return 0
+  end
+  local lines = math.floor((shown - 1) / perRow) + 1
+  local columns = shown < perRow and shown or perRow
+  local height = lines * (size + spacing)
+  row:SetWidth(columns * (size + spacing))
+  row:SetHeight(height)
+  row:Show()
+  return height
+end
+
+-- Buffs on the frame edge, debuffs outside them (RefreshPlayer).
+function U.RefreshUnitFrameAuraPreview(pair)
+  if not pair then return end
+  local auras = previewAuras.units[pair.id]
+  local used = U.RefreshUnitFrameAuraPreviewRow(pair.buffs, auras.buffs, 0)
+  U.RefreshUnitFrameAuraPreviewRow(pair.debuffs, auras.debuffs,
+                                   used > 0 and used + ROW_GAP or 0)
+end
+
+function U.HideUnitFrameAuraPreview(pair)
+  if not pair then return end
+  local rows = { pair.buffs, pair.debuffs }
+  local n, i
+  for n = 1, 2 do
+    for i = 1, table.getn(rows[n].icons) do HideIcon(rows[n].icons[i]) end
+    rows[n]:Hide()
+  end
+end
+
+-- ---------------------------------------------------------------------------
 -- Settings page
 --
 -- The "Auras" sub-page of the Unit Frames group, which modules/unitframes.lua
@@ -2133,6 +2265,12 @@ local FILTERS = {
   { key = "showDisease", textKey = "AURAS_DISEASE", column = 0, row = 1 },
   { key = "showOther",   textKey = "AURAS_OTHER",   column = 1, row = 1 },
 }
+
+-- The Auras page's rows, for the mobile settings window
+-- (mobile/settingsunitframes.lua), which draws them as its own rows.
+function U.AuraSettingsRows()
+  return TOGGLES, FILTERS
+end
 
 local function BuildSettingsPage(parent)
   local widgets = {}

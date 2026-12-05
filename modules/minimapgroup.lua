@@ -28,6 +28,7 @@
 -- budget and owns the lifecycle, calling U.MinimapGroup from its OnEnable,
 -- settings page and edit-mode panel.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

@@ -11,6 +11,7 @@
 -- code, one file. Every U.ModernWowQuestLog* call below is a no-op when that
 -- design is not the one being drawn.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local QL = U.RegisterModule("questlog")
@@ -274,9 +275,10 @@ end
 -- frames.getpoint_relative_name_y_inverted), so its Y sign is as reported.
 function U.QuestLogAlignReport()
   -- UnrealQuestLogLevel is UnrealQuest's level label, placed inside the
-  -- title's grown height; recorded so an overlap with the summary can be
-  -- measured rather than guessed.
-  local names = { "QuestLogQuestTitle", "UnrealQuestLogLevel",
+  -- title's grown height (UnrealUIQuestLogLevel is modules/questlogfallback.lua's
+  -- copy without it); recorded so an overlap with the summary can be measured
+  -- rather than guessed.
+  local names = { "QuestLogQuestTitle", "UnrealQuestLogLevel", "UnrealUIQuestLogLevel",
                   "QuestLogObjectivesText",
                   "QuestLogDescriptionTitle", "QuestLogQuestDescription" }
   local n

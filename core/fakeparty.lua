@@ -16,6 +16,7 @@
 -- so fake members show a blank or generic portrait), HoT timers, heal
 -- prediction, and the 3D model.
 -- ---------------------------------------------------------------------------
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local fake = { active = false }

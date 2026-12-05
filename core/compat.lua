@@ -6,6 +6,7 @@
 -- incompatibility. Nothing in this file exists to imitate a pfUI API, and
 -- nothing here installs a fake global or overwrites a client function.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -121,6 +122,13 @@ local function UIExtent(firstMethod, lastMethod, sizeMethod, fallback)
   return fallback
 end
 
+-- IsAndroidClient is the only mobile build check the client documents.
+function U.IsMobileClient()
+  if type(IsAndroidClient) ~= "function" then return false end
+  local ok, mobile = pcall(IsAndroidClient)
+  return ok and mobile and mobile ~= 0 and true or false
+end
+
 function U.UIWidth()
   local ok, width = pcall(UIParent.GetWidth, UIParent)
   if ok and tonumber(width) and width > 0 then return width end
@@ -229,6 +237,26 @@ local function RestoreOriginalFont(record)
   return ok
 end
 
+-- Mobile modern-wow unit-frame text scale (M.mobileUnitFrameTextScale), read
+-- live so a theme switch is honoured on the next restyle; 1 everywhere else.
+local fontScale = {}
+
+function fontScale.ForRecord(record)
+  local scale = tonumber(M.mobileUnitFrameTextScale) or 1
+  if scale == 1 or record.role ~= "unitframe" then return 1 end
+  if type(U.GetActiveThemeStyle) ~= "function" or
+     U.GetActiveThemeStyle() ~= "modern-wow" then
+    return 1
+  end
+  return scale
+end
+
+function fontScale.Apply(record, size)
+  local scale = fontScale.ForRecord(record)
+  if scale == 1 then return size end
+  return math.max(6, math.floor(size * scale + 0.5))
+end
+
 -- The 1.12.1 FontString:SetFont(path, height, flags) route, added to this
 -- client in its latest build (user report, 2026-10-17). It supersedes
 -- fonts.setfont_silent_failure, which was recorded on an older build. The
@@ -239,7 +267,8 @@ local function SetBundledFont(record, media)
   local fontstring = record.fontstring
   if not fontstring.SetFont then return false end
   if not pcall(fontstring.SetFont, fontstring, media.path,
-               record.size - (record.trim or 0), record.flags) then
+               fontScale.Apply(record, record.size - (record.trim or 0)),
+               record.flags) then
     return false
   end
 
@@ -285,7 +314,8 @@ local function ApplyFontRecord(record)
   end
 
   if record.shadowFree then
-    local size = (record.originalSize or record.size) - (record.trim or 0)
+    local size = fontScale.Apply(record,
+      (record.originalSize or record.size) - (record.trim or 0))
     -- FontString owns outline flags; a shared Font object does not.
     if record.flags and record.originalFace and fontstring.SetFont then
       local face = record.originalFace
@@ -335,11 +365,17 @@ local function ApplyFontRecord(record)
   -- same FontString:SetFont route SetBundledFont uses.
   -- A trimmed label on that face takes the same route, measured down from the
   -- size it inherited.
+  -- A scaled unit-frame label (fontScale) leaves its font object the same way.
+  -- No width-measured SetFont correction: on mobile it measured ~1.25 and
+  -- cancelled the 0.8 scale exactly (emulator, 2026-12-03), while SetFont at
+  -- 11 visibly drew smaller than the inherited 14.
   local face = record.originalFace
   local trim = record.trim or 0
   local size
   if choice == "original" and record.exactSize then
-    size = record.size - trim
+    size = fontScale.Apply(record, record.size - trim)
+  elseif not bundled and face and fontScale.ForRecord(record) ~= 1 then
+    size = fontScale.Apply(record, face[2] - trim)
   elseif trim > 0 and not bundled and face then
     size = face[2] - trim
   end
@@ -965,6 +1001,73 @@ function U.ScanWithTooltip(tip, read, a1, a2)
     return nil
   end
   return r1, r2, r3
+end
+
+-- ---------------------------------------------------------------------------
+-- Action slot spell identity
+--
+-- modules/hots.lua, healpredict.lua and castbar.lua have to know which spell
+-- an action press just used: this client fires SPELLCAST_STOP with no
+-- arguments at all (events.json, 40 captures, lastArguments count 0) and
+-- SPELLCAST_START only for a spell with a cast time, so an instant spell is
+-- identifiable from the action slot or not at all. Shared here (not in
+-- modules/spellbook.lua) because those modules also run on mobile.
+--
+-- knowledge.json / spellbook.action_slot_spell_identity_tooltip_unverified
+-- (BEHAVIOR_VERIFIED, USER_CONFIRMED_INGAME): there is no GetActionInfo on
+-- this client and the SetAction tooltip's first line is the localized spell
+-- name. GetActionText names a macro, whose body is not readable, so a macro
+-- slot is deliberately refused rather than credited to whatever its tooltip
+-- happens to show.
+-- ---------------------------------------------------------------------------
+local actionSlotScan = { NAME = "UnrealUIActionSlotScanner" }
+
+-- One tooltip line by global name. `guard` skips a line that is not shown:
+-- ClearLines resets the count but a fontstring keeps the text a previous scan
+-- left on it, so a right-hand line not part of this tooltip is not the rank.
+function actionSlotScan.Line(suffix, guard)
+  local region = U.G(actionSlotScan.NAME .. suffix)
+  if not region or type(region.GetText) ~= "function" then return nil end
+  if guard and type(region.IsVisible) == "function" then
+    local seenOk, seen = pcall(region.IsVisible, region)
+    if seenOk and not seen then return nil end
+  end
+  local ok, text = pcall(region.GetText, region)
+  if not ok or type(text) ~= "string" or text == "" then return nil end
+  return text
+end
+
+function actionSlotScan.Read(tip, slot)
+  if not pcall(tip.SetAction, tip, slot) then return nil end
+  local name = actionSlotScan.Line("TextLeft1", false)
+  if not name then return nil end
+  return name, actionSlotScan.Line("TextRight1", true)
+end
+
+-- Spell name and rank subtext for one action slot, or nil.
+function U.ActionSlotSpellName(slot)
+  slot = tonumber(slot)
+  if not slot then return nil end
+
+  local has = U.G("HasAction")
+  if type(has) == "function" then
+    local ok, present = pcall(has, slot)
+    if ok and not present then return nil end
+  end
+
+  local text = U.G("GetActionText")
+  if type(text) == "function" then
+    local ok, macro = pcall(text, slot)
+    if ok and type(macro) == "string" and macro ~= "" then return nil end
+  end
+
+  if not actionSlotScan.built then
+    actionSlotScan.built = true
+    actionSlotScan.tip = U.CreateScannerTooltip(actionSlotScan.NAME)
+  end
+  local tip = actionSlotScan.tip
+  if not tip or type(tip.SetAction) ~= "function" then return nil end
+  return U.ScanWithTooltip(tip, actionSlotScan.Read, slot)
 end
 
 -- ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@
 -- real free slot among the host's containers. The drop's source record is one
 -- for the whole addon, because there is one cursor.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

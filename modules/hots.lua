@@ -102,6 +102,7 @@
 -- addon's own wipe, already used by the action buttons, the stance bar and the
 -- aura icons, and it is what these icons use too.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

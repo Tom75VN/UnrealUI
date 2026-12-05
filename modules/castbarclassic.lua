@@ -7,6 +7,7 @@
 -- client's CastingBarFrame or any of its regions; see knowledge.json /
 -- castbar.native_frame_hierarchy and frames.native_widget_reference_crash_risk.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local classicCastbar = {

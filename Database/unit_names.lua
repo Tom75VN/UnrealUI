@@ -1,8 +1,9 @@
 
+if not (UnrealUI or UnrealUIMobile) then return end -- shared with mobile/nameplates.lua
 local locale = GetLocale and GetLocale()
 if locale == "ruRU" or locale == "zhCN" then return end
 
-local U = UnrealUI
+local U = UnrealUIMobile or UnrealUI
 
 U.unitNamesLocale = "enUS"
 

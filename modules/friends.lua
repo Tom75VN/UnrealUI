@@ -18,6 +18,7 @@
 -- implementation rather than confirmed evidence. Verify in game and fold any
 -- surprises into knowledge.json.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local FR = U.RegisterModule("friends")

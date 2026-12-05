@@ -4,6 +4,7 @@
 -- They reproduce only the stock-control treatment shared by the requested
 -- Quest Log and Spellbook skins; this is not a general Blizzard-skin system.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local TAB_TEXT_Y_OFFSET = -1

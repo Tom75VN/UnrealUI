@@ -21,6 +21,7 @@
 -- one. A drop the client refuses is put back where it came from, and that
 -- item is not offered to that kind of bag again this session.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 
 local BR = U.RegisterModule("bagroute")

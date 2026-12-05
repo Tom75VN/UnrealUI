@@ -21,6 +21,7 @@
 -- a row is a page position, not a loot slot. Everything below exists to turn
 -- the one into the other safely.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local G = U.G
 local LT = U.RegisterModule("loot")

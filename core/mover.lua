@@ -11,6 +11,7 @@
 -- (modules/durabilityframe.lua); their artwork and visibility remain
 -- client-owned.
 
+if not UnrealUI then return end
 local U = UnrealUI
 local M = U.media
 
@@ -136,7 +137,6 @@ local advanced = {
     ["actionbar.bar9"] = 9, ["actionbar.bar10"] = 10,
   },
 }
-
 -- Frames that are drag-placed outside this system still store their position
 -- through U.SavePosition, so /uui reset has to be able to put them back. They
 -- register a callback rather than a mover entry because their default anchor
@@ -311,13 +311,21 @@ local function NormaliseAnchorEdge(entry)
 end
 
 local function ApplyStoredPosition(entry)
+  if U.mobile and U.ApplyMobileUnitFramePosition and
+     U.ApplyMobileUnitFramePosition(entry.frame) then return true end
   local saved = U.GetPosition(entry.id)
   local position = saved or entry.default
   if not position then return false end
   -- A placement stored on a larger screen or UI scale is pulled back inside
   -- this one (core/screenguard.lua). Applied only, not re-saved: going back to
   -- the larger screen restores the original placement.
-  position = U.ClampPositionToScreen(entry.frame, position)
+  local source, moved = position, nil
+  position, moved = U.ClampPositionToScreen(entry.frame, position)
+  -- Where the frame is drawn while its stored position is off screen; valid
+  -- only for that exact stored table (EntryPosition). SavePosition always
+  -- stores a new one.
+  entry.clamped = moved and position or nil
+  entry.clampedFrom = moved and source or nil
 
   local applied = U.ApplyFramePoint(entry.frame, position)
   if not applied then
@@ -385,6 +393,61 @@ local function PointFactor(point, low, high)
   return 0.5
 end
 
+-- A mover whose drawn element is not its frame's rect (Classic's native unit
+-- art around a compact anchor) registers options.outline: how far the element
+-- reaches beyond the frame on the left, right, bottom and top, in the frame's
+-- units. The handle, drag input and snap bounds all cover that rect.
+local outline = {}
+
+function outline.Get(entry)
+  if not entry or type(entry.outline) ~= "function" then return 0, 0, 0, 0, false end
+  local ok, left, right, bottom, top = pcall(entry.outline)
+  if not ok or not tonumber(left) or not tonumber(right) or
+     not tonumber(bottom) or not tonumber(top) then
+    return 0, 0, 0, 0, false
+  end
+  return left, right, bottom, top, true
+end
+
+function outline.PlaceHandle(entry)
+  local handle = entry and entry.handle
+  if not handle or not entry.outline then return end
+  local left, right, bottom, top, drawn = outline.Get(entry)
+  local widthOk, width = pcall(entry.frame.GetWidth, entry.frame)
+  local heightOk, height = pcall(entry.frame.GetHeight, entry.frame)
+  width, height = tonumber(width), tonumber(height)
+  if not drawn or not widthOk or not heightOk or not width or not height then
+    -- Already covering the frame unless an outline rect was placed before.
+    if entry.outlineRect then
+      handle:ClearAllPoints()
+      handle:SetAllPoints(entry.frame)
+      entry.outlineRect = nil
+    end
+    return
+  end
+  -- The handle is a UIParent child: its size and offsets are in UIParent units.
+  local frameScale = Edge(entry.frame, "GetEffectiveScale")
+  local uiScale = Edge(UIParent, "GetEffectiveScale")
+  local ratio = 1
+  if frameScale and uiScale and frameScale > 0 and uiScale > 0 then
+    ratio = frameScale / uiScale
+  end
+  local w = (width + left + right) * ratio
+  local h = (height + bottom + top) * ratio
+  local x, y = (right - left) / 2 * ratio, (top - bottom) / 2 * ratio
+  -- An owner may ask again every tick: an unchanged rect is not re-anchored.
+  local last = entry.outlineRect
+  if last and math.abs(last.w - w) < 0.5 and math.abs(last.h - h) < 0.5 and
+     math.abs(last.x - x) < 0.5 and math.abs(last.y - y) < 0.5 then return end
+  last = last or {}
+  last.w, last.h, last.x, last.y = w, h, x, y
+  entry.outlineRect = last
+  handle:ClearAllPoints()
+  handle:SetWidth(w)
+  handle:SetHeight(h)
+  handle:SetPoint("CENTER", entry.frame, "CENTER", x, y)
+end
+
 local function MoverBounds(entry, position)
   if not entry or type(position) ~= "table" then return nil end
 
@@ -404,8 +467,9 @@ local function MoverBounds(entry, position)
                width * PointFactor(position.point, "LEFT", "RIGHT")
   local bottom = referenceHeight * PointFactor(relativePoint, "BOTTOM", "TOP") + y -
                  height * PointFactor(position.point, "BOTTOM", "TOP")
-  return left * ratio, (left + width) * ratio,
-         bottom * ratio, (bottom + height) * ratio
+  local padLeft, padRight, padBottom, padTop = outline.Get(entry)
+  return (left - padLeft) * ratio, (left + width + padRight) * ratio,
+         (bottom - padBottom) * ratio, (bottom + height + padTop) * ratio
 end
 
 local function IntervalsNear(aLow, aHigh, bLow, bHigh)
@@ -548,6 +612,10 @@ end
 
 local function EntryPosition(entry)
   local position = U.GetPosition(entry.id) or entry.default
+  -- A placement the screen clamp pulled back is drawn at the clamped point.
+  if position and entry.clamped and entry.clampedFrom == position then
+    return entry.clamped
+  end
   if position then return position end
 
   local placement = ReadPlacement(entry.frame)
@@ -614,6 +682,7 @@ function scaling.Apply(entry, percent)
   local inherited = U.MoverAncestorScale(frame)
   pcall(frame.SetScale, frame, (entry.baseScale or 1) * factor / inherited)
   if type(entry.onScale) == "function" then pcall(entry.onScale, factor) end
+  outline.PlaceHandle(entry)
   scaling.ApplyChildren(entry)
 end
 
@@ -1594,6 +1663,8 @@ local function FinishFollowers(entry, before)
       x = follower.x + deltaX * factor,
       y = follower.y + deltaY * factor,
     }
+    -- The dragged frame's own clamp does not cover the group it tows.
+    position = U.ClampPositionToScreen(follower.entry.frame, position)
     -- Applied as well as stored: an anchor the gesture moved has to keep its
     -- new place across a reload, and a member that was only ever riding a live
     -- anchor has no stored position of its own to fall back on.
@@ -1617,11 +1688,13 @@ end
 -- GetCursorPosition is in screen space. The active frame's effective scale
 -- converts it into that frame's anchor units; using UIParent's scale made a
 -- scale-immune unit frame travel 1 / 0.843 times farther than the cursor.
-local function ReadCursorPoint(entry)
+local function ReadCursorPoint(entry, screenX, screenY)
   local cursor = U.G("GetCursorPosition")
   if type(cursor) ~= "function" then return nil end
 
   local cursorOk, x, y = pcall(cursor)
+  -- A caller's own screen point (a touch-down) in place of the cursor's.
+  if screenX then x, y = screenX, screenY end
   local frame = entry and entry.frame or UIParent
   local scaleOk, scale = pcall(frame.GetEffectiveScale, frame)
   x, y, scale = tonumber(x), tonumber(y), tonumber(scale)
@@ -1688,6 +1761,10 @@ local function DetachDragInput(entry)
   -- The input lives in UIParent's grid space. Convert the target's centre and
   -- dimensions from its own anchor space before cutting the input loose.
   local ratio = EntryScale(entry)
+  local left, right, bottom, top = outline.Get(entry)
+  width, height = width + left + right, height + bottom + top
+  centreX = centreX + (right - left) / 2
+  centreY = centreY + (top - bottom) / 2
   input:ClearAllPoints()
   input:SetWidth(width * ratio)
   input:SetHeight(height * ratio)
@@ -1705,7 +1782,9 @@ local function ReattachDragInput(entry)
   return true
 end
 
-local function StartDrag(entry)
+-- touchX, touchY: mobile's touch-down point (touchDrag below). The finger is
+-- then read from the cursor and nothing enters native movement.
+local function StartDrag(entry, touchX, touchY)
   -- Start only after the client recognises its registered drag gesture. The
   -- invisible input Button remains in native StartMoving until OnDragStop, the
   -- same lifecycle used by U.CreateSlider's reliable thumb. The visible anchor
@@ -1733,29 +1812,31 @@ local function StartDrag(entry)
   local input = entry.dragInput
   if not input then return false end
 
-  DetachDragInput(entry)
+  if not touchX then
+    DetachDragInput(entry)
 
-  if not pcall(input.SetMovable, input, true) then
-    U.Error("mover " .. entry.id .. ": SetMovable failed; drag input is unavailable")
-    ReattachDragInput(entry)
-    return false
-  end
+    if not pcall(input.SetMovable, input, true) then
+      U.Error("mover " .. entry.id .. ": SetMovable failed; drag input is unavailable")
+      ReattachDragInput(entry)
+      return false
+    end
 
-  if pcall(input.StartMoving, input) then
-    pcall(input.StopMovingOrSizing, input)
-  end
+    if pcall(input.StartMoving, input) then
+      pcall(input.StopMovingOrSizing, input)
+    end
 
-  if not pcall(input.StartMoving, input) then
-    U.Error("mover " .. entry.id .. ": StartMoving failed; drag input will not move")
-    ReattachDragInput(entry)
-    return false
+    if not pcall(input.StartMoving, input) then
+      U.Error("mover " .. entry.id .. ": StartMoving failed; drag input will not move")
+      ReattachDragInput(entry)
+      return false
+    end
   end
 
   entry.dragging = true
   -- PinToUIParent above has already reduced the visible anchor to one stable
   -- point. Keep that point independent of the native input Button's movement.
   entry.dragStartPosition = ReadDragPosition(frame)
-  entry.dragCursorX, entry.dragCursorY = ReadCursorPoint(entry)
+  entry.dragCursorX, entry.dragCursorY = ReadCursorPoint(entry, touchX, touchY)
   -- Where the anchor is now. SnapToMovers reads this to know which way it is
   -- travelling when it has to undo an overlap; it is updated below on every
   -- tick that settles on a position, so it always names the last place the
@@ -1990,7 +2071,8 @@ local function ApplyHandleState(entry)
       -- the four-argument form is used, guarded like every other texture call
       -- on this client.
       pcall(part.texture.SetTexCoord, part.texture, u1, u2, v1, v2)
-      part.texture:SetAlpha(token.alpha[state])
+      part.texture:SetAlpha((U.mobile and state == "idle" and token.mobileIdle) or
+                            token.alpha[state])
     end
 
     art.fill:SetTexture(kit.fill)
@@ -2130,10 +2212,15 @@ end
 -- not bring the panel back, a plain click on it does.
 local panelDismissed = false
 
-local function SetActiveMover(entry, reopenPanel)
+-- quiet: select without opening its panel (a mobile drag).
+local function SetActiveMover(entry, reopenPanel, quiet)
   local previous = activeMover
   activeMover = entry
   if entry ~= previous or reopenPanel then panelDismissed = false end
+  if quiet and entry ~= previous then
+    panelDismissed = true
+    if type(U.HideMoverPanel) == "function" then U.HideMoverPanel() end
+  end
   ApplyHandleState(previous)
   if entry ~= previous then ApplyHandleState(entry) end
 
@@ -2239,6 +2326,153 @@ local function RaiseHandle(entry)
   return raised
 end
 
+-- Mobile: an anchor moves as soon as the finger on it does, with no hold. The
+-- client's own drag starts only after one, and a moving touch sends no press or
+-- release to any frame (knowledge.json / mobile.touch_drag_no_mouse_events),
+-- so the touch is read from the cursor, which follows the finger: a move after
+-- a rest is a new touch, travel past `slop` from an anchor drags it, and a rest
+-- drops it. Moving again on the anchor picks it up again. Seconds and UIParent
+-- units.
+local touchDrag = { gap = 0.2, jump = 200, slop = 6 }
+
+-- The anchor under a screen point. `hovered` is the client's own hit test, so a
+-- window over an anchor keeps the finger; the rect check drops a stale one.
+function touchDrag.Under(x, y)
+  local i
+  for i = 1, table.getn(moverOrder) do
+    local entry = movers[moverOrder[i]]
+    local input = entry and entry.handleShown and entry.hovered and
+                  entry.dragInput
+    if input then
+      local ok, scale = pcall(input.GetEffectiveScale, input)
+      scale = ok and tonumber(scale) or nil
+      local left, right = Edge(input, "GetLeft"), Edge(input, "GetRight")
+      local bottom, top = Edge(input, "GetBottom"), Edge(input, "GetTop")
+      if scale and scale > 0 and left and right and bottom and top and
+         x / scale >= left and x / scale <= right and
+         y / scale >= bottom and y / scale <= top then
+        return entry
+      end
+    end
+  end
+  return nil
+end
+
+function touchDrag.Drop()
+  local entry = touchDrag.entry
+  touchDrag.entry = nil
+  if entry and entry.dragging then
+    entry.dragStops = entry.dragStops + 1
+    StopDrag(entry)
+  end
+end
+
+function touchDrag.Step()
+  local cursor = U.G("GetCursorPosition")
+  if type(cursor) ~= "function" then return end
+  local ok, x, y = pcall(cursor)
+  x, y = tonumber(x), tonumber(y)
+  if not ok or not x or not y then return end
+  if not touchDrag.x then
+    touchDrag.x, touchDrag.y = x, y
+    return
+  end
+
+  local now = GetTime()
+  local scaleOk, unit = pcall(UIParent.GetEffectiveScale, UIParent)
+  unit = scaleOk and tonumber(unit) or 1
+  local dx, dy = math.abs(x - touchDrag.x), math.abs(y - touchDrag.y)
+  local rested = not touchDrag.at or now - touchDrag.at > touchDrag.gap
+
+  if dx == 0 and dy == 0 then
+    if rested then touchDrag.Drop() end
+  else
+    local fresh = rested or dx > touchDrag.jump * unit or
+                  dy > touchDrag.jump * unit
+    touchDrag.x, touchDrag.y, touchDrag.at = x, y, now
+    if fresh then
+      -- The hover follows the finger: read it from the next frame on.
+      touchDrag.Drop()
+      touchDrag.startX, touchDrag.startY = x, y
+      touchDrag.candidate = nil
+      return
+    end
+  end
+
+  local startX, startY = touchDrag.startX, touchDrag.startY
+  if touchDrag.entry or not startX then return end
+  -- A finger on the editor's windows never takes the anchor under them.
+  if U.MobileEditor and U.MobileEditor.Covers(startX, startY) then
+    touchDrag.startX = nil
+    return
+  end
+  touchDrag.candidate = touchDrag.candidate or touchDrag.Under(startX, startY)
+  local entry = touchDrag.candidate
+  if not entry or (math.abs(x - startX) < touchDrag.slop * unit and
+                   math.abs(y - startY) < touchDrag.slop * unit) then
+    return
+  end
+
+  -- One drag per touch.
+  touchDrag.startX, touchDrag.candidate = nil, nil
+  if not entry.handleShown or entry.dragging then return end
+  entry.dragGesture = true
+  SetActiveMover(entry, nil, true)
+  entry.dragStarts = entry.dragStarts + 1
+  if StartDrag(entry, startX, startY) then touchDrag.entry = entry end
+end
+
+-- The edit window's options: one set of writes for the desktop window below
+-- and the mobile editor (mobile/editmode.lua, U.MoverEditOptions).
+local editOptions = {
+  gridMin = MIN_GRID_SIZE, gridMax = MAX_GRID_SIZE, gridStep = GRID_SIZE_STEP,
+  Config = MoverConfig,
+  GridSize = GridSize,
+}
+
+function editOptions.Dragging() return touchDrag.entry ~= nil end
+
+-- Where an anchor is drawn now, in UIParent units: left, right, bottom, top.
+-- The live frame first: a mobile default place is not the entry's default.
+function editOptions.Bounds(id)
+  local left, right, bottom, top = LiveRect(movers[id])
+  if left then return left, right, bottom, top end
+  return U.MoverBounds(id)
+end
+
+-- The shown anchors' bounds.
+function editOptions.Anchors()
+  local list, i = {}, nil
+  for i = 1, table.getn(moverOrder) do
+    local entry = movers[moverOrder[i]]
+    if entry and entry.handleShown then
+      local left, right, bottom, top = editOptions.Bounds(entry.id)
+      if left and right and bottom and top then
+        table.insert(list, { left = left, right = right,
+                             bottom = bottom, top = top })
+      end
+    end
+  end
+  return list
+end
+
+editOptions.Exit = function() U.LockUI() end
+
+function U.MoverEditOptions() return editOptions end
+
+-- On with edit mode, off (dropping a held anchor) when it closes.
+function touchDrag.Watch(on)
+  if not U.mobile then return end
+  touchDrag.Drop()
+  touchDrag.x, touchDrag.at = nil, nil
+  touchDrag.startX, touchDrag.candidate = nil, nil
+  if on then
+    U.RegisterUpdate("mover.touch", 0, touchDrag.Step)
+  else
+    U.UnregisterUpdate("mover.touch")
+  end
+end
+
 local function CreateHandle(entry)
   handleCount = handleCount + 1
 
@@ -2274,7 +2508,8 @@ local function CreateHandle(entry)
   local input = CreateFrame("Button", "UnrealUIMoverDragInput" .. handleCount,
                             UIParent)
   input:SetAllPoints(handle)
-  input:RegisterForDrag("LeftButton")
+  -- Mobile drags from the cursor instead (touchDrag).
+  if not U.mobile then input:RegisterForDrag("LeftButton") end
   pcall(input.EnableMouse, input, true)
 
   -- No U.CreateBackdrop here: the Edit Mode art carries its own centre fill
@@ -2320,7 +2555,10 @@ local function CreateHandle(entry)
   -- harmless. This matters because this client documents no
   -- IsMouseButtonDown -- see LeftButtonStillDown -- and therefore offers no
   -- way to poll a missed release back out of the shared updater.
-  input:SetScript("OnMouseUp", function() StopDrag(entry) end)
+  input:SetScript("OnMouseUp", function()
+    -- Mobile sends this mid-touch after a hold; a rest ends its drag.
+    if not U.mobile then StopDrag(entry) end
+  end)
 
   input:SetScript("OnClick", function()
     SetActiveMover(entry, not entry.dragGesture)
@@ -2429,6 +2667,7 @@ local function ShowHandle(entry)
   -- Parent/native frame levels can change while the handle is hidden. Refresh
   -- on every unlock instead of trusting the value captured at construction.
   RaiseHandle(entry)
+  outline.PlaceHandle(entry)
   entry.handle:Show()
   if entry.dragInput then entry.dragInput:Show() end
   -- rendering.parent_alpha_not_propagated: children are shown and hidden
@@ -2662,6 +2901,24 @@ end
 -- the same exports.
 local editChrome = {}
 
+-- Enlarges the mobile client's edit-mode confirm dialog (core/widgets.lua), as
+-- far as a `width` x `height` (its own units) still fits the screen. Returns
+-- the scale applied, 1 on desktop.
+function U.EditModeScale(frame, width, height)
+  if not U.mobile or not frame then return 1 end
+  local token = M.editModeChrome.mobile
+  local scale = token.scale
+  if width and width > 0 then
+    scale = math.min(scale, (U.UILayoutWidth() - 2 * token.margin) / width)
+  end
+  if height and height > 0 then
+    scale = math.min(scale, (U.UILayoutHeight() - 2 * token.margin) / height)
+  end
+  if scale < 1 then scale = 1 end
+  if not pcall(frame.SetScale, frame, scale) then return 1 end
+  return scale
+end
+
 function editChrome.Housing(frame, width, height)
   if type(U.ModernWowMetalFrame) ~= "function" then return end
   if U.ModernWowMetalFrame(frame, width, height, true) then
@@ -2691,6 +2948,41 @@ function editChrome.CloseX(frame, name, onClick)
   if not button then return nil end
   button:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -token.right, -token.top)
   return button
+end
+
+function editOptions.SetGrid(value)
+  MoverConfig().gridShown = value
+  if value then U.ShowAlignmentGrid() else U.HideAlignmentGrid() end
+end
+
+function editOptions.SetMagnet(value) MoverConfig().magnet = value end
+
+function editOptions.SetGroupTouching(value)
+  MoverConfig().groupTouching = value
+end
+
+function editOptions.PreviewGridSize(value)
+  if grid then LayoutGrid(value) end
+end
+
+function editOptions.SetGridSize(value)
+  MoverConfig().gridSize = value
+  if grid then LayoutGrid() end
+end
+
+function editOptions.ConfirmReset()
+  U.ShowConfirm({
+    owner = "mover.reset",
+    editMode = true,
+    centered = true,
+    text = U.L("COMMON_ARE_YOU_SURE"),
+    detail = U.L("COMMON_CANNOT_BE_UNDONE"),
+    acceptText = U.L("MOVER_RESET"),
+    onAccept = function()
+      U.ResetPositions()
+      if U.MobileEditor then U.MobileEditor.Refresh() end
+    end,
+  })
 end
 
 -- The edit panel is the only way out of edit mode that does not need a slash
@@ -2736,10 +3028,7 @@ local function CreateEditPanel()
     size = editChrome.CheckboxSize(),
     textWidth = 220,
     value = config.gridShown,
-    onChange = function(value)
-      MoverConfig().gridShown = value
-      if value then U.ShowAlignmentGrid() else U.HideAlignmentGrid() end
-    end,
+    onChange = editOptions.SetGrid,
   })
   editPanel.gridToggle.SetPoint("TOPLEFT", editPanel, "TOPLEFT", 18, -54)
 
@@ -2749,7 +3038,7 @@ local function CreateEditPanel()
     size = editChrome.CheckboxSize(),
     textWidth = 220,
     value = config.magnet,
-    onChange = function(value) MoverConfig().magnet = value end,
+    onChange = editOptions.SetMagnet,
   })
   editPanel.magnetToggle.SetPoint("TOPLEFT", editPanel, "TOPLEFT", 18, -76)
 
@@ -2759,7 +3048,7 @@ local function CreateEditPanel()
     size = editChrome.CheckboxSize(),
     textWidth = 220,
     value = config.groupTouching,
-    onChange = function(value) MoverConfig().groupTouching = value end,
+    onChange = editOptions.SetGroupTouching,
   })
   editPanel.groupToggle.SetPoint("TOPLEFT", editPanel, "TOPLEFT", 18, -98)
 
@@ -2771,13 +3060,8 @@ local function CreateEditPanel()
     max = MAX_GRID_SIZE,
     step = GRID_SIZE_STEP,
     value = GridSize(),
-    onInput = function(value)
-      if grid then LayoutGrid(value) end
-    end,
-    onChange = function(value)
-      MoverConfig().gridSize = value
-      if grid then LayoutGrid() end
-    end,
+    onInput = editOptions.PreviewGridSize,
+    onChange = editOptions.SetGridSize,
   })
   editPanel.gridSlider.SetPoint("TOP", editPanel, "TOP", 0, -135)
 
@@ -2795,17 +3079,7 @@ local function CreateEditPanel()
     text = U.L("MOVER_RESET"),
     width = 68,
     height = 24,
-    onClick = function()
-      U.ShowConfirm({
-        owner = "mover.reset",
-        editMode = true,
-        centered = true,
-        text = U.L("COMMON_ARE_YOU_SURE"),
-        detail = U.L("COMMON_CANNOT_BE_UNDONE"),
-        acceptText = U.L("MOVER_RESET"),
-        onAccept = function() U.ResetPositions() end,
-      })
-    end,
+    onClick = editOptions.ConfirmReset,
   })
   editPanel.reset:SetPoint("BOTTOM", editPanel, "BOTTOM", 68, 12)
 
@@ -3344,6 +3618,31 @@ function advanced.Hide()
   if advanced.arrow then advanced.arrow:Hide() end
 end
 
+editOptions.GroupShown = advanced.GroupShown
+editOptions.ApplyGroup = advanced.ApplyGroup
+editOptions.Highlight = advanced.SetGroupHighlighted
+editOptions.ClearHighlights = advanced.ClearHighlights
+
+function editOptions.GroupEnabled(group)
+  return advanced.GroupAvailable(group) and not advanced.GroupLocked(group)
+end
+
+-- The drawer's groups that have an anchor on this client.
+function editOptions.Groups()
+  local list, i, n = {}, nil, nil
+  for i = 1, table.getn(advanced.groups) do
+    local group = advanced.groups[i]
+    for n = 1, table.getn(group.movers) do
+      if movers[group.movers[n]] then
+        table.insert(list, { group = group,
+          label = U.L(group.labelKey, group.labelArg) })
+        break
+      end
+    end
+  end
+  return list
+end
+
 -- Keyboard input is deliberately scoped to edit mode. Runtime evidence shows
 -- a shown keyboard-enabled Frame captures every key and cannot propagate the
 -- rest of the input layer, but that is safe while this modal edit mode is open.
@@ -3367,7 +3666,9 @@ local function NudgeActiveMover(x, y)
   PinPassengers(entry)
 
   local position = U.GetPosition(entry.id) or entry.default
-  if not position then
+  if position then
+    position = EntryPosition(entry)
+  else
     position = ReadPlacement(entry.frame)
     if not position or position.relative ~= UIParent then
       U.Print(U.L("MOVER_DRAG_FIRST", entry.label))
@@ -3385,9 +3686,13 @@ local function NudgeActiveMover(x, y)
   local ratio = EntryScale(entry)
   local nextX = (tonumber(position.x) or 0) + x / ratio
   local nextY = (tonumber(position.y) or 0) + y / ratio
+  local target = U.ClampPositionToScreen(entry.frame, {
+    point = position.point, relativePoint = position.relativePoint,
+    x = nextX, y = nextY,
+  })
 
   local saved = U.SavePosition(entry.id, position.point, position.relativePoint,
-                               nextX, nextY)
+                               target.x, target.y)
   if saved then
     U.ApplyFramePoint(entry.frame, U.GetPosition(entry.id))
     FinishFollowers(entry, position)
@@ -3423,10 +3728,18 @@ end
 -- rendering.parent_alpha_not_propagated: children are shown and hidden
 -- explicitly rather than relying on the parent's visibility carrying.
 local function ShowEditOverlay()
-  if not editPanel then CreateEditPanel() end
   if not editKeys then CreateEditKeys() end
 
   local config = MoverConfig()
+  if U.MobileEditor and U.MobileEditor.Open() then
+    if config.gridShown then U.ShowAlignmentGrid() else U.HideAlignmentGrid() end
+    editKeys:Show()
+    -- The drawer's per-frame sync runs without the drawer.
+    U.RegisterUpdate("mover.advanced.sync", 0, advanced.Sync)
+    return
+  end
+
+  if not editPanel then CreateEditPanel() end
   editPanel.gridToggle.SetValue(config.gridShown)
   editPanel.magnetToggle.SetValue(config.magnet)
   editPanel.gridSlider.SetValue(GridSize())
@@ -3452,6 +3765,11 @@ local function HideEditOverlay()
     U.HideMoverPanel()
   end
   if editKeys then editKeys:Hide() end
+  if U.MobileEditor then
+    U.MobileEditor.Close()
+    U.UnregisterUpdate("mover.advanced.sync")
+    advanced.ClearHighlights()
+  end
   if not editPanel then return end
 
   if editPanel.title then editPanel.title:Hide() end
@@ -3607,7 +3925,11 @@ end
 --            setEditShown = function(falseOrNil) end,
 --            inputStrata = "HIGH",
 --            scalable = true,   -- edit mode offers a Scale (%) slider
---            onScale = function(factor) end }  -- extra frames to follow it
+--            held = function() return false end,  -- true while the owner has
+--                               -- parked the frame somewhere else
+--            onScale = function(factor) end,  -- extra frames to follow it
+--            outline = function() return left, right, bottom, top end }
+--                               -- drawn element beyond the frame, frame units
 function U.RegisterMover(id, frame, options)
   if type(id) ~= "string" or not frame then
     U.Error("RegisterMover requires an id and a frame")
@@ -3627,6 +3949,8 @@ function U.RegisterMover(id, frame, options)
     default = options.default,
     visible = options.visible,
     setEditShown = options.setEditShown,
+    held = options.held,
+    outline = options.outline,
     -- Optional edit-mode-only input override for a native target whose own
     -- children otherwise sit above the transparent drag/click Button.
     inputStrata = options.inputStrata,
@@ -3639,6 +3963,14 @@ function U.RegisterMover(id, frame, options)
     dragStarts = 0,
     dragStops = 0,
   }
+
+  -- Mobile unit frames rest on their mobile placement (mobile/unitframes.lua),
+  -- not on the desktop default, so edit mode starts a drag from where they
+  -- really are (EntryPosition reads the frame when there is no default).
+  if U.mobile and type(U.MobileUnitFramePlacementId) == "function" and
+     U.MobileUnitFramePlacementId(frame) then
+    entry.default = nil
+  end
 
   movers[id] = entry
   table.insert(moverOrder, id)
@@ -3668,6 +4000,11 @@ function U.RegisterMover(id, frame, options)
   return entry
 end
 
+-- For an owner whose outline changed while edit mode is open.
+function U.RefreshMoverOutline(id)
+  if unlocked then outline.PlaceHandle(movers[id]) end
+end
+
 function U.IsUnlocked()
   return unlocked
 end
@@ -3689,7 +4026,8 @@ function U.UnlockUI()
   end
 
   local failures = WalkHandles(ShowHandle)
-  if advanced.panel then advanced.Sync() end
+  if advanced.panel or U.MobileEditor then advanced.Sync() end
+  touchDrag.Watch(true)
   SnapshotMovers("unlock", failures, overlayError and tostring(overlayError))
   -- Handles only exist from the first unlock, so the arm-time snapshot has no
   -- layering to show; this one does.
@@ -3789,6 +4127,7 @@ function trace.Watch()
 end
 
 function U.LockUI()
+  touchDrag.Watch(false)
   -- The tracer is armed before edit mode because no command can be typed while
   -- the overlay is up. Closing the overlay starts a short watch instead of
   -- ending the run, so an anchor its module moves after the drop is recorded.
@@ -3880,6 +4219,13 @@ end
 -- "Screen metrics"), so a frame placed near an edge at 80% sits past it at
 -- 100%. HUD movers are not swept by core/screenguard.lua.
 --
+-- Also re-places a mover whose own size or scale changed. Most owners register
+-- a provisional box and size it later (bars, party and raid blocks, status
+-- text, tracked bars), so the clamp made on apply judged the wrong rectangle.
+-- Every mover is checked once after login, then only when its size changes,
+-- and it is written to only when the clamp has something to correct (or to
+-- release). Suspended in edit mode, where the drop and the nudge clamp.
+--
 -- No scale-change event has client evidence (query_compat: UI_SCALE_CHANGED
 -- has no match; CVAR_UPDATE fires only for a SetCVar given a third argument),
 -- so the check runs when the windows that change the scale close: the game
@@ -3890,8 +4236,148 @@ end
 -- back to the old scale restores the original placement.
 local scaleWatch = {
   EPSILON = 0.5,
+  SCALE_EPSILON = 0.001,
+  INTERVAL = 0.5,
+  -- Layout units between two anchors that still count as one block: above the
+  -- action-bar stack's 4 and the status lines' 6.
+  BLOCK_GAP = 8,
+  -- Share of an axis above which a block is no longer kept rigid on it.
+  BLOCK_SPAN = 0.6,
   PANELS = { "OptionsFrame", "UIOptionsFrame" },
 }
+
+function scaleWatch.Held(entry)
+  if type(entry.held) ~= "function" then return false end
+  local ok, held = pcall(entry.held)
+  return ok and held and true or false
+end
+
+-- Whether the frame's size or scale differs from the last sweep's.
+function scaleWatch.Resized(entry)
+  local width = Edge(entry.frame, "GetWidth") or 0
+  local height = Edge(entry.frame, "GetHeight") or 0
+  local scale = Edge(entry.frame, "GetEffectiveScale") or 1
+  if entry.sweptWidth and
+     math.abs(width - entry.sweptWidth) < scaleWatch.EPSILON and
+     math.abs(height - entry.sweptHeight) < scaleWatch.EPSILON and
+     math.abs(scale - entry.sweptScale) < scaleWatch.SCALE_EPSILON then
+    return false
+  end
+  entry.sweptWidth, entry.sweptHeight, entry.sweptScale = width, height, scale
+  return true
+end
+
+-- Pins newly stored positions to the part of the screen they sit in
+-- (core/screenguard.lua, "Screen references"). Anchors close together share one
+-- reference, so a block of them keeps its shape on another screen; a block
+-- spanning most of an axis is split there, or its far ends would leave the
+-- screen. Runs while locked only: the edit-mode arithmetic works on the point
+-- names a gesture started with.
+function scaleWatch.NeedsPin(entry)
+  local stored = U.GetPosition(entry.id)
+  return stored and not stored.pinned and entry.pinFailed ~= stored and
+         not entry.dragging and not scaleWatch.Held(entry) and true or false
+end
+
+function scaleWatch.Near(a, b)
+  local gap = scaleWatch.BLOCK_GAP
+  return a.left <= b.right + gap and a.right >= b.left - gap and
+         a.bottom <= b.top + gap and a.top >= b.bottom - gap
+end
+
+function scaleWatch.Pin()
+  local pending, i = false, nil
+  for i = 1, table.getn(moverOrder) do
+    if scaleWatch.NeedsPin(movers[moverOrder[i]]) then pending = true end
+  end
+  if not pending then return end
+
+  local rects = {}
+  for i = 1, table.getn(moverOrder) do
+    local entry = movers[moverOrder[i]]
+    local fresh = scaleWatch.NeedsPin(entry)
+    local stored = U.GetPosition(entry.id)
+    if stored and (fresh or IsEntryVisible(entry)) and
+       not scaleWatch.Held(entry) then
+      local position = stored
+      if fresh then
+        position = U.ClampPositionToScreen(entry.frame, stored)
+      end
+      local left, bottom, width, height = U.StoredRect(entry.frame, position)
+      if left then
+        table.insert(rects, {
+          entry = entry, fresh = fresh, left = left, right = left + width,
+          bottom = bottom, top = bottom + height,
+        })
+      else
+        entry.pinFailed = stored
+      end
+    end
+  end
+
+  local spanX, spanY = U.UILayoutWidth(), U.UILayoutHeight()
+  for i = 1, table.getn(rects) do
+    if not rects[i].taken then
+      local block, cursor = { rects[i] }, 1
+      local left, right = rects[i].left, rects[i].right
+      local bottom, top = rects[i].bottom, rects[i].top
+      local fresh = rects[i].fresh
+      rects[i].taken = true
+      while cursor <= table.getn(block) do
+        local k
+        for k = 1, table.getn(rects) do
+          local other = rects[k]
+          if not other.taken and scaleWatch.Near(block[cursor], other) then
+            other.taken = true
+            table.insert(block, other)
+            left, right = math.min(left, other.left), math.max(right, other.right)
+            bottom, top = math.min(bottom, other.bottom), math.max(top, other.top)
+            fresh = fresh or other.fresh
+          end
+        end
+        cursor = cursor + 1
+      end
+
+      if fresh then
+        local factorX, factorY = nil, nil
+        if right - left < spanX * scaleWatch.BLOCK_SPAN then
+          factorX = U.ScreenReference(left, right, spanX)
+        end
+        if top - bottom < spanY * scaleWatch.BLOCK_SPAN then
+          factorY = U.ScreenReference(bottom, top, spanY)
+        end
+        local k
+        for k = 1, table.getn(block) do
+          local entry = block[k].entry
+          if U.PinStoredPosition(entry.id, entry.frame, factorX, factorY) then
+            ApplyStoredPosition(entry)
+          else
+            entry.pinFailed = U.GetPosition(entry.id)
+          end
+        end
+      end
+    end
+  end
+end
+
+function scaleWatch.Sweep()
+  if unlocked then return end
+  scaleWatch.Check()
+  scaleWatch.Pin()
+
+  local i
+  for i = 1, table.getn(moverOrder) do
+    local entry = movers[moverOrder[i]]
+    if entry and not entry.dragging and not scaleWatch.Held(entry) and
+       scaleWatch.Resized(entry) then
+      local position = U.GetPosition(entry.id) or entry.default
+      if position then
+        local _, moved = U.ClampPositionToScreen(entry.frame, position)
+        if moved or entry.clamped then ApplyStoredPosition(entry) end
+      end
+    end
+  end
+end
 
 function scaleWatch.Check()
   local width, height = U.UILayoutWidth(), U.UILayoutHeight()
@@ -3909,7 +4395,9 @@ function scaleWatch.Check()
   local i
   for i = 1, table.getn(moverOrder) do
     local entry = movers[moverOrder[i]]
-    if entry and not entry.dragging then ApplyStoredPosition(entry) end
+    if entry and not entry.dragging and not scaleWatch.Held(entry) then
+      ApplyStoredPosition(entry)
+    end
   end
   U.Debug("mover: UI layout changed to " .. U.Round(width) .. " x " ..
           U.Round(height) .. "; movers re-placed")
@@ -3924,6 +4412,7 @@ if type(U.RegisterEvent) == "function" then
     scaleWatch.Check()
     if scaleWatch.hooked then return end
     scaleWatch.hooked = true
+    U.RegisterUpdate("mover.sizeWatch", scaleWatch.INTERVAL, scaleWatch.Sweep)
     local i
     for i = 1, table.getn(scaleWatch.PANELS) do
       U.PostHookScript(U.G(scaleWatch.PANELS[i]), "OnHide", U.RefreshMoverLayout)

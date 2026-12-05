@@ -39,6 +39,7 @@
 --     second; the fix lives in core/compat.lua, not here, but the frame lists
 --     below are what made the burst that large in the first place.
 
+if not UnrealUI then return end
 local U = UnrealUI
 local M = U.media
 
@@ -200,6 +201,15 @@ local SPECS = {
     default = { point = "BOTTOMRIGHT", relativePoint = "BOTTOM", x = -75, y = 90 },
   },
 }
+
+-- The `modern` theme draws these three a little wider on mobile, where the
+-- name and the health readout share one bar (user request 2026-12-04).
+function U.UnitFrameMobileSpec(spec)
+  if U.mobile and spec.width == PRIMARY_WIDTH and
+     U.GetActiveThemeStyle() == "modern" then
+    spec.width = 175
+  end
+end
 
 local PARTY_COUNT = 4
 -- Visible gap between one member's block and the next. A member's own height
@@ -723,8 +733,10 @@ end
 
 -- Shared by StatusText's name/level tokens and the target frame's split
 -- name/level labels (BuildBarLabels), so both colour text identically.
-local function ColoredName(data, nameClassColor, targetReactionName)
-  local name, truncated = TruncateName(data.name)
+-- `shown` replaces the capped name with one already fitted (UF.nameFit).
+local function ColoredName(data, nameClassColor, targetReactionName, shown)
+  local name, truncated = shown, false
+  if not shown then name, truncated = TruncateName(data.name) end
   name = name or U.G("UNKNOWN") or "Unknown"
   if data.muted then
     return Hex(M.Unpack(M.color.textDim)) .. name, truncated
@@ -764,16 +776,14 @@ end
 -- Builds one of the pfUI text tokens this module supports. Only the tokens the
 -- layouts above actually use are implemented; pfUI's full token list is config
 -- surface unrealUI does not have.
-local function StatusText(frame, token)
+local function StatusText(frame, token, shown)
   local data = frame.data
   if not token or token == "none" then return "" end
 
   if token == "nameplain" then
-    if data.muted then
-      return Hex(M.Unpack(M.color.textDim)) ..
-             (TruncateName(data.name) or U.G("UNKNOWN") or "Unknown")
-    end
-    return TruncateName(data.name) or U.G("UNKNOWN") or "Unknown"
+    local name = shown or TruncateName(data.name) or U.G("UNKNOWN") or "Unknown"
+    if data.muted then return Hex(M.Unpack(M.color.textDim)) .. name end
+    return name
   end
 
   if token == "level" then
@@ -782,7 +792,7 @@ local function StatusText(frame, token)
 
   if token == "unit" or token == "unitrev" or token == "name" then
     local colored = ColoredName(data, frame.spec.nameClassColor,
-                                frame.spec.targetReactionName)
+                                frame.spec.targetReactionName, shown)
 
     if token == "name" then return colored end
 
@@ -1022,14 +1032,16 @@ function UF.powerText.ApplySize(frame, box, kind)
   local size = want
   if want <= 0 then
     if not box.uuiTextSize then return end
-    size = frame.spec[kind .. "LabelSize"]
+    -- The size the labels were built with (CreateBarLabel), so "Default"
+    -- applies at once.
+    size = (kind == "power" and frame.uuiAuthoredPowerTextSize) or
+           frame.spec[kind .. "LabelSize"] or M.fontSize.normal
     box.uuiTextSize = nil
   elseif box.uuiTextSize == want then
     return
   else
     box.uuiTextSize = want
   end
-  if not size then return end
 
   local labels = { box.leftLabel, box.rightLabel }
   local shadow = frame.uuiModernWowLabelShadow or M.compactTextShadowOffset
@@ -1054,9 +1066,14 @@ function UF.powerText.IsValueToken(token)
          token == "powerpct" or token == "powerval"
 end
 
+-- Mobile has no mouseover, so the option is off there whatever the saved
+-- value (user request 2026-12-04; its settings row is desktop-only).
+function UF.powerText.HoverEnabled()
+  return not U.mobile and UF.powerText.Config().textsOnHover == true
+end
+
 function UF.powerText.HoverOnly(frame)
-  return frame and not frame.uuiHover and
-         UF.powerText.Config().textsOnHover == true
+  return frame and not frame.uuiHover and UF.powerText.HoverEnabled()
 end
 
 function UF.healthText.IsHealthToken(token)
@@ -1155,6 +1172,12 @@ function classicNative.UsesNative(id)
               U.ClassicModernModuleEnabled("unitframes"))
 end
 
+-- Whether the client's own art is what shows for this frame (mobile placement,
+-- mobile/unitframes.lua).
+function U.UnitFrameUsesClientArt(id)
+  return classicNative.UsesNative(id) and true or false
+end
+
 function classicNative.Resolve(names)
   local i
   for i = 1, table.getn(names) do
@@ -1216,17 +1239,167 @@ function classicNative.PublishAuraLayout(anchor)
   anchor.uuiAuraLayout.belowTop = barBottom - anchorTop - 4
 end
 
-function classicNative.Anchor(anchor, native)
-  if not anchor or not native then return end
+-- Mobile: until the player moves them, Classic WoW's player and target stay
+-- where the client put them and the mover takes that place (user report
+-- 2026-12-04: they showed there at load, then jumped to the mover).
+function classicNative.FollowsClient(id)
+  if not U.mobile or (id ~= "player" and id ~= "target") then return false end
+  return classicNative.UsesNative(id) and
+         U.GetPosition("unitframes." .. id) == nil
+end
+
+-- Still following: the client's root has not been written this session.
+function classicNative.Following(anchor)
+  return not anchor.uuiClientWritten and
+         classicNative.FollowsClient(anchor.spec and anchor.spec.id)
+end
+
+-- The client's own place for this root, read while it is still untouched and
+-- kept as numbers, so a position reset can return to it.
+function classicNative.ReadClientSpot(anchor, native)
+  if not U.mobile or anchor.uuiClientWritten then return end
+  local leftOk, left = pcall(native.GetLeft, native)
+  local bottomOk, bottom = pcall(native.GetBottom, native)
+  local width = classicNative.Dimension(native, "GetWidth")
+  local height = classicNative.Dimension(native, "GetHeight")
+  local scale = classicNative.Dimension(native, "GetEffectiveScale")
+  local own = classicNative.Dimension(anchor, "GetEffectiveScale")
+  if not leftOk or not bottomOk or not tonumber(left) or
+     not tonumber(bottom) or width <= 1 or height <= 1 or
+     scale <= 0 or own <= 0 then
+    return
+  end
+  anchor.uuiClientSpot = anchor.uuiClientSpot or {}
+  anchor.uuiClientSpot.x = (left + width / 2) * scale / own
+  anchor.uuiClientSpot.y = (bottom + height / 2) * scale / own
+end
+
+function classicNative.PlaceAtClientSpot(anchor)
+  local spot = anchor.uuiClientSpot
+  if not spot then return false end
+  anchor:ClearAllPoints()
+  anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", spot.x, spot.y)
+  return true
+end
+
+-- For mobile/unitframes.lua: true when the mover now sits on the client's place.
+function U.PlaceOnClientUnitFrame(anchor)
+  local id = anchor and anchor.spec and anchor.spec.id
+  if not classicNative.FollowsClient(id) then return false end
+  local i
+  for i = 1, table.getn(classicNative.roots) do
+    local entry = classicNative.roots[i]
+    if entry.id == id then
+      local native = classicNative.Resolve(entry.names)
+      if native then classicNative.ReadClientSpot(anchor, native) end
+    end
+  end
+  return classicNative.PlaceAtClientSpot(anchor)
+end
+
+-- Following, the mover goes to the client's root and the root is left alone,
+-- until edit mode opens: a drag then has to carry the art with it.
+function classicNative.TakeRoot(anchor, native)
+  classicNative.ReadClientSpot(anchor, native)
+  if classicNative.Following(anchor) then
+    if not classicNative.PlaceAtClientSpot(anchor) then return true end
+    if not (type(U.IsUnlocked) == "function" and U.IsUnlocked()) then
+      return true
+    end
+  end
 
   -- Repositioning the client-owned root is what makes the native art follow
   -- UnrealUI's mover. The 2026-09-06 login-crash bisect cleared it: with this
   -- write active and only the stock aura suppression removed, the Classic
   -- theme logs in. See unitframes.classic_stock_aura_suppression_login_crash.
-  if not pcall(native.ClearAllPoints, native) then return end
+  if not pcall(native.ClearAllPoints, native) then return false end
   if not pcall(native.SetPoint, native, "CENTER", anchor, "CENTER", 0, 0) then
-    return
+    return false
   end
+  anchor.uuiClientWritten = true
+  return true
+end
+
+-- The visible art inside each stock root, as fractions of its size: left,
+-- right, top, bottom of transparent padding. Taken from the stock 232x100 and
+-- 128x53 layouts; the mobile client draws the same layouts 1.5 times larger.
+-- A root with no entry counts as fully drawn.
+classicNative.padding = {
+  player = { 24 / 232, 3 / 232, 8 / 100, 20 / 100 },
+  target = { 3 / 232, 24 / 232, 8 / 100, 20 / 100 },
+  pet = { 5 / 128, 6 / 128, 3 / 53, 6 / 53 },
+  party = { 5 / 128, 6 / 128, 3 / 53, 6 / 53 },
+}
+
+-- Drawn art of the native root centred on `anchor`, relative to that centre, in
+-- screen units: half-extents to the left, right, bottom and top.
+function classicNative.ArtExtent(anchor, kind)
+  local width = anchor and anchor.uuiNativeScreenWidth
+  local height = anchor and anchor.uuiNativeScreenHeight
+  if not width or not height then return nil end
+  local pad = classicNative.padding[kind]
+  local l, r, t, b = 0, 0, 0, 0
+  if pad then l, r, t, b = pad[1], pad[2], pad[3], pad[4] end
+  return width * (0.5 - l), width * (0.5 - r),
+         height * (0.5 - b), height * (0.5 - t)
+end
+
+-- The native root's centre from its anchor's centre, in screen units; 0, 0 when
+-- either rect cannot be read.
+function classicNative.RootOffset(anchor)
+  local native = anchor and anchor.classicNativeFrame
+  if not native or not native.GetCenter then return 0, 0 end
+  local ok, x, y = pcall(native.GetCenter, native)
+  local ownOk, ownX, ownY = pcall(anchor.GetCenter, anchor)
+  local scale = classicNative.Dimension(native, "GetEffectiveScale")
+  local own = classicNative.Dimension(anchor, "GetEffectiveScale")
+  if not ok or not ownOk or not tonumber(x) or not tonumber(y) or
+     not tonumber(ownX) or not tonumber(ownY) or scale <= 0 or own <= 0 then
+    return 0, 0
+  end
+  return x * scale - ownX * own, y * scale - ownY * own
+end
+
+-- Mover outline (core/mover.lua) of one unit anchor showing native art.
+function classicNative.Outline(anchor, id)
+  if not classicNative.active or not classicNative.UsesNative(id) then return nil end
+  -- Target-of-target may be showing UnrealUI's compact fallback instead.
+  if id == "targettarget" and not classicNative.NativeShown(anchor) then return nil end
+  local left, right, bottom, top = classicNative.ArtExtent(anchor, id)
+  local scale = classicNative.Dimension(anchor, "GetEffectiveScale")
+  if not left or scale <= 0 then return nil end
+  local halfWidth = classicNative.Dimension(anchor, "GetWidth") / 2
+  local halfHeight = classicNative.Dimension(anchor, "GetHeight") / 2
+  -- The root is not always where it was anchored (user screenshot: the player
+  -- art sat right of and below its anchor), so measure where it is drawn.
+  local dx, dy = classicNative.RootOffset(anchor)
+  return (left - dx) / scale - halfWidth, (right + dx) / scale - halfWidth,
+         (bottom - dy) / scale - halfHeight, (top + dy) / scale - halfHeight
+end
+
+-- The same for the party block: its members stack from its top-left corner.
+function classicNative.PartyOutline(block, first, last)
+  if not classicNative.partyActive then return nil end
+  local left, right, bottom, top = classicNative.ArtExtent(first, "party")
+  local scale = classicNative.Dimension(block, "GetEffectiveScale")
+  local rowScale = classicNative.Dimension(first, "GetEffectiveScale")
+  if not left or not last or scale <= 0 or rowScale <= 0 then return nil end
+  local ratio = rowScale / scale
+  local rowWidth = classicNative.Dimension(first, "GetWidth") * ratio
+  local rowHeight = classicNative.Dimension(first, "GetHeight") * ratio
+  local lastBottom = classicNative.Dimension(last, "GetBottom") * ratio
+  local blockBottom = classicNative.Dimension(block, "GetBottom")
+  -- How far the last member's row ends above the block's own bottom edge.
+  local spare = math.max(0, lastBottom - blockBottom)
+  return left / scale - rowWidth / 2,
+         right / scale + rowWidth / 2 - classicNative.Dimension(block, "GetWidth"),
+         bottom / scale - rowHeight / 2 - spare,
+         top / scale - rowHeight / 2
+end
+
+function classicNative.Anchor(anchor, native)
+  if not anchor or not native then return end
+  if not classicNative.TakeRoot(anchor, native) then return end
 
   -- Aura rows remain children of UnrealUI's compact anchor. These offsets move
   -- them from that invisible rectangle to the corresponding edge of the larger
@@ -1235,6 +1408,11 @@ function classicNative.Anchor(anchor, native)
   local nativeHeight = classicNative.Dimension(native, "GetHeight")
   local anchorWidth = classicNative.Dimension(anchor, "GetWidth")
   local anchorHeight = classicNative.Dimension(anchor, "GetHeight")
+  local nativeScale = classicNative.Dimension(native, "GetEffectiveScale")
+  if nativeWidth > 1 and nativeHeight > 1 and nativeScale > 0 then
+    anchor.uuiNativeScreenWidth = nativeWidth * nativeScale
+    anchor.uuiNativeScreenHeight = nativeHeight * nativeScale
+  end
   anchor.uuiAuraRightOffset = math.max(0, (nativeWidth - anchorWidth) / 2)
   anchor.uuiAuraTopOffset = math.max(0, (nativeHeight - anchorHeight) / 2)
   anchor.uuiAuraBottomOffset = anchor.uuiAuraTopOffset
@@ -1431,6 +1609,13 @@ function classicNative.SyncEditMode()
 
   local unlocked = (type(U.IsUnlocked) == "function" and U.IsUnlocked()) and
                    true or false
+  -- The handles follow the measured art, which settles after the writes below.
+  if unlocked then
+    local n
+    for n = 1, table.getn(classicNative.roots) do
+      U.RefreshMoverOutline("unitframes." .. classicNative.roots[n].id)
+    end
+  end
   if classicNative.editUnlocked == unlocked then return end
   classicNative.editUnlocked = unlocked
 
@@ -1445,6 +1630,11 @@ function classicNative.SyncEditMode()
         -- that refresh restores it after the lock.
         if unlocked then classicNative.ApplyCatcher(anchor, false) end
       else
+        -- A root the client has moved off its anchor would not follow a drag.
+        if unlocked and (classicNative.Following(anchor) or
+           classicNative.TargetDrifted(anchor, anchor.classicNativeFrame)) then
+          classicNative.Anchor(anchor, anchor.classicNativeFrame)
+        end
         classicNative.ApplyCatcher(anchor, classicNative.NativeShown(anchor))
       end
     end
@@ -1576,6 +1766,10 @@ function classicNative.SyncNative()
     local anchor = entry.anchor
 
     if anchor and anchor.classicNativeFrame and not entry.customFallback then
+      -- The client may place its roots late (mobile).
+      if classicNative.Following(anchor) then
+        classicNative.Anchor(anchor, anchor.classicNativeFrame)
+      end
       classicNative.ApplyCatcher(anchor, classicNative.NativeShown(anchor))
     end
   end
@@ -1648,7 +1842,8 @@ function classicNative.ReconcileTarget(frame, exists)
   end
 
   local native = frame.classicNativeFrame
-  if exists and classicNative.TargetDrifted(frame, native) then
+  if exists and not classicNative.Following(frame) and
+     classicNative.TargetDrifted(frame, native) then
     classicNative.Anchor(frame, native)
   end
 end
@@ -3146,6 +3341,7 @@ local function BuildFrame(spec, parent)
   if type(U.ModernWowSpecOverride) == "function" then
     U.ModernWowSpecOverride(spec)
   end
+  U.UnitFrameMobileSpec(spec)
 
   -- Which frames want a portrait at all. Only the pet spec asks for one in
   -- UnrealUI's own layout, so modern-wow -- whose frame art is built around a
@@ -4150,6 +4346,105 @@ local function TokenNeedsRefresh(token, mode)
   return false
 end
 
+-- Mobile `modern`: a name is trimmed to the pixels its bar has left beside the
+-- level and the readout, so it never runs into them. Labels stay without a
+-- width (widgets.fontstring_stringwidth_clamped_by_setwidth).
+UF.nameFit = {
+  GAP = 4, -- between the name and the readout on the other end
+  IDENTITY = { unit = true, unitrev = true, name = true },
+}
+
+function UF.nameFit.Active()
+  return U.mobile and U.GetActiveThemeStyle() == "modern"
+end
+
+function UF.nameFit.Width(label)
+  local ok, width = pcall(label.GetStringWidth, label)
+  return (ok and tonumber(width)) or 0
+end
+
+-- Drops the last character, whole: names are UTF-8.
+function UF.nameFit.Shorter(text)
+  local i = string.len(text)
+  while i > 1 do
+    local b = string.byte(text, i)
+    if b < 128 or b >= 192 then break end
+    i = i - 1
+  end
+  return string.sub(text, 1, i - 1)
+end
+
+-- Writes `token` into `label` no wider than `room`; true if the name was cut.
+-- Measured again only when the text or the room changes.
+function UF.nameFit.Label(frame, label, token, room)
+  local name = frame.data.name
+  if not name then return false end
+  local full = StatusText(frame, token, name)
+  local key = full .. "\1" .. room .. "\1" .. UF.powerText.Size("health")
+  if label.uuiFitKey == key then
+    SetLabelText(label, label.uuiFitText)
+    return label.uuiFitCut
+  end
+  local text, trimmed, cut = full, name, false
+  SetLabelText(label, text)
+  local measured = UF.nameFit.Width(label)
+  while UF.nameFit.Width(label) > room do
+    trimmed = UF.nameFit.Shorter(trimmed)
+    if trimmed == "" then break end
+    cut = true
+    text = StatusText(frame, token, trimmed .. "...")
+    SetLabelText(label, text)
+  end
+  -- An unmeasured label (0) is tried again on the next pass.
+  if measured > 0 then
+    label.uuiFitKey, label.uuiFitText, label.uuiFitCut = key, text, cut
+  end
+  return cut
+end
+
+function UF.nameFit.Room(frame)
+  return frame.spec.width + 2 * U.BorderSize() - 2 * BAR_LABEL_MARGIN
+end
+
+function UF.nameFit.Bar(frame, box, left, right)
+  local split = box.rightNameLabel and right == "unitrev"
+  local label, token, other
+  if split then
+    label, token = box.rightNameLabel, "name"
+    other = left and box.leftLabel
+  elseif left and UF.nameFit.IDENTITY[left] then
+    label, token = box.leftLabel, left
+    other = right and box.rightLabel
+  elseif right and UF.nameFit.IDENTITY[right] then
+    label, token = box.rightLabel, right
+    other = left and box.leftLabel
+  end
+  if not label then return end
+
+  -- The widest readout seen for this unit, so the name does not shift back and
+  -- forth as the health changes.
+  if box.uuiFitName ~= frame.data.name then
+    box.uuiFitName, box.uuiFitOther = frame.data.name, 0
+  end
+  if other then
+    local width = UF.nameFit.Width(other)
+    if width > box.uuiFitOther then box.uuiFitOther = width end
+  end
+
+  local room = UF.nameFit.Room(frame)
+  if box.uuiFitOther > 0 then
+    room = room - box.uuiFitOther - UF.nameFit.GAP
+  end
+  if split then
+    room = room - UF.nameFit.Width(box.rightLabel) - NAME_LEVEL_GAP_TRUNCATED
+  end
+  local cut = UF.nameFit.Label(frame, label, token, math.floor(room))
+  if split then
+    label:SetPoint("RIGHT", box.rightLabel, "LEFT",
+                   -(cut and NAME_LEVEL_GAP_TRUNCATED or NAME_LEVEL_GAP), 0)
+  end
+end
+
 local function ApplyBarLabels(frame, box, labels, mode, isHealth)
   if not box or not labels then return end
   UF.powerText.ApplySize(frame, box, isHealth and "health" or "power")
@@ -4181,6 +4476,7 @@ local function ApplyBarLabels(frame, box, labels, mode, isHealth)
       if box.rightNameLabel then SetLabelText(box.rightNameLabel, "") end
     end
   end
+  if UF.nameFit.Active() then UF.nameFit.Bar(frame, box, left, right) end
 end
 
 local function ApplyTexts(frame, mode)
@@ -4195,6 +4491,10 @@ local function ApplyTexts(frame, mode)
 
   if frame.health.label and TokenNeedsRefresh(frame.spec.healthText, mode) then
     SetLabelText(frame.health.label, StatusText(frame, frame.spec.healthText))
+    if frame.spec.healthText == "nameplain" and UF.nameFit.Active() then
+      UF.nameFit.Label(frame, frame.health.label, "nameplain",
+                       UF.nameFit.Room(frame))
+    end
   end
   ApplyBarLabels(frame, frame.health, frame.spec.healthLabels, mode, true)
   ApplyBarLabels(frame, frame.power, frame.spec.powerLabels, mode)
@@ -4730,7 +5030,7 @@ function U.SetUnitFrameHealthTextSetting(key, value)
 end
 
 function U.GetUnitFrameTextsOnHover()
-  return UF.powerText.Config().textsOnHover == true
+  return UF.powerText.HoverEnabled()
 end
 
 function U.SetUnitFrameTextsOnHover(value)
@@ -4995,6 +5295,54 @@ end
 -- The cached colour guards in ApplyHealthColor/ApplyPowerColor compare against
 -- the last colour applied, so they are cleared first or a config change would
 -- be skipped as a no-op.
+-- The Colors page's two switches, for a view with no colour picker (the
+-- mobile settings window, mobile/settingsunitframes.lua).
+U.UNIT_FRAME_COLOR_TOGGLES = { customColors = true, classHealthColors = true }
+
+function U.GetUnitFrameColorToggle(key)
+  if not U.UNIT_FRAME_COLOR_TOGGLES[key] then return false end
+  return ColorConfig()[key] and true or false
+end
+
+function U.SetUnitFrameColorToggle(key, value)
+  if not U.UNIT_FRAME_COLOR_TOGGLES[key] then return false end
+  ColorConfig()[key] = value and true or false
+  U.ApplyUnitFrameColors()
+  return true
+end
+
+-- The Colors page's pickers as data, for the same view: each bar colour by
+-- its config prefix (health, then one per power type) with its label.
+function U.UnitFrameColorKeys()
+  local list = { { key = "healthColor", labelKey = "UF_HEALTH_BAR_COLOR" } }
+  local i
+  for i = 1, table.getn(POWER_TYPES) do
+    table.insert(list, { key = POWER_TYPES[i].key, labelKey = POWER_TYPES[i].labelKey })
+  end
+  return list
+end
+
+-- {r, g, b, a} of one bar colour; `default` reads the built-in value.
+function U.GetUnitFrameColor(prefix, default)
+  if type(prefix) ~= "string" or COLOR_DEFAULTS[prefix .. "R"] == nil then return nil end
+  local source = default and COLOR_DEFAULTS or ColorConfig()
+  return { r = source[prefix .. "R"], g = source[prefix .. "G"],
+           b = source[prefix .. "B"], a = 1 }
+end
+
+function U.SetUnitFrameColor(prefix, color)
+  if type(prefix) ~= "string" or COLOR_DEFAULTS[prefix .. "R"] == nil or
+     type(color) ~= "table" then
+    return false
+  end
+  local cfg = ColorConfig()
+  cfg[prefix .. "R"] = tonumber(color.r) or cfg[prefix .. "R"]
+  cfg[prefix .. "G"] = tonumber(color.g) or cfg[prefix .. "G"]
+  cfg[prefix .. "B"] = tonumber(color.b) or cfg[prefix .. "B"]
+  U.ApplyUnitFrameColors()
+  return true
+end
+
 function U.ApplyUnitFrameColors()
   local i
   for i = 1, table.getn(frameOrder) do
@@ -5391,7 +5739,7 @@ function unitMouse.Enable(frame, unit)
   end)
 
   frame:SetScript("OnEnter", function()
-    if frame.health and frame.power and UF.powerText.Config().textsOnHover then
+    if frame.health and frame.power and UF.powerText.HoverEnabled() then
       frame.uuiHover = true
       RefreshFrame(frame, "full")
     end
@@ -5526,6 +5874,7 @@ end
 -- pet rows are in play.
 local function BuildPartyAnchor()
   local anchor = CreateFrame("Frame", "UnrealUIPartyAnchor", UIParent)
+  anchor.uuiMobilePlacementId = "party"
   -- Keep the party block on the same HUD layer as the other unit frames.
   -- SetFrameStrata propagates to child frames on this client, so the anchor
   -- must own LOW before the party members are parented to it.
@@ -5537,6 +5886,9 @@ local function BuildPartyAnchor()
     label = U.L("MOVER_LABEL_PARTY"),
     default = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 5, y = -5 },
     scalable = true,
+    outline = function()
+      return classicNative.PartyOutline(anchor, frames["party1"], frames["party4"])
+    end,
   })
 
   -- No unit of its own, so nothing ever hides it: the members handle their own
@@ -5649,6 +6001,10 @@ local partyLayoutShape = nil
 LayoutParty = function(force)
   local anchor = frames[PARTY_ANCHOR]
   if not anchor then return end
+  -- Not while edit mode is open: re-anchoring every tick would fight a drag.
+  if U.mobile and U.ApplyMobileUnitFramePosition and not U.IsUnlocked() then
+    U.ApplyMobileUnitFramePosition(anchor)
+  end
 
   -- Raid-style party frames: every row hides and modules/raidframes.lua's
   -- column, a child of the anchor, gives the anchor its size.
@@ -5783,6 +6139,7 @@ LayoutParty = function(force)
   anchor:SetWidth((width > 0 and width or
                    (PARTY_WIDTH + 2 * U.BorderSize())) * ratio)
   anchor:SetHeight(height > 0 and height or 1)
+  U.RefreshMoverOutline("unitframes.party")
 end
 
 -- Re-lays the block and refreshes the rows LayoutParty can switch on or off
@@ -6128,6 +6485,12 @@ function U.SetPortraitEnabled(family, value)
     U.RefreshUnitFrameSettingsViews()
   end
   return true
+end
+
+-- Whether the General page lists the portrait on/off switches (themes with
+-- square portraits only); the mobile settings window asks the same.
+function U.UnitFramePortraitTogglesShown()
+  return model3d.SquareTheme() and true or false
 end
 
 function U.SetPortrait3D(family, value)
@@ -6975,6 +7338,9 @@ function UF:OnEnable()
         label = U.L(spec.labelKey, spec.labelArg),
         default = spec.default,
         scalable = true,
+        outline = function()
+          return classicNative.Outline(frame, spec.id)
+        end,
       })
     end
 
@@ -7089,6 +7455,463 @@ function UF:OnEnable()
   end
 
   U.Debug("unit frames built: " .. table.getn(frameOrder))
+
+  -- The settings preview's frames, built ahead (UF.preview.Prebuild).
+  if U.mobile and type(U.DeferOnce) == "function" then
+    U.DeferOnce("unitframes.preview", function() UF.preview.Prebuild() end)
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Settings preview (mobile touch settings, user request 2026-12-04)
+--
+-- A player and a target frame drawn into a host frame -- the mobile settings
+-- window's footer, left of Cancel -- as the nameplate preview is
+-- (mobile/nameplatepreview.lua). Built by BuildFrame and painted by the same
+-- apply steps RefreshFrame runs, so the preview cannot drift from the live
+-- frames. Never in `frames` / frameOrder: no scheduler, event or RefreshAll
+-- reaches it, and it is not a mover.
+--
+-- The units are placeholders, answered the way "/uui party test" answers
+-- its fake party: while a paint runs, U.gOverride holds wrappers that answer
+-- for two private tokens and pass every other unit on. The player token reads
+-- the real player for anything the record does not set; the target is a
+-- hostile elite NPC. The portrait is the player's own (a placeholder has no
+-- model), and 3D portraits, auras and cast bars are not drawn.
+--
+-- The caller stages its pending values before the call and restores them
+-- after (mobile/settingsunitframes.lua SD.UfDrawPreview). One table, no new
+-- top-level locals (rules/unreal-ui.md, Lua local budget).
+-- ---------------------------------------------------------------------------
+UF.preview = {
+  TOKENS = { player = "uuipreviewplayer", target = "uuipreviewtarget" },
+  GAP = 24,          -- frame units between the two boxes, for the size
+  DRAWN_GAP = 10,    -- frame units between what the two frames draw
+  MAX_FIT = 2.5,     -- never blown up past this
+  byToken = nil,     -- token -> record, only while a paint runs
+  answered = {},     -- API names some record answers
+}
+
+function UF.preview.RealCall(name, a, b)
+  local saved = U.gOverride
+  U.gOverride = nil
+  local fn = U.G(name)
+  U.gOverride = saved
+  if type(fn) ~= "function" then return nil end
+  local ok, x, y = pcall(fn, a, b)
+  if ok then return x, y end
+  return nil
+end
+
+function UF.preview.Records()
+  local text = function(key, fallback)
+    local ok, value = pcall(U.L, key)
+    if ok and type(value) == "string" and value ~= key then return value end
+    return fallback
+  end
+  local level = tonumber(UF.preview.RealCall("UnitLevel", "player")) or 10
+  local healthMax = tonumber(UF.preview.RealCall("UnitHealthMax", "player")) or 0
+  if healthMax <= 0 then healthMax = 1840 end
+  local manaMax = tonumber(UF.preview.RealCall("UnitManaMax", "player")) or 0
+  if manaMax <= 0 then manaMax = 100 end
+  local records = {}
+  records[UF.preview.TOKENS.player] = {
+    proxy = "player",
+    answers = {
+      UnitExists = 1, UnitIsConnected = 1, UnitIsDead = false, UnitIsGhost = false,
+      UnitHealth = math.floor(healthMax * 0.82), UnitHealthMax = healthMax,
+      UnitMana = math.floor(manaMax * 0.64), UnitManaMax = manaMax,
+    },
+  }
+  records[UF.preview.TOKENS.target] = {
+    answers = {
+      UnitExists = 1, UnitIsConnected = 1, UnitIsVisible = 1,
+      UnitIsDead = false, UnitIsGhost = false, UnitIsPlayer = false,
+      UnitName = text("NP_PREVIEW_TARGET_NAME", "Mountain Bandit Captain"),
+      UnitLevel = level + 3, UnitClassification = "elite",
+      UnitClass = function() return "Warrior", "WARRIOR" end,
+      UnitReaction = 2, UnitCanAttack = 1, UnitIsEnemy = 1, UnitIsFriend = false,
+      UnitHealth = 1389, UnitHealthMax = 2240,
+      UnitMana = 540, UnitManaMax = 880, UnitPowerType = 0,
+      UnitIsUnit = function(a, b) return a == b and 1 or nil end,
+    },
+  }
+  local token, record
+  for token, record in pairs(records) do
+    local name
+    for name in pairs(record.answers) do UF.preview.answered[name] = true end
+  end
+  return records
+end
+
+-- Answers `name` for a placeholder token; any other unit goes on to `fallback`.
+function UF.preview.Wrap(name, fallback)
+  return function(a, b)
+    local record = UF.preview.byToken and UF.preview.byToken[a]
+    if not record then
+      if fallback then return fallback(a, b) end
+      return nil
+    end
+    local answer = record.answers[name]
+    if type(answer) == "function" then return answer(a, b) end
+    if answer == false then return nil end
+    if answer ~= nil then return answer end
+    if record.proxy and fallback then return fallback(record.proxy, b) end
+    return nil
+  end
+end
+
+-- Unit* reads only; everything else stays on `prev` (a running party test).
+function UF.preview.Override(prev)
+  return setmetatable({}, { __index = function(t, name)
+    local prevFn = prev and prev[name]
+    if type(name) ~= "string" or not string.find(name, "^Unit") then return prevFn end
+    local fallback = prevFn
+    if not fallback then
+      local saved = U.gOverride
+      U.gOverride = nil
+      local value = U.G(name)
+      U.gOverride = saved
+      if type(value) == "function" then fallback = value end
+    end
+    if not fallback and not UF.preview.answered[name] then return nil end
+    local wrapped = UF.preview.Wrap(name, fallback)
+    rawset(t, name, wrapped)
+    return wrapped
+  end })
+end
+
+-- The live frame's spec with its own global name and placeholder unit.
+function UF.preview.Spec(spec)
+  local copy = {}
+  local k, v
+  for k, v in pairs(spec) do
+    if type(v) == "table" then
+      local inner = {}
+      local ik, iv
+      for ik, iv in pairs(v) do inner[ik] = iv end
+      copy[k] = inner
+    else
+      copy[k] = v
+    end
+  end
+  copy.name = "Preview" .. spec.name
+  copy.unit = UF.preview.TOKENS[spec.id]
+  copy.anchorTo, copy.mover, copy.default = nil, nil, nil
+  return copy
+end
+
+-- Onto the host's strata, above it, keeping every child's relative level.
+function UF.preview.Lift(frame, strata, level)
+  local baseOk, base = pcall(frame.GetFrameLevel, frame)
+  if not baseOk or not tonumber(base) then base = 0 end
+  local walk
+  walk = function(object)
+    if strata then pcall(object.SetFrameStrata, object, strata) end
+    local ok, own = pcall(object.GetFrameLevel, object)
+    if ok and tonumber(own) then
+      pcall(object.SetFrameLevel, object, level + math.max(0, own - base))
+    end
+    local children = { object:GetChildren() }
+    local i
+    for i = 1, table.getn(children) do walk(children[i]) end
+  end
+  walk(frame)
+end
+
+function UF.preview.Build(host)
+  local state = { frames = {} }
+  state.box = CreateFrame("Frame", nil, host)
+  local i
+  for i = 1, table.getn(SPECS) do
+    local spec = SPECS[i]
+    if UF.preview.TOKENS[spec.id] then
+      local frame = BuildFrame(UF.preview.Spec(spec), state.box)
+      frame.uuiPreview = true
+      pcall(frame.EnableMouse, frame, false)
+      if type(U.ModernWowDressUnitFrame) == "function" then
+        pcall(U.ModernWowDressUnitFrame, frame, state.player)
+      end
+      if spec.id == "player" then state.player = frame end
+      -- After the dressing: a dressed theme publishes the aura position.
+      if type(U.CreateUnitFrameAuraPreview) == "function" then
+        local ok, pair = pcall(U.CreateUnitFrameAuraPreview, frame, spec.id)
+        if ok then frame.uuiPreviewAuras = pair end
+      end
+      table.insert(state.frames, frame)
+    end
+  end
+  return state
+end
+
+-- The portrait without model3d: the square one follows its family's switch,
+-- and every box is painted with the player (as /uui party test does).
+-- SetPortraitTexture renders a live model snapshot, so a box is painted
+-- once, not on every redraw.
+function UF.preview.Portrait(frame)
+  local box = frame.portrait
+  if not box or not box.icon then return end
+  if box.uuiSquare3D then
+    local shown = type(U.GetPortraitEnabled) == "function" and
+                  U.GetPortraitEnabled(frame.spec.id) and true or false
+    if not shown then pcall(box.Hide, box) return end
+    pcall(box.Show, box)
+  end
+  if box.uuiPreviewPainted then return end
+  local saved = U.gOverride
+  U.gOverride = nil
+  local paint = U.G("SetPortraitTexture")
+  U.gOverride = saved
+  if type(paint) == "function" and pcall(paint, box.icon, "player") then
+    box.uuiPreviewPainted = true
+  end
+end
+
+-- RefreshFrame's full pass, without the classic-native and 3D steps.
+function UF.preview.Paint(frame)
+  SetFrameShown(frame, true)
+  ReadUnit(frame)
+  SetBar(frame.health.bar, frame.data.health, frame.data.healthMax)
+  ApplyHealthColor(frame)
+  if frame.power then
+    SetBar(frame.power.bar, frame.data.power, frame.data.powerMax)
+    ApplyPowerColor(frame)
+  end
+  ApplyTexts(frame, "full")
+  if type(U.ModernWowRefreshHeader) == "function" then
+    pcall(U.ModernWowRefreshHeader, frame)
+  end
+  pcall(classSkin.Apply, frame)
+  pcall(ApplyClassificationIcon, frame)
+  pcall(ApplyRestIcon, frame)
+  ApplyAvailabilityStyle(frame, false, false)
+  pcall(UF.preview.Portrait, frame)
+  if frame.uuiPreviewAuras and type(U.RefreshUnitFrameAuraPreview) == "function" then
+    pcall(U.RefreshUnitFrameAuraPreview, frame.uuiPreviewAuras)
+  end
+end
+
+-- The frame's box, plus `modern`'s square portrait hung outside it. This is
+-- what sizes the preview (user request 2026-12-04: keep that size).
+function UF.preview.BoxWidth(frame)
+  local width = tonumber(frame:GetWidth()) or 0
+  local box = frame.portrait
+  if box and box.uuiSquare3D and box:IsShown() then
+    width = width + (tonumber(box:GetWidth()) or 0)
+  end
+  return width
+end
+
+-- An aura row's part of the bounds key: where it sits and how big it is.
+function UF.preview.RowKey(row)
+  if not row or not row:IsShown() then return "-:" end
+  local ok, point, _, _, x, y = pcall(row.GetPoint, row, 1)
+  return tostring(ok and point) .. tostring(ok and x) .. "," .. tostring(ok and y) ..
+         "," .. tostring(row:GetWidth()) .. "x" .. tostring(row:GetHeight()) .. ":"
+end
+
+-- What the frame really draws, in its own units from its left/top: the
+-- portrait (ring or square) and the elite ornament reach past the box (user
+-- report 2026-12-04: the target's ornament ran under Cancel). Only those
+-- two are measured -- a rect read can cost a layout pass -- and the answer
+-- is kept until the skin or the portrait switch changes.
+function UF.preview.Bounds(frame)
+  local w = tonumber(frame:GetWidth()) or 0
+  local h = tonumber(frame:GetHeight()) or 0
+  local box = frame.portrait
+  local auras = frame.uuiPreviewAuras
+  local key = UF.preview.RowKey(auras and auras.buffs) ..
+              UF.preview.RowKey(auras and auras.debuffs) ..
+              tostring(frame.uuiClassSkinState) .. ":" ..
+              tostring(frame.uuiModernWow and frame.uuiModernWow.tier) .. ":" ..
+              tostring(box and box:IsShown() and true or false) .. ":" .. w .. "x" .. h
+  if frame.uuiPreviewBounds and frame.uuiPreviewBounds.key == key then
+    return frame.uuiPreviewBounds
+  end
+  local b = { key = key, left = 0, right = w, up = 0, down = h }
+  local left, top = frame:GetLeft(), frame:GetTop()
+  local scaleOk, scale = pcall(frame.GetEffectiveScale, frame)
+  if not tonumber(left) or not tonumber(top) or not scaleOk or
+     not tonumber(scale) or scale <= 0 then
+    return b
+  end
+  -- Modern WoW's ring is a texture on the housing; the flat themes'
+  -- portrait box and elite ornament are frames. The classification dragon
+  -- is left out: its texture rect carries empty margin, which pushed the
+  -- pair off centre (user report 2026-12-04), and the dragon itself stays
+  -- inside the gap before Cancel.
+  -- The aura rows count too, so the pair centres with its auras.
+  local mw = frame.uuiModernWow
+  local parts = { box, frame.uuiClassSkin, mw and mw.ringArt,
+                  auras and auras.buffs, auras and auras.debuffs }
+  local i
+  for i = 1, 5 do
+    local object = parts[i]
+    local shownOk, shown = false, false
+    if object then shownOk, shown = pcall(object.IsVisible, object) end
+    if shownOk and shown then
+      local ok, l, r, t, bottom = pcall(function()
+        return object:GetLeft(), object:GetRight(), object:GetTop(),
+               object:GetBottom()
+      end)
+      -- A texture has no scale of its own: it draws at its frame's.
+      local ownOk, own = pcall(function() return object:GetEffectiveScale() end)
+      if not ownOk or not tonumber(own) or own <= 0 then own = scale end
+      if ok and tonumber(l) and tonumber(r) and tonumber(t) and
+         tonumber(bottom) then
+        local ratio = own / scale
+        b.left = math.min(b.left, l * ratio - left)
+        b.right = math.max(b.right, r * ratio - left)
+        b.up = math.max(b.up, t * ratio - top)
+        b.down = math.max(b.down, top - bottom * ratio)
+      end
+    end
+  end
+  frame.uuiPreviewBounds = b
+  return b
+end
+
+-- How far below the frame's top its health bar starts: Modern WoW places
+-- the bar inside its art (mw.PlaceBar records it); every other theme builds
+-- it at the top.
+function UF.preview.HealthTop(frame)
+  local geometry = frame.health and frame.health.uuiModernWowBarGeometry
+  return geometry and tonumber(geometry.top) or 0
+end
+
+function UF.preview.Layout(state, width, height)
+  local n = table.getn(state.frames)
+  local boxTotal, tallest = 0, 0
+  local i
+  for i = 1, n do
+    local frame = state.frames[i]
+    boxTotal = boxTotal + UF.preview.BoxWidth(frame)
+    local h = tonumber(frame:GetHeight()) or 0
+    if h > tallest then tallest = h end
+  end
+  boxTotal = boxTotal + UF.preview.GAP * (n - 1)
+  if boxTotal <= 0 or tallest <= 0 then return false end
+  local fit = math.min(width / boxTotal, height / tallest, UF.preview.MAX_FIT)
+  state.box:ClearAllPoints()
+  state.box:SetPoint("TOPLEFT", state.box:GetParent(), "TOPLEFT", 0, 0)
+  pcall(state.box.SetScale, state.box, fit)
+  state.box:SetWidth(width / fit)
+  state.box:SetHeight(height / fit)
+  state.box:Show()
+
+  -- Placed by what each frame draws: a smaller gap between the drawn edges,
+  -- the group centred, and pulled left when it would pass the right edge
+  -- (Cancel). The health bars' tops on one line (user request 2026-12-04:
+  -- bars aligned), centred on the drawn height.
+  local bounds, healthTop = {}, {}
+  local total, up, down = 0, 0, 0
+  for i = 1, n do
+    local frame = state.frames[i]
+    if not frame.uuiPreviewBounds then
+      frame:ClearAllPoints()
+      frame:SetPoint("TOPLEFT", state.box, "TOPLEFT", 0, 0)
+    end
+    local b = UF.preview.Bounds(frame)
+    bounds[i] = b
+    healthTop[i] = UF.preview.HealthTop(frame)
+    total = total + b.right - b.left
+    if b.up + healthTop[i] > up then up = b.up + healthTop[i] end
+    if b.down - healthTop[i] > down then down = b.down - healthTop[i] end
+  end
+  total = total + UF.preview.DRAWN_GAP * (n - 1)
+  local room = width / fit
+  local x = math.min((room - total) / 2, room - total)
+  local lineY = (height / fit - (up + down)) / 2 + up
+  for i = 1, n do
+    local frame, b = state.frames[i], bounds[i]
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", state.box, "TOPLEFT", x - b.left,
+                   -(lineY - healthTop[i]))
+    x = x + b.right - b.left + UF.preview.DRAWN_GAP
+  end
+  return true
+end
+
+-- Draws the preview into `host` (width x height in its own units) with the
+-- current settings. False when there is nothing UnrealUI draws to show: the
+-- Classic theme's native frames, or the module off.
+function U.DrawUnitFramePreview(host, width, height)
+  if not host or not frames.player or classicNative.UsesNative("player") then
+    return false
+  end
+  local state = UF.preview.Prebuild()
+  if not state then return false end
+  if state.box:GetParent() ~= host then
+    state.box:SetParent(host)
+    state.liftKey = nil
+  end
+  local saved = U.gOverride
+  UF.preview.byToken = UF.preview.Records()
+  U.gOverride = UF.preview.Override(saved)
+  local i
+  local ok, err = true, nil
+  for i = 1, table.getn(state.frames) do
+    local done, message = pcall(UF.preview.Paint, state.frames[i])
+    if not done then ok, err = false, message end
+  end
+  U.gOverride = saved
+  UF.preview.byToken = nil
+
+  -- Lifted once per host strata and level, not on every redraw.
+  local strataOk, strata = pcall(host.GetFrameStrata, host)
+  local levelOk, level = pcall(host.GetFrameLevel, host)
+  level = (levelOk and tonumber(level) or 0) + 1
+  strata = strataOk and strata or nil
+  local liftKey = tostring(strata) .. ":" .. level
+  if state.liftKey ~= liftKey then
+    pcall(state.box.SetFrameStrata, state.box, strata)
+    pcall(state.box.SetFrameLevel, state.box, level)
+    for i = 1, table.getn(state.frames) do
+      UF.preview.Lift(state.frames[i], strata, level)
+    end
+    state.liftKey = liftKey
+  end
+  if not UF.preview.Layout(state, width, height) then return false end
+  if not ok then U.Debug("unit frame preview: " .. tostring(err)) end
+  return true
+end
+
+function U.HideUnitFramePreview(host)
+  local state = UF.preview.state
+  if not state or state.box:GetParent() ~= host then return end
+  pcall(state.box.Hide, state.box)
+end
+
+-- Whether the preview is on screen in `host` now; the settings window
+-- redraws when it is not.
+function U.UnitFramePreviewShown(host)
+  local state = UF.preview.state
+  if not state or state.box:GetParent() ~= host then return false end
+  local ok, shown = pcall(state.box.IsVisible, state.box)
+  return ok and shown and true or false
+end
+
+-- The frames, built once and kept: on mobile ahead of time, a moment after
+-- the unit frames (UF:OnEnable), so the first Unit Frames page does not pay
+-- for building and dressing them (user report 2026-12-04: the preview took
+-- long, and the first time never showed). Parked hidden until a host takes
+-- them.
+function UF.preview.Prebuild()
+  if UF.preview.state then return UF.preview.state end
+  if UF.preview.failed or not frames.player then return nil end
+  if not UF.preview.holder then
+    UF.preview.holder = CreateFrame("Frame", nil, UIParent)
+    UF.preview.holder:Hide()
+  end
+  local ok, state = pcall(UF.preview.Build, UF.preview.holder)
+  if not ok or not state then
+    UF.preview.failed = true
+    U.Debug("unit frame preview build: " .. tostring(state))
+    return nil
+  end
+  pcall(state.box.Hide, state.box)
+  UF.preview.state = state
+  return state
 end
 
 -- Reports what the client actually did with the unit API, so /uui check can

@@ -11,6 +11,7 @@
 -- what this client and UnrealUI's design rules support; NAMEPLATES_ROADMAP.md
 -- records the rest.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

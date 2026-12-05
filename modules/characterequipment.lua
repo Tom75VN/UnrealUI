@@ -22,6 +22,7 @@
 -- Entry point only: modules/characterstatspanel.lua activates it in its
 -- pane's place when the sidebar picks the tab. One top-level table.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

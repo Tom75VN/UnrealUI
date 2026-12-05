@@ -9,7 +9,8 @@
 -- right edge, and the health percentage sits centred inside the bar. That is
 -- the requested target layout; it is deliberately *not* pfUI's nameplate
 -- layout, which centres the name over the plate and puts the level outside the
--- bar's left edge.
+-- bar's left edge. Modern WoW is the exception: its level sits right of the
+-- bar, vertically centred on it (user request, 2026-12-04).
 --
 -- The options follow ShaguPlates' nameplate settings where they fit this
 -- client (diagnostics/shaguplates-index; NAMEPLATES_ROADMAP.md tracks what is
@@ -52,6 +53,7 @@
 --     from the native level fontstring when it has one, with a local difficulty
 --     helper as the fallback. No shim global is installed.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -65,13 +67,13 @@ local PLATE_LIFT = 14
 -- ---------------------------------------------------------------------------
 local defaults = {
   enabled        = true,
-  width          = 160,
+  width          = 180,
   healthHeight   = 17,
   -- Modern WoW's bar height, in art units before its `scale`; the art
   -- stretches on each axis (style.LayoutArt), so it defaults to the authored
   -- height and the slider moves it from there.
   artHealthHeight = M.modernWow.nameplate.healthHeight,
-  nameSize       = 12,
+  nameSize       = 11,
   levelSize      = 12,
   healthTextSize = 11,
   verticalOffset = 0,
@@ -79,7 +81,7 @@ local defaults = {
   showName       = true,   -- the unit's name above the bar
   showAuras      = true,   -- target debuffs at the configured plate corner
   auraPosition   = "TOPLEFT", -- TOPLEFT | TOPRIGHT | BOTTOMLEFT | BOTTOMRIGHT
-  auraGap        = 24,     -- health-bar edge to the nearest aura-icon edge
+  auraGap        = 16,     -- health-bar edge to the nearest aura-icon edge
   attachTargetCast = true,
   fadeOthers     = true,   -- dim plates that are not the current target
   otherAlpha     = 0.75,
@@ -93,7 +95,7 @@ local defaults = {
   healthFormat   = "curmax",
   healthTextPos  = "CENTER", -- LEFT | CENTER | RIGHT
   abbrevNumbers  = false,    -- 4200 -> 4.2k
-  abbrevNames    = false,    -- "Defias Pillager Captain" -> "D. P. Captain"
+  abbrevNames    = true,     -- "Defias Pillager Captain" -> "D. P. Captain"
 
   -- Health bar hidden per disposition; the name and level row stays.
   hideEnemyNpc       = false,
@@ -133,7 +135,7 @@ local defaults = {
   hideCritterHealth = true,  -- style.IsCritter
 
   -- Combo points under the target's bar, filled points only.
-  comboPoints    = true,
+  comboPoints    = false,
   comboSize      = 8,
 
   raidIcon       = true,
@@ -407,19 +409,27 @@ local function ObjectType(object)
   return nil
 end
 
-local function Clamp(value)
-  if value < 0 then return 0 end
-  if value > 1 then return 1 end
-  return value
-end
-
--- knowledge.json / core.getdifficultycolor_missing. Only used when the native
--- level fontstring has no colour to copy. Bands, colours and the
--- GetQuestGreenRange grey cut-off are kept identical to the unit frames'
+-- knowledge.json / core.getdifficultycolor_missing: the global is absent on
+-- this client, so it is used only if a later build provides it (Vanilla
+-- returns a {r, g, b} table). The native level fontstring's colour is not
+-- copied: lifting it washed orange/red out to near white. Bands, colours and
+-- the GetQuestGreenRange grey cut-off are kept identical to the unit frames'
 -- DifficultyColor (modules/unitframes.lua) so the two never disagree about the
 -- same mob; keep them in step if either is changed.
 local function DifficultyColor(level)
-  level = tonumber(level) or 0
+  level = tonumber(level)
+  -- "??" (skull) or -1: far above the player.
+  if not level or level < 0 then return 1.00, 0.10, 0.10 end
+
+  local native = U.G("GetDifficultyColor")
+  if type(native) == "function" then
+    local ok, c = pcall(native, level)
+    if ok and type(c) == "table" and type(c.r) == "number" and
+       type(c.g) == "number" and type(c.b) == "number" then
+      return c.r, c.g, c.b
+    end
+  end
+
   local playerLevel = ApiNumber("UnitLevel", "player") or 1
   local greenRange = ApiNumber("GetQuestGreenRange")
   if not greenRange or greenRange <= 0 then greenRange = 7 end
@@ -456,6 +466,12 @@ local function MuteFontString(region)
     end)
   end
   pcall(function() region:SetAlpha(0) end)
+  -- The client recolours the level text itself, which can bring its alpha
+  -- back; a zero text-colour alpha is re-applied on every refresh.
+  local r, g, b = Call(region, "GetTextColor")
+  if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+    pcall(function() region:SetTextColor(r, g, b, 0) end)
+  end
 end
 
 -- A native bar frame plus its own regions: parent_alpha_not_propagated means
@@ -483,7 +499,14 @@ local function MuteBar(bar)
   if not ok or type(regions) ~= "table" then return end
   local i
   for i = 1, table.getn(regions) do
-    if ObjectType(regions[i]) == "Texture" then MuteTexture(regions[i]) end
+    local regionType = ObjectType(regions[i])
+    if regionType == "Texture" then
+      MuteTexture(regions[i])
+    elseif regionType == "FontString" then
+      -- The bar can carry its own level text; muted the same way as the
+      -- plate's, so it stays readable through GetText but never draws.
+      MuteFontString(regions[i])
+    end
   end
 end
 
@@ -1101,6 +1124,14 @@ function style.LayoutArt(overlay, plateWidth, healthHeight)
   end
 end
 
+-- Modern WoW: the room the level takes right of the bar (gap plus a reserve for
+-- two digits and the elite "+"); 0 where the level sits above the bar.
+style.LEVEL_GAP = 4
+function style.LevelReach(overlay)
+  if not overlay.art or not overlay.level then return 0 end
+  return style.LEVEL_GAP + math.floor(cfg.levelSize * 1.8 + 0.5)
+end
+
 function style.LayoutRaidIcon(overlay)
   local icon = overlay.raidIcon
   if not icon then return end
@@ -1111,7 +1142,8 @@ function style.LayoutRaidIcon(overlay)
   if cfg.raidIconPos == "TOP" then
     icon:SetPoint("BOTTOM", overlay.health, "TOP", x, y + cfg.nameSize + 4)
   elseif cfg.raidIconPos == "RIGHT" then
-    icon:SetPoint("LEFT", overlay.health, "RIGHT", 4 + x, y)
+    icon:SetPoint("LEFT", overlay.health, "RIGHT",
+                  4 + x + style.LevelReach(overlay), y)
   else
     icon:SetPoint("RIGHT", overlay.health, "LEFT", -4 + x, y)
   end
@@ -1147,12 +1179,15 @@ function style.Layout(overlay)
   if text then
     U.SetFont(text, cfg.healthTextSize, nil, nil, nil, true)
     text:ClearAllPoints()
+    -- Modern WoW: the digits sat low inside the framed bar (user screenshot,
+    -- 2026-12-04).
+    local lift = art and 1 or 0
     if cfg.healthTextPos == "LEFT" then
-      text:SetPoint("LEFT", health, "LEFT", 3, 0)
+      text:SetPoint("LEFT", health, "LEFT", 3, lift)
     elseif cfg.healthTextPos == "RIGHT" then
-      text:SetPoint("RIGHT", health, "RIGHT", -3, 0)
+      text:SetPoint("RIGHT", health, "RIGHT", -3, lift)
     else
-      text:SetPoint("CENTER", health, "CENTER", 0, 0)
+      text:SetPoint("CENTER", health, "CENTER", 0, lift)
     end
   end
 
@@ -1402,7 +1437,9 @@ end
 function style.RefreshRaidIcon(overlay)
   local icon = overlay.raidIcon
   if not icon then return end
-  local index = cfg.raidIcon and style.RaidIndex(overlay) or nil
+  -- false, not nil, for "no mark": a redraw empties the cache, and nil would
+  -- then match it and leave a shown mark on screen.
+  local index = cfg.raidIcon and style.RaidIndex(overlay) or false
   if index == overlay.cache.raid then return end
   overlay.cache.raid = index
   if not index then
@@ -1554,7 +1591,11 @@ local function BuildOverlay(frame, parts, preview)
     inherits = "GameFontNormal",
   })
   if overlay.level then
-    overlay.level:SetPoint("BOTTOMRIGHT", health, "TOPRIGHT", 0, 2)
+    if nameplateArt then
+      overlay.level:SetPoint("LEFT", health, "RIGHT", style.LEVEL_GAP, 0)
+    else
+      overlay.level:SetPoint("BOTTOMRIGHT", health, "TOPRIGHT", 0, 2)
+    end
   end
 
   -- Under `modern-wow` the cast bar is Retail's nameplate cast bar
@@ -1900,11 +1941,14 @@ function style.RefreshPreview(preview)
     if cfg.raidIconPos == "LEFT" then
       raidLeft = math.max(0, reach - cfg.raidIconX)
     elseif cfg.raidIconPos == "RIGHT" then
-      raidRight = math.max(0, reach + cfg.raidIconX)
+      raidRight = math.max(0, reach + cfg.raidIconX + style.LevelReach(target))
     else
       raidTop = cfg.raidIconSize + cfg.nameSize + 4 + cfg.raidIconY
     end
   end
+
+  raidRight = math.max(raidRight, style.LevelReach(target))
+  local otherRight = style.LevelReach(other)
 
   local nameRow = cfg.nameSize + 4
   local targetBelow = 0
@@ -1942,7 +1986,7 @@ function style.RefreshPreview(preview)
                               M.fontSize.small + 2)
   end
 
-  local width = otherW + style.PREVIEW_GAP +
+  local width = otherW + otherRight + style.PREVIEW_GAP +
                 (raidLeft + barW + raidRight) * zoom
   local above = math.max(otherH + nameRow,
                          (barH + math.max(nameRow, raidTop, auraTop)) * zoom)
@@ -1968,7 +2012,8 @@ function style.RefreshPreview(preview)
   preview.targetHost:ClearAllPoints()
   preview.targetHost:SetPoint(
     "BOTTOM", stage, "BOTTOMLEFT",
-    otherW + style.PREVIEW_GAP + (raidLeft + barW / 2) * zoom, below)
+    otherW + otherRight + style.PREVIEW_GAP + (raidLeft + barW / 2) * zoom,
+    below)
 end
 
 -- Every render tick while a preview is on screen, through the shared driver
@@ -2246,15 +2291,13 @@ local function RefreshPlate(overlay)
     if text ~= overlay.cache.level then
       overlay.cache.level = text
       overlay.level:SetText(text)
+    end
 
-      local r, g, b2 = Call(parts.level, "GetTextColor")
-      if type(r) == "number" and type(g) == "number" and type(b2) == "number" then
-        -- UnrealPfUI lifts the stock level colour by .3 so it stays legible
-        -- against the world rather than the stock plate's dark backing.
-        r, g, b2 = Clamp(r + 0.3), Clamp(g + 0.3), Clamp(b2 + 0.3)
-      else
-        r, g, b2 = DifficultyColor(levelText)
-      end
+    -- Recoloured when the player levels too, not only when the text changes.
+    local colorKey = text .. ":" .. tostring(ApiNumber("UnitLevel", "player"))
+    if colorKey ~= overlay.cache.levelColor then
+      overlay.cache.levelColor = colorKey
+      local r, g, b2 = DifficultyColor(levelText)
       pcall(overlay.level.SetTextColor, overlay.level, r, g, b2, 1)
     end
   end
@@ -2811,5 +2854,41 @@ function NP:OnEnable()
   U.RegisterUpdate("nameplates.watch", 0, function()
     if U.PerfDisabled and U.PerfDisabled("plates") then return end
     WatchPlates()
+  end)
+end
+
+-- TEMP difficulty-colour probe (remove after reading UnrealUIDiagDB.diffColor).
+do
+  U.RegisterEvent("PLAYER_ENTERING_WORLD", function()
+    if type(UnrealUIDiagDB) ~= "table" then return end
+    local out = { marker = "dc1", at = date and date("%Y-%m-%d %H:%M:%S") or "?" }
+    out.GetDifficultyColor = type(GetDifficultyColor)
+    out.GetQuestDifficultyColor = type(GetQuestDifficultyColor)
+    out.QuestDifficultyColor = type(QuestDifficultyColor)
+    out.GetQuestGreenRange = type(GetQuestGreenRange)
+    out.IsAndroidClient = type(IsAndroidClient)
+    local pl = UnitLevel and UnitLevel("player") or 0
+    out.playerLevel = pl
+    local fns = { GetDifficultyColor = GetDifficultyColor,
+                  GetQuestDifficultyColor = GetQuestDifficultyColor }
+    local name, fn
+    for name, fn in pairs(fns) do
+      if type(fn) == "function" then
+        local d
+        for d = -10, 10, 1 do
+          local ok, a, b, c, e = pcall(fn, pl + d)
+          local s = tostring(ok) .. " " .. type(a)
+          if type(a) == "table" then
+            s = s .. " r=" .. tostring(a.r) .. " g=" .. tostring(a.g) ..
+                " b=" .. tostring(a.b) .. " font=" .. tostring(a.font)
+          else
+            s = s .. " " .. tostring(a) .. " " .. tostring(b) .. " " ..
+                tostring(c) .. " " .. tostring(e)
+          end
+          out[name .. "[" .. tostring(d) .. "]"] = s
+        end
+      end
+    end
+    UnrealUIDiagDB.diffColor = out
   end)
 end

@@ -9,10 +9,23 @@
 -- Collection is therefore capability-checked and retains the known-global
 -- fallback from the working UnrealPfUI game-menu implementation.
 
+--
+-- Mobile (user request, 2026-12-03): the menu is the Modern WoW one whatever
+-- theme the desktop profile picked, like every mobile surface outside the unit
+-- frames (mobile/theme.lua). Only the rows with a working mobile target are
+-- added: Edit Mode (user request, 2026-12-04), Unreal UI and Return to Game.
+-- The client's own settings rows stay, since the grouped settings window lists
+-- no Video / Sound / Interface / Key Bindings pages there (gamesettings.lua
+-- gs.PageAvailable), and quick binding and the micro bar's support window are
+-- not adapted there.
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
 local G = U.RegisterModule("gamemenu")
+
+-- Draws the Modern WoW faces with no Modern WoW theme selected (mobile).
+local FORCE_ART = U.mobile and true or false
 
 local MENU_WIDTH_SCALE = 0.8
 local FRAME_WIDTH = 197
@@ -94,12 +107,14 @@ local GAME_SETTINGS_ROWS = {
 }
 
 local function IsGameSettingsRow(button)
+  if U.mobile then return false end
   local name
   if button and button.GetName then pcall(function() name = button:GetName() end) end
   return name and GAME_SETTINGS_ROWS[name] or false
 end
 
 local function HideGameSettingsRows()
+  if U.mobile then return end
   local name
   for name in pairs(GAME_SETTINGS_ROWS) do
     local button = U.G(name)
@@ -227,7 +242,7 @@ local function SizeTitlePlate()
   local width = textWidth + header.textPadding
   if width < header.minWidth then width = header.minWidth end
   pcall(titlePlate.SetWidth, titlePlate, width)
-  U.ModernWowMetalFrame(titlePlate, width, header.height)
+  U.ModernWowMetalFrame(titlePlate, width, header.height, FORCE_ART)
 end
 
 local function NativeText(button)
@@ -398,6 +413,29 @@ local function OpenSupport(frame)
 end
 
 local function EnsureOwnButtons(frame)
+  -- Mobile: Edit Mode, Unreal UI and Return to Game only (see the file header).
+  if U.mobile then
+    if not editModeButton then
+      editModeButton = skin.OwnButton(frame, "UnrealUIGameMenuEditModeButton",
+        U.L("GAMEMENU_EDIT_MODE"),
+        function() OpenEditMode(frame) end)
+      RaiseAbove(editModeButton, frame, 20)
+    end
+    if not uuiButton then
+      uuiButton = skin.OwnButton(frame, "UnrealUIGameMenuButton",
+        "|cffffffffUnreal|cfff5ae0aUI|r",
+        function() OpenSettingsPanel(frame) end, true)
+      RaiseAbove(uuiButton, frame, 20)
+    end
+    if not closeButton then
+      closeButton = skin.OwnButton(frame, "UnrealUIGameMenuCloseButton",
+        U.L("GAMEMENU_RETURN"),
+        function() HideMenu(frame) end)
+      RaiseAbove(closeButton, frame, 20)
+    end
+    return
+  end
+
   if not gameSettingsButton then
     gameSettingsButton = skin.OwnButton(frame, "UnrealUIGameMenuOptionsButton",
       U.L("GAMEMENU_OPTIONS"),
@@ -483,11 +521,16 @@ local function CaptureOrder(frame, buttons)
   -- The pair seats itself above Macros; when this client shows no Macros row
   -- it falls in just above the UnrealUI block instead, so the rows exist
   -- whatever the menu contains.
+  -- Rows that were not built (mobile) are skipped, never inserted as nil.
+  local function InsertOwn(button)
+    if button then table.insert(result, button) end
+  end
+
   local function InsertEditPair()
     if editInserted then return end
-    table.insert(result, editModeButton)
-    table.insert(result, bindButton)
-    table.insert(result, supportButton)
+    InsertOwn(editModeButton)
+    InsertOwn(bindButton)
+    InsertOwn(supportButton)
     editInserted = true
   end
 
@@ -495,7 +538,7 @@ local function CaptureOrder(frame, buttons)
     local button = sorted[i]
     if IsGameSettingsRow(button) then
       if not settingsInserted then
-        table.insert(result, gameSettingsButton)
+        InsertOwn(gameSettingsButton)
         settingsInserted = true
       end
     elseif IsClosingRow(button) then
@@ -506,16 +549,16 @@ local function CaptureOrder(frame, buttons)
       table.insert(result, button)
     end
   end
-  if not settingsInserted then table.insert(result, gameSettingsButton) end
+  if not settingsInserted then InsertOwn(gameSettingsButton) end
   InsertEditPair()
-  table.insert(result, uuiButton)
+  InsertOwn(uuiButton)
 
   -- Logout and Exit Game close the menu out directly above Close (user
   -- request, 2026-09-22), keeping the order the client listed them in.
   for i = 1, table.getn(closing) do
     table.insert(result, closing[i])
   end
-  table.insert(result, closeButton)
+  InsertOwn(closeButton)
 
   -- Replaced by the UnrealUI-owned Close row above.
   if continueBtn then pcall(continueBtn.Hide, continueBtn) end
@@ -554,12 +597,128 @@ local function EndsSection(button)
   return button == gameSettingsButton or IsMacrosRow(button)
 end
 
+-- The first native row (Donation Rewards) is enabled on every layout by user
+-- request (2026-11-30): the client can show it disabled. Matched by position,
+-- as the user named it; its native name is not in the compatibility evidence.
+local function EnableDonationRow(button)
+  if not button or not button.IsEnabled or not button.Enable then return end
+  local ok, value = pcall(button.IsEnabled, button)
+  if ok and (not value or value == 0) then pcall(button.Enable, button) end
+end
+
+local function IsShownRow(button)
+  local shown = true
+  pcall(function() shown = button:IsShown() and true or false end)
+  return shown
+end
+
+-- The gap above `button`, from the row before it (unscaled).
+local function RowGap(previous, previousGroup, group)
+  if group ~= previousGroup or EndsSection(previous) then return GroupGap() end
+  return metrics.spacing
+end
+
+-- ---------------------------------------------------------------------------
+-- Mobile sizing (user request, 2026-12-03): rows big enough to tap, the menu
+-- filling the screen's height. Every row, gap and label grows by one factor
+-- worked out from the rows shown on this opening, so the menu is as tall as
+-- the screen less a margin and the title plate above it. The width grows
+-- with it up to `maxWidthScale`, so a tall screen does not make a wide menu.
+-- The window's top and bottom insets keep their units.
+-- ---------------------------------------------------------------------------
+local mobileMenu = {
+  margin = 8,        -- units kept clear above the plate and below the menu
+  plateOverhang = 13, -- title plate reach above the window's top edge
+  maxScale = 3,
+  maxWidthScale = 2,
+  maxFontScale = 1.7,
+}
+
+-- The screen's height in the menu's own units.
+function mobileMenu.ScreenHeight(frame)
+  local parent = U.G("UIParent")
+  if not parent then return nil end
+  local height, parentScale, frameScale
+  pcall(function()
+    height = parent:GetHeight()
+    parentScale = parent:GetEffectiveScale()
+    frameScale = frame:GetEffectiveScale()
+  end)
+  height, parentScale, frameScale = tonumber(height), tonumber(parentScale),
+                                    tonumber(frameScale)
+  if not height or height <= 0 then return nil end
+  if parentScale and frameScale and parentScale > 0 and frameScale > 0 then
+    height = height * parentScale / frameScale
+  end
+  return height
+end
+
+-- 1 on desktop; on mobile the factor that makes the menu fill the height.
+function mobileMenu.Scale(frame)
+  if not U.mobile then return 1 end
+
+  local rows, gaps = 0, 0
+  local previous, previousGroup
+  local i
+  for i = 1, table.getn(order) do
+    local button = order[i]
+    if IsShownRow(button) then
+      local group = ButtonGroup(button)
+      if previous then gaps = gaps + RowGap(previous, previousGroup, group) end
+      rows = rows + 1
+      previous, previousGroup = button, group
+    end
+  end
+  if rows == 0 then return 1 end
+
+  local screen = mobileMenu.ScreenHeight(frame)
+  if not screen then return 1 end
+  local target = screen - mobileMenu.plateOverhang - mobileMenu.margin * 2
+                 - metrics.top - metrics.bottom
+  local scale = target / (rows * metrics.buttonHeight + gaps)
+  if scale < 1 then scale = 1 end
+  if scale > mobileMenu.maxScale then scale = mobileMenu.maxScale end
+  return scale
+end
+
+-- Centres the menu in the space left once the plate's reach is kept clear.
+function mobileMenu.Place(frame)
+  local parent = U.G("UIParent")
+  if not parent then return end
+  pcall(frame.ClearAllPoints, frame)
+  pcall(frame.SetPoint, frame, "CENTER", parent, "CENTER", 0,
+        -mobileMenu.plateOverhang / 2)
+end
+
+-- The red face's caps keep their aspect at the new height, and the label
+-- grows with the row.
+function mobileMenu.Dress(button, height, scale)
+  local owner = button.uuiGameMenuCover or button
+  if owner.uuiModernWowAction then
+    U.ModernWowRedButtonFace(owner, height, nil, FORCE_ART)
+  end
+  local label = owner.label
+  if label then
+    local fontScale = scale
+    if fontScale > mobileMenu.maxFontScale then fontScale = mobileMenu.maxFontScale end
+    U.SetFont(label, M.fontSize.normal * fontScale)
+  end
+end
+
 local function Layout(frame)
   HideGameSettingsRows()
   order = order or CaptureOrder(frame, CollectButtons(frame))
+  EnableDonationRow(order[1])
 
   local continueBtn = U.G("GameMenuButtonContinue")
   if continueBtn then pcall(continueBtn.Hide, continueBtn) end
+
+  local scale = mobileMenu.Scale(frame)
+  local widthScale = scale
+  if widthScale > mobileMenu.maxWidthScale then widthScale = mobileMenu.maxWidthScale end
+  local buttonWidth = metrics.buttonWidth * widthScale
+  local buttonHeight = metrics.buttonHeight * scale
+  local frameWidth = metrics.frameWidth + buttonWidth - metrics.buttonWidth
 
   local previous
   local previousGroup
@@ -568,10 +727,8 @@ local function Layout(frame)
 
   for i = 1, table.getn(order) do
     local button = order[i]
-    local shown = true
-    pcall(function() shown = button:IsShown() and true or false end)
 
-    if shown then
+    if IsShownRow(button) then
       if button ~= gameSettingsButton and button ~= uuiButton and button ~= bindButton and
          button ~= editModeButton and button ~= supportButton and
          button ~= closeButton then
@@ -579,30 +736,29 @@ local function Layout(frame)
       end
 
       button:ClearAllPoints()
-      pcall(button.SetWidth, button, metrics.buttonWidth)
-      pcall(button.SetHeight, button, metrics.buttonHeight)
+      pcall(button.SetWidth, button, buttonWidth)
+      pcall(button.SetHeight, button, buttonHeight)
+      if U.mobile then mobileMenu.Dress(button, buttonHeight, scale) end
 
       local group = ButtonGroup(button)
       if previous then
-        local gap = metrics.spacing
-        if group ~= previousGroup or EndsSection(previous) then
-          gap = GroupGap()
-        end
+        local gap = RowGap(previous, previousGroup, group) * scale
         button:SetPoint("TOP", previous, "BOTTOM", 0, -gap)
         height = height + gap
       else
         button:SetPoint("TOP", frame, "TOP", 0, -metrics.top)
       end
 
-      height = height + metrics.buttonHeight
+      height = height + buttonHeight
       previous = button
       previousGroup = group
     end
   end
 
-  frame:SetWidth(metrics.frameWidth)
+  frame:SetWidth(frameWidth)
   frame:SetHeight(height + metrics.bottom)
-  skin.AfterLayout(frame, metrics.frameWidth, height + metrics.bottom)
+  if U.mobile then mobileMenu.Place(frame) end
+  skin.AfterLayout(frame, frameWidth, height + metrics.bottom)
 end
 
 local function BuildChrome(frame)
@@ -696,7 +852,7 @@ function wowMenu.StyleRow(button)
   -- As in StyleNativeButton: clear what is enumerable, and let the cover's
   -- face hide anything that is not.
   U.RefreshStockButtonArtwork(button)
-  U.ModernWowRedButtonFace(cover, token.buttonHeight)
+  U.ModernWowRedButtonFace(cover, token.buttonHeight, nil, FORCE_ART)
 
   local enabled = true
   if button.IsEnabled then
@@ -704,29 +860,32 @@ function wowMenu.StyleRow(button)
     if ok then enabled = value and value ~= 0 end
   end
   cover.enabled = enabled
-  -- The first native row (Donation Rewards) draws the atlas's grey face by
-  -- user request (2026-09-13). Matched by position, as the user named it; its
-  -- native name is not in the compatibility evidence.
-  cover.grey = order ~= nil and order[1] == button
-  U.ModernWowSetRedButtonGrey(cover, cover.grey)
+  -- Every row, Donation Rewards included, wears the red face on desktop and
+  -- mobile (user request, 2026-12-03; it drew the grey cell since 2026-09-13).
+  U.ModernWowSetRedButtonGrey(cover, false)
   U.ModernWowSetRedButtonDisabled(cover, not enabled)
   if cover.label then
     cover.label:SetText(NativeText(button))
     wowMenu.ColorLabel(cover, false)
   end
+  -- The row's own caption can be wider than the face and show past its ends
+  -- (mobile screenshot, 2026-12-03: "Touch Controls Tutorial", "Donation
+  -- Rewards"); the cover's label replaces it. Re-hidden on every pass, as
+  -- the client can restore it.
+  local caption
+  if button.GetFontString then
+    pcall(function() caption = button:GetFontString() end)
+  end
+  if caption and caption.Hide then pcall(caption.Hide, caption) end
   cover:Show()
 end
 
--- The grey cell has no hover variant, so a grey row shows hover as a warm
--- gold label; red rows keep their neutral label and hover through the face.
+-- Rows keep their neutral label and hover through the face; a disabled row
+-- dims it.
 function wowMenu.ColorLabel(cover, hovered)
   if not cover.label then return end
   local color = M.color.text
-  if not cover.enabled then
-    color = M.color.textDim
-  elseif cover.grey and hovered then
-    color = M.modernWow.gameMenu.titleColor
-  end
+  if not cover.enabled then color = M.color.textDim end
   pcall(cover.label.SetTextColor, cover.label, M.Unpack(color))
 end
 
@@ -742,7 +901,7 @@ function wowMenu.OwnButton(frame, name, text, onClick, gold)
 
   button.label = wowMenu.Label(button)
   if button.label then button.label:SetText(text) end
-  U.ModernWowRedButtonFace(button, token.buttonHeight, gold)
+  U.ModernWowRedButtonFace(button, token.buttonHeight, gold, FORCE_ART)
 
   button:SetScript("OnEnter", function()
     U.ModernWowPaintRedButton(button, true)
@@ -789,7 +948,7 @@ end
 -- is anchored to it and may not report that size yet.
 function wowMenu.AfterLayout(frame, width, height)
   wowMenu.ClearNativeBackdrop(frame)
-  if chrome then U.ModernWowMetalFrame(chrome, width, height) end
+  if chrome then U.ModernWowMetalFrame(chrome, width, height, FORCE_ART) end
   SizeTitlePlate()
 end
 
@@ -1359,6 +1518,7 @@ function classicMenu.Layout()
   classicMenu.Measure(frame, rows)
   classicMenu.order = classicMenu.order or classicMenu.CaptureOrder(frame)
   local order = classicMenu.order
+  if order[1] and not classicMenu.IsOwn(order[1]) then EnableDonationRow(order[1]) end
   local rowGap = classicMenu.rowGap
 
   -- One break between any two groups, as on the Modern menu: the client's own
@@ -1571,7 +1731,10 @@ function G:OnEnable()
   if not frame then return end
 
   -- Modern WoW is the `modern` menu with its own skin (wowMenu above).
-  local modernWow = U.GetActiveThemeStyle() == "modern-wow" and wowMenu.Select()
+  -- Mobile always takes it (see the file header), or keeps the client's menu.
+  local modernWow = (U.mobile or U.GetActiveThemeStyle() == "modern-wow") and
+                    wowMenu.Select()
+  if U.mobile and not modernWow then return end
 
   if modernWow or not U.ThemeStyleUsesNativeChrome() then
     U.PostHookScript(frame, "OnShow", OnMenuShow)

@@ -74,6 +74,7 @@
 --     again when the page is handed back. Every control on these panels is a
 --     child frame, so that walk cannot reach anything interactive.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -343,6 +344,9 @@ gs.PAGES = {
 -- A settings category with nothing registered under it is not listed.
 function gs.PageAvailable(page)
   if not page then return false end
+  -- Mobile: only the addon categories; the client's own Video / Sound /
+  -- Interface / Key Bindings panels are not adapted there yet.
+  if U.mobile and not page.settings then return false end
   if page.settingsScope and page.settingsScope ~= "unrealui" then
     return type(U.HasIntegratedSettingsScope) == "function" and
            U.HasIntegratedSettingsScope(page.settingsScope) and true or false
@@ -1750,6 +1754,9 @@ end
 -- face (gs.DressButton).
 function gs.BuildEditModeButton()
   if gs.editModeButton or not gs.panel then return end
+  -- Mobile too: the unit frame movers and their edit-mode panels
+  -- (modules/unitframeconfig.lua) run there; placements are kept apart from
+  -- desktop ones (core/config.lua PositionKey).
   local height = M.foreverWow.panel.buttonHeight
   local button = U.CreateButton(gs.panel, {
     name = "UnrealUIGameSettingsEditMode",
@@ -4908,19 +4915,157 @@ function gs.BuildInnerPlate(panel)
   return plate
 end
 
+-- Mobile client: the window fills the screen (user request, 2026-12-03). Its
+-- authored height is stretched to the screen's, so every row, control and
+-- label grows by one factor for touch, and the width becomes whatever the
+-- screen holds at that scale; the plate's squeezed fields take the extra
+-- (gs.BuildInnerPlate) and the page box grows with them. The rim's proud
+-- corners (gameSettingsFrame.offset) are kept on screen. Category rows get a
+-- taller pitch for touch; their state plates keep their authored height.
+-- Measured once, at Build: every box below is sized from gs.WIDTH/HEIGHT.
+gs.MOBILE_ROW_HEIGHT = 28
+
+function gs.FitMobileScreen()
+  local frame = M.modernWow.gameSettingsFrame
+  local proud = frame and frame.offset or
+                { left = 0, right = 0, top = 0, bottom = 0 }
+  local left = math.max(0, -proud.left)
+  local right = math.max(0, proud.right)
+  local top = math.max(0, proud.top)
+  local bottom = math.max(0, -proud.bottom)
+  local screenW, screenH = U.UILayoutWidth(), U.UILayoutHeight()
+  local scale = screenH / (gs.HEIGHT + top + bottom)
+  if scale <= 0 then return end
+  gs.mobileScale = scale
+  gs.mobileInset = { left = left, top = top }
+  gs.WIDTH = math.max(gs.WIDTH, screenW / scale - left - right)
+  gs.ROW_HEIGHT = gs.MOBILE_ROW_HEIGHT
+end
+
+-- Mobile: a touch on the open window never reaches anything behind it (user
+-- request, 2026-12-03). The window sits at FULLSCREEN_DIALOG, as the other
+-- fullscreen mobile windows do: at HIGH the client's own HUD buttons drew
+-- over and took touches (mobile/questjournalclient.lua), and the Quick Menu
+-- and HUD editors sit at DIALOG / FULLSCREEN. The blocker covers the whole
+-- screen -- the panel leaves a strip for the rim's proud corners -- and
+-- swallows clicks and the wheel; it is the panel's lowest child, so every
+-- control of the window stays above it. Popups the pages open (confirm,
+-- colour picker) are lifted to TOOLTIP on mobile (core/widgets.lua).
+gs.MOBILE_STRATA = "FULLSCREEN_DIALOG"
+
+function gs.BuildMobileBlocker()
+  local blocker = CreateFrame("Frame", "UnrealUIGameSettingsBlocker", gs.panel)
+  if not blocker then return end
+  pcall(blocker.SetAllPoints, blocker, UIParent)
+  pcall(blocker.SetFrameLevel, blocker, gs.Number(gs.panel, "GetFrameLevel") or 0)
+  pcall(blocker.EnableMouse, blocker, true)
+  pcall(blocker.EnableMouseWheel, blocker, true)
+  blocker:SetScript("OnMouseDown", function() end)
+  blocker:SetScript("OnMouseUp", function() end)
+  blocker:SetScript("OnMouseWheel", function() end)
+  -- Shown exactly while the window is, so it also drives the finger drag.
+  blocker:SetScript("OnUpdate", function() gs.MobileDrag() end)
+  blocker:SetScript("OnShow", function() gs.touch = nil end)
+  gs.panel.blocker = blocker
+end
+
+-- Mobile: a finger drags the category list or the page (user request,
+-- 2026-12-03). There is no wheel, and a moving touch sends no mouse event to
+-- any frame: only GetCursorPosition follows the finger
+-- (.claude-shared/mobile-client.md "Touch input"). So the cursor is polled
+-- every frame while the window is open, as mobile/quickmicrobar.lua does: a
+-- move after a pause starts a touch over whichever box it lands in, and the
+-- moves after it scroll that box with the finger. A tap is a single jump and
+-- scrolls nothing; a moving touch clicks nothing, so a drag that starts on a
+-- checkbox does not toggle it.
+gs.MOBILE_TOUCH_GAP = 0.15   -- seconds without a move that end a touch
+
+-- Whether a cursor position (screen pixels) is over `frame`.
+function gs.TouchInside(frame, x, y)
+  if not frame then return false end
+  local scale = gs.Number(frame, "GetEffectiveScale")
+  local left, right = gs.Number(frame, "GetLeft"), gs.Number(frame, "GetRight")
+  local top, bottom = gs.Number(frame, "GetTop"), gs.Number(frame, "GetBottom")
+  if not (scale and left and right and top and bottom) then return false end
+  return x >= left * scale and x <= right * scale and
+         y >= bottom * scale and y <= top * scale
+end
+
+-- The list scrolls by whole items (gs.RenderList's offset); finger travel is
+-- added up and spent one row pitch at a time.
+function gs.ScrollListBy(rows)
+  local maximum = gs.sidebarMaximum or 0
+  local offset = math.max(0, math.min(maximum, (gs.sidebarOffset or 0) + rows))
+  if offset == gs.sidebarOffset then return end
+  gs.sidebarOffset = offset
+  gs.RenderList()
+end
+
+function gs.MobileDrag()
+  local ok, x, y = pcall(GetCursorPosition)
+  if not ok or not tonumber(x) or not tonumber(y) then return end
+  local touch = gs.touch
+  if not touch then
+    gs.touch = { x = x, y = y }
+    return
+  end
+  if math.abs(x - touch.x) <= 1 and math.abs(y - touch.y) <= 1 then return end
+
+  local now = GetTime()
+  if not touch.movedAt or now - touch.movedAt >= gs.MOBILE_TOUCH_GAP then
+    -- A new touch: where it lands decides what it scrolls.
+    touch.target, touch.rows = nil, 0
+    if gs.TouchInside(gs.sidebar, x, y) then
+      touch.target = "list"
+    elseif gs.TouchInside(gs.host, x, y) then
+      touch.target = "page"
+    end
+  elseif touch.target == "page" then
+    local scale = gs.Number(gs.host, "GetEffectiveScale") or 1
+    if type(U.ScrollIntegratedSettingsBy) == "function" then
+      U.ScrollIntegratedSettingsBy((y - touch.y) / scale)
+    end
+  elseif touch.target == "list" then
+    local scale = gs.Number(gs.sidebar, "GetEffectiveScale") or 1
+    touch.rows = touch.rows +
+                 (y - touch.y) / scale / (gs.ROW_HEIGHT + gs.ROW_GAP)
+    local whole = touch.rows >= 0 and math.floor(touch.rows) or
+                  math.ceil(touch.rows)
+    if whole ~= 0 then
+      touch.rows = touch.rows - whole
+      gs.ScrollListBy(whole)
+    end
+  end
+  touch.movedAt = now
+  touch.x, touch.y = x, y
+end
+
 function gs.Build()
   local panel = M.foreverWow.panel
+  if U.mobile then gs.FitMobileScreen() end
 
   -- A bare frame: every surface on it is Forever art, so there is no flat
   -- backdrop to create and then paint over.
   gs.panel = CreateFrame("Frame", "UnrealUIGameSettings", UIParent)
   gs.panel:SetWidth(gs.WIDTH)
   gs.panel:SetHeight(gs.HEIGHT)
-  gs.panel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+  if gs.mobileScale then
+    -- Offsets are in the panel's own (scaled) units, as the inset is.
+    pcall(gs.panel.SetScale, gs.panel, gs.mobileScale)
+    gs.panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT",
+                      gs.mobileInset.left, -gs.mobileInset.top)
+  else
+    gs.panel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+  end
   pcall(gs.panel.EnableMouse, gs.panel, true)
-  pcall(gs.panel.SetFrameStrata, gs.panel, "HIGH")
-  U.MakeWindowDraggable("gamesettings", gs.panel,
-                        { headerHeight = gs.HEADER_HEIGHT })
+  pcall(gs.panel.SetFrameStrata, gs.panel,
+        gs.mobileScale and gs.MOBILE_STRATA or "HIGH")
+  if gs.mobileScale then gs.BuildMobileBlocker() end
+  -- Fullscreen on mobile: nothing to drag.
+  if not gs.mobileScale then
+    U.MakeWindowDraggable("gamesettings", gs.panel,
+                          { headerHeight = gs.HEADER_HEIGHT })
+  end
 
   gs.BuildBackground(gs.panel)
   gs.BuildInnerPlate(gs.panel)
@@ -5140,6 +5285,12 @@ gs.SCALE_WATCH_INTERVAL = 0.2
 gs.SCALE_WATCH_ID = "gamesettings.screenscale"
 
 function gs.ApplyScreenScale()
+  -- Mobile: the fullscreen scale is relative to UIParent (gs.FitMobileScreen).
+  if gs.mobileScale then
+    pcall(gs.panel.SetScale, gs.panel, gs.mobileScale)
+    gs.parentScale = gs.Number(UIParent, "GetEffectiveScale")
+    return
+  end
   pcall(gs.panel.SetScale, gs.panel, 1)
   local parent = gs.Number(gs.panel, "GetEffectiveScale")
   local scale = 1
@@ -5328,6 +5479,8 @@ function gs.HookShow()
 end
 
 function G:OnEnable()
+  -- Mobile: the Escape menu rows keep their native panels (see PageAvailable).
+  if U.mobile then return end
   gs.HookMenu()
   gs.HookShow()
 end

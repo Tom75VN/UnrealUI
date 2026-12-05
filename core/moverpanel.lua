@@ -18,6 +18,7 @@
 -- for every bar). The frame is then built once and retargeted on each show,
 -- which is why Refresh is handed the id that is being shown.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -71,6 +72,11 @@ local SCALE_ONLY = {
 }
 
 function U.MoverPanelPad() return PAD end
+
+-- Names the tab ("layout", "text", "auras", "hots") the controls a builder
+-- creates next go under in the mobile editor, which records them
+-- (mobile/editmode.lua). The desktop panel has no tabs.
+function U.MoverPanelSection() end
 
 -- Edit mode's housing under every theme: the diamond-metal frame in place of the flat backdrop. Recomputed on each show,
 -- since a panel's height depends on the mover it is shown for.
@@ -420,6 +426,13 @@ function U.ShowMoverPanel(id, anchor)
     return false
   end
 
+  -- Mobile draws the same spec in its own panel (mobile/editmode.lua).
+  if U.MobileEditor then
+    active.id, active.spec, active.anchor = id, spec, anchor
+    U.MobileEditor.ShowFrame(id, anchor, spec ~= SCALE_ONLY and spec or nil)
+    return true
+  end
+
   -- Another element's panel is on screen: take it down before this one goes up,
   -- since two specs may be two frames.
   if active.spec and active.spec ~= spec then SetSpecShown(active.spec, false) end
@@ -454,6 +467,7 @@ function U.CloseMoverPanel()
 end
 
 function U.HideMoverPanel()
+  if U.MobileEditor then U.MobileEditor.HideFrame() end
   if active.spec then SetSpecShown(active.spec, false) end
   active.id, active.spec, active.anchor = nil, nil, nil
   active.pin, active.frozen = nil, false
@@ -466,6 +480,10 @@ function U.PlaceMoverPanel()
   -- An explicit placement request means the mover itself was dropped. Release
   -- any size-preview pin so the panel follows the element to its new home.
   active.frozen = false
+  if U.MobileEditor then
+    U.MobileEditor.Redock()
+    return true
+  end
   return Place()
 end
 
@@ -488,6 +506,10 @@ end
 -- settings, so whichever one wrote a value tells the other to re-read it.
 function U.RefreshMoverPanel(id)
   if not active.spec or (id ~= nil and id ~= active.id) then return false end
+  if U.MobileEditor then
+    U.MobileEditor.Refresh()
+    return true
+  end
   if active.spec.scaleSlider and Scalable(active.id) then
     active.spec.scaleSlider.SetValue(U.GetMoverScale(active.id))
   end

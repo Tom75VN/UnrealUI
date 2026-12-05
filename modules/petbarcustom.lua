@@ -10,6 +10,7 @@
 -- Geometry follows the archived bar. Cooldowns use the current shared radial
 -- wipe; cooldown.model_swipe_not_rendered rules out the old Model template.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local frame, cfg

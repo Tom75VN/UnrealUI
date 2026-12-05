@@ -31,6 +31,7 @@
 -- recoloured the same way modules/gossip.lua's NPC dialog text is; nothing
 -- in that section is a text input either.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local ML = U.RegisterModule("mail")

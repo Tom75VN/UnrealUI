@@ -20,6 +20,7 @@
 -- statement about the container API), so nothing is called directly and no
 -- result is trusted.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local FAV = U.RegisterModule("bagfavorites")
 

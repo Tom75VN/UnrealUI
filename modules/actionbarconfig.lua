@@ -11,6 +11,7 @@
 -- U.GetActionBarSetting / U.SetActionBarSetting in modules/actionbar.lua, which
 -- clamps it, stores it and re-applies the bar immediately.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

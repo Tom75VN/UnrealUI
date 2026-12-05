@@ -4,6 +4,7 @@
 -- The artwork and its show/hide lifecycle remain client-owned; only its
 -- placement is attached to an addon-owned frame.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 
 local DF = U.RegisterModule("durabilityframe")

@@ -13,6 +13,7 @@
 -- The load path still validates defensively, because a corrupted or
 -- hand-edited saved file must not be able to break the addon's bootstrap.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local CONFIG_VERSION = 10
@@ -56,6 +57,9 @@ local defaults = {
   -- A number, not a string: knowledge.json / config.savedvariables_backslash
   -- _corruption means only numbers and booleans are safe to persist here.
   suppressLevel = 4,
+  -- Diagnostic only, set by /uui perf login: profile the next load once
+  -- (modules/performance.lua), cleared as soon as that load reads it.
+  perfLoginProfile = false,
   -- Diagnostic coverage ceiling for 3D unit-frame portraits under every theme;
   -- /uui portrait3d keeps the in-between steps for a crash bisect
   -- (knowledge.json / unitframes.portrait_model_crash):
@@ -82,6 +86,56 @@ local defaults = {
   locked    = true,     -- mover mode state; see core/mover.lua
   positions = {},       -- mover id -> { point, relativePoint, x, y }
   modules   = {},       -- module name -> { enabled = true }
+}
+
+-- The mobile client's starting HUD: the author's own phone layout, profile
+-- "Totom - Emberveil" (read from the emulator, 2026-12-04). A position stands in wherever the profile holds no
+-- mobile one (U.GetPosition), so Reset returns to it; the pinned form keeps it
+-- against the same screen edges on any phone. A setting is written once per
+-- profile, only over nothing or the stock value, never over a player's choice.
+-- Mover ids; target and party are not here, they sit beside the player frame
+-- (mobile/unitframes.lua).
+local mobileHud = {
+  positions = {
+    ["unitframes.player"] = { point = "TOPLEFT", relativePoint = "TOPLEFT",
+      x = 14, y = -22, pinned = true },
+    ["unitframes.pet"] = { point = "BOTTOMLEFT", relativePoint = "BOTTOM",
+      x = -263.71, y = 66, pinned = true },
+    ["unitframes.targettarget"] = { point = "BOTTOMLEFT",
+      relativePoint = "TOP", x = -240.71, y = -86, pinned = true },
+    ["castbar.player"] = { point = "CENTER", relativePoint = "BOTTOM",
+      x = 0, y = 215.82, pinned = true },
+    ["castbar.target"] = { point = "CENTER", relativePoint = "TOP",
+      x = -442, y = -163.82, pinned = true },
+    ["castbar.pet"] = { point = "TOPRIGHT", relativePoint = "BOTTOM",
+      x = -184, y = 97, pinned = true },
+    ["swingbar"] = { point = "CENTER", relativePoint = "BOTTOM",
+      x = 0, y = 116, pinned = true },
+    -- Edit Mode's side panel (core/mover.lua, core/windowdrag.lua).
+    ["window.mover.edit"] = { point = "TOPLEFT", relativePoint = "RIGHT",
+      x = -359.96, y = 188.91, pinned = true },
+  },
+  -- Places that stand in for the ones above under Modern WoW only (same phone
+  -- layout, read from the emulator, 2026-12-04).
+  modernWowPositions = {
+    ["unitframes.targettarget"] = { point = "BOTTOMLEFT",
+      relativePoint = "TOP", x = -140, y = -236, pinned = true },
+  },
+  -- module, key, stock value, mobile value
+  settings = {
+    { "nameplates", "width", 160, 180 },
+    { "nameplates", "nameSize", 12, 11 },
+    { "nameplates", "auraGap", 24, 16 },
+    { "nameplates", "abbrevNames", false, true },
+    { "nameplates", "comboPoints", true, false },
+    { "mover", "gridSize", 100, 20 },
+    { "auras", "playerEnabled", true, false },
+    { "auras", "playerBuffEnabled", true, false },
+    { "unitframes", "healthTextSize", 0, 16 },
+    { "unitframes", "powerTextSize", 0, 16 },
+    { "unitframes", "powerTextLeft", "default", "number" },
+    { "unitframes", "powerTextRight", "default", "percent" },
+  },
 }
 
 -- Profiles live account-wide so any character can select them. Only the
@@ -184,6 +238,7 @@ local function SanitizePositions(positions)
         relativePoint = pos.relativePoint or pos.point,
         x = pos.x,
         y = pos.y,
+        pinned = pos.pinned and true or nil,
       }
     else
       U.Debug("dropped invalid stored position: " .. tostring(id))
@@ -331,7 +386,24 @@ end
 -- here rather than relying on the unit-frame module's own default, which a
 -- reset profile already gets.
 local function ApplyNewProfileThemeDefaults(profile)
+  -- A new profile clears the mobile HUD's Quick Menu buttons once too
+  -- (U.MobileQuickHudPending); the copied one's mark must not count.
+  if type(profile.modules.mobileHud) == "table" then
+    profile.modules.mobileHud.quickCleared = nil
+  end
+  -- Classic WoW on mobile: a new profile starts with player and target where
+  -- the game puts them, level with each other (user request 2026-12-04), not
+  -- on the copied profile's own places.
+  if profile.themeStyle == "classic-wow" and type(profile.positions) == "table" then
+    profile.positions[U.MOBILE_POSITION_PREFIX .. "unitframes.player"] = nil
+    profile.positions[U.MOBILE_POSITION_PREFIX .. "unitframes.target"] = nil
+  end
   if profile.themeStyle ~= "modern-wow" then return end
+  -- Likewise on mobile, target of target starts on the theme's own default
+  -- place, not on the copied one (user request 2026-12-04).
+  if type(profile.positions) == "table" then
+    profile.positions[U.MOBILE_POSITION_PREFIX .. "unitframes.targettarget"] = nil
+  end
   if type(profile.modules.unitframes) ~= "table" then
     profile.modules.unitframes = {}
   end
@@ -374,6 +446,27 @@ local function SortedProfileNames(exclude)
   return names
 end
 
+local function SeedMobileHud(db)
+  if not U.mobile then return end
+  if type(db.modules.mobileHud) ~= "table" then db.modules.mobileHud = {} end
+  if db.modules.mobileHud.seeded then return end
+
+  local i
+  for i = 1, table.getn(mobileHud.settings) do
+    local entry = mobileHud.settings[i]
+    local module, key = entry[1], entry[2]
+    if type(db.modules[module]) ~= "table" then db.modules[module] = {} end
+    local value = db.modules[module][key]
+    if value == nil or value == entry[3] then db.modules[module][key] = entry[4] end
+  end
+  -- Without this mark core/mover.lua takes the grid size for one from the old
+  -- stepped grid and resets it.
+  if db.modules.mover.gridMagnetic ~= true then
+    db.modules.mover.gridSize, db.modules.mover.gridMagnetic = 20, true
+  end
+  db.modules.mobileHud.seeded = true
+end
+
 local function SetActiveProfile(name)
   if type(profiles) ~= "table" or not IsSafeProfileName(name) or
      type(profiles[name]) ~= "table" then
@@ -384,6 +477,7 @@ local function SetActiveProfile(name)
     assignments[characterKey] = name
   end
   U.profileDB = UnrealUIProfileDB
+  SeedMobileHud(profiles[name])
   U.db = profiles[name]
   return true
 end
@@ -495,6 +589,25 @@ end
 -- ---------------------------------------------------------------------------
 -- Shared profiles
 -- ---------------------------------------------------------------------------
+
+-- Mobile: nothing from the Quick Menu starts on the HUD; mobile/quickhud.lua
+-- clears it once. Every profile that exists then is done with it, so only a new
+-- or reset one clears again.
+function U.MobileQuickHudPending()
+  if not U.mobile or not U.db then return false end
+  local hud = U.db.modules.mobileHud
+  return not (type(hud) == "table" and hud.quickCleared)
+end
+
+function U.SetMobileQuickHudCleared()
+  local name, profile
+  for name, profile in pairs(profiles or {}) do
+    if type(profile.modules.mobileHud) ~= "table" then
+      profile.modules.mobileHud = {}
+    end
+    profile.modules.mobileHud.quickCleared = true
+  end
+end
 
 function U.GetCurrentProfileName()
   return U.profileDB and U.profileDB.active or ""
@@ -615,7 +728,19 @@ end
 --
 -- Positions are always relative to UIParent, so nothing here has to persist a
 -- frame reference or a generated frame name.
+--
+-- The mobile client keeps its own placements under a "mobile." prefix: a
+-- desktop position, made for a desktop screen and HUD, must not move a mobile
+-- frame, and a mobile one must not move the desktop frame (the profile is
+-- shared, mobile/theme.lua). Mover ids never start with that prefix.
 -- ---------------------------------------------------------------------------
+U.MOBILE_POSITION_PREFIX = "mobile."
+
+local function PositionKey(id)
+  if U.mobile then return U.MOBILE_POSITION_PREFIX .. id end
+  return id
+end
+
 function U.SavePosition(id, point, relativePoint, x, y)
   if not U.db or not IsSafeString(id) then return false end
 
@@ -631,16 +756,67 @@ function U.SavePosition(id, point, relativePoint, x, y)
     return false
   end
 
-  U.db.positions[id] = pos
+  U.db.positions[PositionKey(id)] = pos
   return true
 end
 
-function U.GetPosition(id)
-  if not U.db or type(id) ~= "string" then return nil end
-  return U.db.positions[id]
+-- Stores a position already expressed against its screen reference
+-- (U.PinStoredPosition, core/screenguard.lua). Kept to hundredths: an offset
+-- from the screen's centre or far edge is rarely whole, and rounding it would
+-- move the frame off the grid line it was dropped on.
+function U.SavePinnedPosition(id, point, relativePoint, x, y)
+  if not U.db or not IsSafeString(id) then return false end
+  local pos = {
+    point = point,
+    relativePoint = relativePoint,
+    x = U.Round((tonumber(x) or 0) * 100) / 100,
+    y = U.Round((tonumber(y) or 0) * 100) / 100,
+    pinned = true,
+  }
+  if not IsValidPosition(pos) then return false end
+  U.db.positions[PositionKey(id)] = pos
+  return true
 end
 
+-- On mobile an unmoved mover answers with the starting HUD's place, if any.
+function U.GetPosition(id)
+  if not U.db or type(id) ~= "string" then return nil end
+  local position = U.db.positions[PositionKey(id)]
+  -- Classic WoW's own player frame stays where the client puts it, level with
+  -- the target. A saved copy of the starting HUD's place (profiles made from
+  -- the author's layout carry one) counts as unmoved: it stood the player
+  -- higher than the target (user screenshots 2026-12-04).
+  if U.mobile and id == "unitframes.player" and U.UnitFrameUsesClientArt and
+     U.UnitFrameUsesClientArt("player") then
+    local hud = mobileHud.positions[id]
+    if position == nil or
+       (position.point == hud.point and
+        position.relativePoint == hud.relativePoint and
+        math.abs((tonumber(position.x) or 0) - hud.x) < 0.01 and
+        math.abs((tonumber(position.y) or 0) - hud.y) < 0.01) then
+      return nil
+    end
+  end
+  if position == nil and U.mobile then
+    if U.db.themeStyle == "modern-wow" and mobileHud.modernWowPositions[id] then
+      return mobileHud.modernWowPositions[id]
+    end
+    return mobileHud.positions[id]
+  end
+  return position
+end
+
+-- Each client clears only its own placements.
 function U.ClearAllPositions()
   if not U.db then return end
-  U.db.positions = {}
+  local prefix = U.MOBILE_POSITION_PREFIX
+  local kept = {}
+  local id, pos
+  for id, pos in pairs(U.db.positions) do
+    local mobileKey = string.sub(id, 1, string.len(prefix)) == prefix
+    if (U.mobile and not mobileKey) or (not U.mobile and mobileKey) then
+      kept[id] = pos
+    end
+  end
+  U.db.positions = kept
 end

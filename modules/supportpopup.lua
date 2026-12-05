@@ -10,7 +10,12 @@
 -- under `modern-wow` the metal housing and the game settings 128RedButton
 -- face (U.StyleGameSettingsWidgets); under the other themes the flat panel
 -- and buttons. Nothing is built for a dismissed popup.
+--
+-- On the mobile client the text renders larger and wraps further, so the popup
+-- is wider and taller and stacks its two buttons (same sizes in unrealMap and
+-- unrealQuest).
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -25,7 +30,22 @@ local support = {
   buttonBottom = 16,
   thanksGap = 6,
   title = "|cffffffffUnreal |cfff5ae0aUI|r",
+  mobile = {
+    width = 420,
+    height = 230,
+    textTop = 58,
+    textWidth = 372,
+    buttonWidth = 300,
+    buttonGap = 8,
+  },
 }
+
+-- IsAndroidClient is the only mobile build check the client documents.
+function support.IsMobile()
+  if type(IsAndroidClient) ~= "function" then return false end
+  local ok, mobile = pcall(IsAndroidClient)
+  return ok and mobile and mobile ~= 0 and true or false
+end
 
 -- Side by side with the other Unreal addons' like popups (unrealQuest,
 -- unrealMap all show theirs a few seconds after login, centred). Shared
@@ -100,7 +120,8 @@ end
 function support.Label(frame, template, text)
   local ok, label = pcall(frame.CreateFontString, frame, nil, "OVERLAY", template)
   if not ok or not label then return nil end
-  pcall(label.SetWidth, label, support.textWidth)
+  pcall(label.SetWidth, label, support.IsMobile() and
+        support.mobile.textWidth or support.textWidth)
   pcall(label.SetJustifyH, label, "CENTER")
   pcall(label.SetText, label, text)
   return label
@@ -125,7 +146,9 @@ end
 
 function support.Build()
   local modernWow = support.ModernWow()
-  local width, height = support.width, support.height
+  local mobile = support.IsMobile() and support.mobile
+  local width = mobile and mobile.width or support.width
+  local height = mobile and mobile.height or support.height
 
   local frame = U.CreatePanel(UIParent, {
     name = "UnrealUISupportPopup",
@@ -159,7 +182,8 @@ function support.Build()
       if previous then
         pcall(line.SetPoint, line, "TOP", previous, "BOTTOM", 0, -lines[i][2])
       else
-        pcall(line.SetPoint, line, "TOP", frame, "TOP", 0, -46)
+        pcall(line.SetPoint, line, "TOP", frame, "TOP", 0,
+              mobile and -mobile.textTop or -46)
       end
       table.insert(parts, line)
       previous = line
@@ -169,10 +193,12 @@ function support.Build()
   -- Two answers side by side, the shared popup pair geometry
   -- (M.modernWow.corpsePopupButton). Left: already liked, never shown again
   -- on any profile. Right: closed for now, shown again at the next login.
+  -- On mobile they are stacked, "already liked" on top.
   local pair = M.modernWow and M.modernWow.corpsePopupButton
   local sideInset = pair and pair.sideInset or 18
   local pairGap = pair and pair.pairGap or 19
-  local buttonWidth = (width - 2 * sideInset - pairGap) / 2
+  local buttonWidth = mobile and mobile.buttonWidth or
+                      (width - 2 * sideInset - pairGap) / 2
 
   local function Close()
     local j
@@ -187,7 +213,12 @@ function support.Build()
     width = buttonWidth,
     height = support.buttonHeight,
   })
-  liked:SetPoint("BOTTOMRIGHT", frame, "BOTTOM", -pairGap / 2, support.buttonBottom)
+  if mobile then
+    liked:SetPoint("BOTTOM", frame, "BOTTOM", 0,
+                   support.buttonBottom + support.buttonHeight + mobile.buttonGap)
+  else
+    liked:SetPoint("BOTTOMRIGHT", frame, "BOTTOM", -pairGap / 2, support.buttonBottom)
+  end
 
   local later = U.CreateButton(frame, {
     name = "UnrealUISupportPopupLater",
@@ -195,7 +226,11 @@ function support.Build()
     width = buttonWidth,
     height = support.buttonHeight,
   })
-  later:SetPoint("BOTTOMLEFT", frame, "BOTTOM", pairGap / 2, support.buttonBottom)
+  if mobile then
+    later:SetPoint("BOTTOM", frame, "BOTTOM", 0, support.buttonBottom)
+  else
+    later:SetPoint("BOTTOMLEFT", frame, "BOTTOM", pairGap / 2, support.buttonBottom)
+  end
   table.insert(parts, liked)
   table.insert(parts, later)
 

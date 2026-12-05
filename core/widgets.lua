@@ -30,6 +30,7 @@
 --     back its parts in `uuiParts` so the caller can show and hide each region
 --     explicitly instead of relying on the container.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -1527,8 +1528,9 @@ local function EnsureColorDialog()
     width = DIALOG_WIDTH,
     height = 366,
   })
-  -- Above the settings panel, which sits at HIGH (modules/settings.lua).
-  pcall(dialog.SetFrameStrata, dialog, "DIALOG")
+  -- Above the settings panel, which sits at HIGH (modules/settings.lua);
+  -- on mobile it is fullscreen at FULLSCREEN_DIALOG (gamesettings.lua).
+  pcall(dialog.SetFrameStrata, dialog, U.mobile and "TOOLTIP" or "DIALOG")
   pcall(dialog.EnableMouse, dialog, true)
   dialog:Hide()
 
@@ -1959,8 +1961,9 @@ function U.CreateColorPicker(parent, options)
   end
 
   -- Closes over `control`/`options`, never `this`
-  -- (scripts.handler_arguments_direct).
-  swatch:SetScript("OnClick", function()
+  -- (scripts.handler_arguments_direct). Also opened without its swatch by
+  -- U.OpenColorPicker.
+  control.Open = function()
     -- Whatever the dialog was previously editing is finished first, so its
     -- callbacks can never outlive the control that installed them.
     U.CloseColorPicker(false)
@@ -2029,10 +2032,37 @@ function U.CreateColorPicker(parent, options)
     d:ClearAllPoints()
     d:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     d:Show()
-  end)
+  end
+  swatch:SetScript("OnClick", function() control.Open() end)
 
   control.SetValue(options.value)
   return control
+end
+
+-- Opens the colour dialog for a caller that draws its own swatch (the mobile
+-- settings window, mobile/settingsunitframes.lua). spec: { value = {r,g,b,a},
+-- text, hasOpacity, onChange(color) }. One hidden picker control is reused,
+-- its options table refilled, so repeated opens create no frames.
+local sharedPicker
+
+function U.OpenColorPicker(spec)
+  if type(spec) ~= "table" then return false end
+  if not sharedPicker then
+    local holder = CreateFrame("Frame", nil, UIParent)
+    holder:Hide()
+    local options = {}
+    sharedPicker = { options = options,
+                     control = U.CreateColorPicker(holder, options) }
+  end
+  -- A dialog still open finishes on its own callback before this one is set.
+  U.CloseColorPicker(false)
+  local options, control = sharedPicker.options, sharedPicker.control
+  options.text = spec.text
+  options.onChange = spec.onChange
+  control.hasOpacity = spec.hasOpacity and true or false
+  control.SetValue(spec.value)
+  control.Open()
+  return true
 end
 
 -- ---------------------------------------------------------------------------
@@ -3560,7 +3590,8 @@ local function BuildConfirmDialog(suffix)
     height = 100,
   })
   dialog:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
-  pcall(dialog.SetFrameStrata, dialog, "DIALOG")
+  -- Mobile: above the fullscreen windows at FULLSCREEN_DIALOG.
+  pcall(dialog.SetFrameStrata, dialog, U.mobile and "TOOLTIP" or "DIALOG")
   pcall(dialog.EnableMouse, dialog, true)
 
   dialog.text = U.CreateLabel(dialog, {
@@ -3678,6 +3709,9 @@ local function BuildConfirmDialogEdit()
     return nil
   end
   U.SetBackdropShown(dialog, false)
+  if type(U.EditModeScale) == "function" then
+    U.EditModeScale(dialog, token.width, token.height)
+  end
   if dialog.text then
     U.SetStockFont(dialog.text, M.fontSize.normal, M.color.text)
   end

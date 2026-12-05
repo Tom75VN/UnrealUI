@@ -30,6 +30,7 @@
 -- scanner tooltip -- GameTooltip:SetPlayerBuff (documented) first, the
 -- measured SetUnitBuff("player", n) read second.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

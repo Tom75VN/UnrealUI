@@ -23,7 +23,11 @@
 --
 -- Names are unique per realm, but a player and a creature can share one;
 -- callers decide whether the name on their frame is a player.
+--
+-- Runs on mobile too: mobile/nameplateparts.lua reads it for class colours
+-- and guild names (user request 2026-12-03).
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local P = U.RegisterModule("playercache")

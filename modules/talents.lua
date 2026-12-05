@@ -21,6 +21,7 @@
 -- fail the window may already be partly rebuilt, so the failure is reported
 -- rather than papered over with a second attempt.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local TL = U.RegisterModule("talents")
 

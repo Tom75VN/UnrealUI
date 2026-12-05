@@ -37,7 +37,8 @@
 -- ever needs this, add its class names as extra keys in the tables below; do
 -- not reorder the checks.
 
-local U = UnrealUI
+if not (UnrealUI or UnrealUIMobile) then return end -- shared with mobile/bags.lua
+local U = UnrealUIMobile or UnrealUI
 
 -- One table instead of a top-level local per member, per the local-budget rule
 -- in .claude/rules/unreal-ui.md.

@@ -5,6 +5,7 @@
 -- OffhandHasWeapon always returns false. Neither identifies an offhand weapon.
 -- See knowledge.json / combat.weapon_slots_and_ranged_handoff.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local W = { nextScan = 0, api = {}, actionNames = {} }
 local getItemInfo = U.G("GetItemInfo")

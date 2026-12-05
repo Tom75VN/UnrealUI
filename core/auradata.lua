@@ -109,6 +109,7 @@
 -- file that overruns it fails to load in silence. The 900-plus entries below
 -- are one table on one local, which is the table form that rule prescribes.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 -- Seconds, keyed by the aura name the tooltip scanner reads off line 1.

@@ -36,6 +36,7 @@
 -- boolean, read once per driver tick and once per dispatched event.
 -- ---------------------------------------------------------------------------
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 
 -- Frames captured after a marked event. An event can be dispatched either
@@ -2356,6 +2357,16 @@ function U.PerfCommand(rest)
       U.Print("  |cffff5555you are not in a group|r - this run measures " ..
               "nothing until you are")
     end
+    return
+  end
+
+  if argument == "login" then
+    if type(U.ArmLoginProfile) ~= "function" or not U.ArmLoginProfile() then
+      U.Print("perf login: unavailable (config or debug library missing)")
+      return
+    end
+    U.Print("perf login: armed - |cffffff00/reload|r, wait for the " ..
+            "\"profile saved\" line (~30s), then |cffffff00/reload|r again")
     return
   end
 

@@ -16,6 +16,7 @@
 -- the `interaction` entries are registered here; Friends, Spellbook, Talents
 -- and Quest Log are themed surfaces whose own modules own their drag handles.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local WM = U.RegisterModule("windowmove")
 

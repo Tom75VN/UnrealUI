@@ -9,6 +9,7 @@
 -- (knowledge.json / scripts.onupdate_elapsed_only_via_arg1,
 -- BEHAVIOR_VERIFIED).
 
+if not UnrealUI then return end
 local U = UnrealUI
 local M = U.media
 local fx = {

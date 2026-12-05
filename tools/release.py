@@ -144,6 +144,37 @@ def project_versions():
     }
 
 
+# Temporary code that must be gone before a version ships: (from version,
+# file, text in it or None for "file exists", what to do).
+RETIRED = (
+    ("0.15.0", "core/gamepadnotice.lua", None,
+     "delete the gamepad 'coming soon' notice (.claude/reference/gamepad.md section 13)"),
+    ("0.15.0", "unrealUI.toc", "gamepadnotice.lua",
+     "remove core\\gamepadnotice.lua from the .toc"),
+    ("0.15.0", "locales/enUS.lua", "GAMEPAD_NOTICE", "remove the GAMEPAD_NOTICE strings"),
+    ("0.15.0", "locales/frFR.lua", "GAMEPAD_NOTICE", "remove the GAMEPAD_NOTICE strings"),
+    ("0.15.0", "locales/ruRU.lua", "GAMEPAD_NOTICE", "remove the GAMEPAD_NOTICE strings"),
+    ("0.15.0", "locales/zhCN.lua", "GAMEPAD_NOTICE", "remove the GAMEPAD_NOTICE strings"),
+)
+
+
+def _version_key(version):
+    return tuple(int(part) for part in version.split("."))
+
+
+def retired_errors(version):
+    errors = []
+    for since, name, text, action in RETIRED:
+        if _version_key(version) < _version_key(since):
+            continue
+        path = ROOT / name
+        if not path.exists():
+            continue
+        if text is None or text in path.read_bytes().decode("utf-8"):
+            errors.append("%s: %s before releasing %s" % (name, action, version))
+    return errors
+
+
 def load(release=None):
     text = CHANGELOG.read_bytes().decode("utf-8")
     unreleased, entries, errors = parse(text)
@@ -161,6 +192,7 @@ def load(release=None):
         items, _ = _validate_body(unreleased, UNRELEASED, 1, True)
         if items:
             errors.append("[Unreleased] still contains changes; run release.py prepare first")
+    errors.extend(retired_errors(current))
     return text, current, unreleased, entries, errors
 
 
@@ -203,6 +235,9 @@ def prepare(part):
         raise SystemExit("CHANGELOG.md:\n  " + "\n  ".join(errors))
     text, new_version = prepared(text, version, unreleased, part,
                                  datetime.date.today().isoformat())
+    errors = retired_errors(new_version)
+    if errors:
+        raise SystemExit("Not ready:\n  " + "\n  ".join(errors))
     CHANGELOG.write_bytes(text.encode("utf-8"))
     _replace_once(TOC, r"^## Version: \S+(?=\r?$)", "## Version: " + new_version)
     _replace_once(INIT, r'^U\.version\s*=\s*"[^"]+"(?=\r?$)',

@@ -58,6 +58,7 @@
 --     UnrealPfUI/modules/actionbar.lua:84,90 names the same frame/prefix
 --     (WORKING_SOURCE).
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

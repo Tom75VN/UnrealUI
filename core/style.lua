@@ -4,6 +4,7 @@
 -- pfUI modern is the visual baseline -- near-black panels, one thin dark
 -- outline, flat bar fills -- but none of pfUI's structure is reproduced here.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

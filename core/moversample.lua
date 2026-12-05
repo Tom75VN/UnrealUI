@@ -29,6 +29,7 @@
 -- mover family from core/media.lua rather than the ordinary panel tokens --
 -- a sample is edit-mode chrome, and must not read as the real element.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

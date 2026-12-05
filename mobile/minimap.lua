@@ -1,0 +1,869 @@
+-- unrealUI :: mobile/minimap.lua
+--
+-- Mobile client: square minimap under a zone name bar that opens / closes it
+-- (user requests 2026-12-01: a square shows the most map for the corner it
+-- takes; the bar replaced a round button beside the map).
+-- The map surface stays native. Its round mask is swapped for the modern-wow
+-- square one through Minimap:SetMaskTexture, the one mask API on mobile, and
+-- the ring art for a plain gold frame. A failed mask keeps the native round
+-- map untouched. Art: tools/make_mobile_minimap_bar.py.
+-- What was found is kept in UnrealUIDiagDB.mobileMinimap.
+
+if not UnrealUIMobile then return end
+
+local M = UnrealUIMobile
+local round = M.roundButtons
+
+local mm = {}
+M.minimap = mm
+
+local ART = "Interface\\AddOns\\unrealUI\\media\\Textures\\modern-wow\\minimap\\"
+mm.maskPath = ART .. "square-mask"
+mm.framePath = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\minimap-gold-frame"
+mm.frameOffset = 0.02  -- the frame's outer edge past the map / map width
+mm.zoomGap = 4         -- units between the frame and the zoom buttons
+mm.zoomShare = 0.65    -- zoom button side / native side
+-- Corner place, as shares of the framed map's width. No right margin: the map
+-- touches the screen's right side (user request 2026-12-02); the rim buttons
+-- are in the Quick Menu now.
+mm.screenRight = 0
+mm.rightGap = 4    -- UIParent units kept between the map's frame and the screen's right side
+mm.screenTop = 0.01
+
+-- Zone bar, as shares of the framed map's width.
+mm.barPath = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\minimap-bar-"
+mm.barHeight = 0.2
+mm.barEdge = 3 / 64    -- the art's transparent margin / its height; art tool EDGE
+mm.barTouch = 0.08     -- extra touch height above the bar
+mm.barCap = 40 / 256   -- a cap's share of the texture; CAP in the art tool
+mm.barCapAspect = 40 / 64
+mm.barFont = 0.105
+mm.barFontMin = 0.75   -- smallest share of barFont, then the bar grows left
+mm.barPad = 0.1        -- each end of the text's space
+mm.barArrow = 0.1
+
+-- The native round ring and its decorations. Each is hidden only if present.
+mm.ringRegions = {
+  "MinimapBorder", "MinimapBorderTop", "MinimapCompassTexture",
+}
+
+local function Global(name)
+  if getglobal then return getglobal(name) end
+  if _G then return _G[name] end
+  return nil
+end
+
+local function Scale(frame)
+  local ok, scale = pcall(frame.GetEffectiveScale, frame)
+  scale = ok and tonumber(scale) or 1
+  if scale <= 0 then scale = 1 end
+  return scale
+end
+
+local function Shown(obj)
+  local ok, v = pcall(obj.IsShown, obj)
+  return ok and v and true or false
+end
+
+-- Per character.
+local function Saved()
+  if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
+  if type(UnrealUIMobileDB.minimap) ~= "table" then UnrealUIMobileDB.minimap = {} end
+  return UnrealUIMobileDB.minimap
+end
+
+-- ---------------------------------------------------------------------------
+-- Diagnostics: the native minimap's children and regions, once per login.
+-- ---------------------------------------------------------------------------
+local function Describe(obj)
+  local d = {}
+  local ok, v = pcall(obj.GetName, obj)
+  d.name = ok and v or nil
+  ok, v = pcall(obj.GetObjectType, obj)
+  d.type = ok and v or nil
+  ok, v = pcall(obj.IsShown, obj)
+  d.shown = ok and v and true or false
+  ok, v = pcall(obj.GetWidth, obj)
+  d.w = ok and tonumber(v) and math.floor(v * 10 + 0.5) / 10 or nil
+  ok, v = pcall(obj.GetHeight, obj)
+  d.h = ok and tonumber(v) and math.floor(v * 10 + 0.5) / 10 or nil
+  if type(obj.GetTexture) == "function" then
+    ok, v = pcall(obj.GetTexture, obj)
+    d.texture = ok and v or nil
+  end
+  if type(obj.GetPoint) == "function" then
+    local p, rel, rp, x, y
+    ok, p, rel, rp, x, y = pcall(obj.GetPoint, obj, 1)
+    if ok and p then
+      local relName
+      if rel then
+        local okName, n = pcall(rel.GetName, rel)
+        relName = okName and n or "?"
+      end
+      d.point = p .. " " .. tostring(relName) .. " " .. tostring(rp) .. " " ..
+        tostring(x and math.floor(x * 10 + 0.5) / 10) .. " " ..
+        tostring(y and math.floor(y * 10 + 0.5) / 10)
+    end
+  end
+  return d
+end
+
+local function Scan(frame)
+  local out = { self = Describe(frame), children = {}, regions = {} }
+  local list = { pcall(frame.GetChildren, frame) }
+  local i
+  if list[1] then
+    for i = 2, table.getn(list) do
+      table.insert(out.children, Describe(list[i]))
+    end
+  end
+  list = { pcall(frame.GetRegions, frame) }
+  if list[1] then
+    for i = 2, table.getn(list) do
+      table.insert(out.regions, Describe(list[i]))
+    end
+  end
+  return out
+end
+
+function mm.Diagnose()
+  local log = { time = GetTime() }
+  local names = { "MinimapCluster", "Minimap", "MinimapBackdrop" }
+  local i
+  for i = 1, table.getn(names) do
+    local f = Global(names[i])
+    if f then log[names[i]] = Scan(f) end
+  end
+  log.mask = mm.maskOk
+  if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
+  UnrealUIDiagDB.mobileMinimap = log
+end
+
+-- ---------------------------------------------------------------------------
+-- Square shape
+-- ---------------------------------------------------------------------------
+local function HideRegion(name)
+  local r = Global(name)
+  if not r then return end
+  pcall(r.SetAlpha, r, 0)
+  pcall(r.Hide, r)
+end
+
+function mm.Square()
+  local minimap = Global("Minimap")
+  if not minimap or type(minimap.SetMaskTexture) ~= "function" then return false end
+  if not pcall(minimap.SetMaskTexture, minimap, mm.maskPath) then return false end
+
+  local i
+  for i = 1, table.getn(mm.ringRegions) do HideRegion(mm.ringRegions[i]) end
+
+  if not mm.frame then
+    mm.frame = minimap:CreateTexture(nil, "ARTWORK")
+    mm.frame:SetTexture(mm.framePath)
+  end
+  local width = tonumber(minimap:GetWidth()) or 140
+  local o = width * mm.frameOffset
+  mm.frame:ClearAllPoints()
+  mm.frame:SetPoint("TOPLEFT", minimap, "TOPLEFT", -o, o)
+  mm.frame:SetPoint("BOTTOMRIGHT", minimap, "BOTTOMRIGHT", o, -o)
+  mm.frame:Show()
+  mm.edge = o
+  return true
+end
+
+local function Shrink(button)
+  mm.zoomSize = mm.zoomSize or {}
+  local size = mm.zoomSize[button]
+  if not size then
+    local okW, w = pcall(button.GetWidth, button)
+    local okH, h = pcall(button.GetHeight, button)
+    w, h = okW and tonumber(w), okH and tonumber(h)
+    if not w or not h or w <= 0 or h <= 0 then return end
+    size = { w, h }
+    mm.zoomSize[button] = size
+  end
+  pcall(button.SetWidth, button, size[1] * mm.zoomShare)
+  pcall(button.SetHeight, button, size[2] * mm.zoomShare)
+end
+
+-- Zoom buttons under the square, "-" at the bottom-left and "+" at the
+-- bottom-right (apart, for touch), smaller than native (user request 2026-12-01/02).
+function mm.PlaceZoom()
+  local minimap = Global("Minimap")
+  local zoomIn, zoomOut = Global("MinimapZoomIn"), Global("MinimapZoomOut")
+  if not minimap then return end
+  local below = (mm.edge or 0) + mm.zoomGap
+  if zoomIn then Shrink(zoomIn) end
+  if zoomOut then Shrink(zoomOut) end
+  if zoomIn then
+    pcall(zoomIn.ClearAllPoints, zoomIn)
+    pcall(zoomIn.SetPoint, zoomIn, "TOPRIGHT", minimap, "BOTTOMRIGHT", 0, -below)
+  end
+  if zoomOut then
+    pcall(zoomOut.ClearAllPoints, zoomOut)
+    pcall(zoomOut.SetPoint, zoomOut, "TOPLEFT", minimap, "BOTTOMLEFT", 0, -below)
+  end
+end
+
+-- Modern WoW's + / - art (the desktop Modern WoW minimap's files), on the
+-- native buttons' own state textures.
+mm.zoomArt = {
+  MinimapZoomIn = { "ZoomIn32", "ZoomIn32-over", "ZoomIn32-push", "ZoomIn32-disabled" },
+  MinimapZoomOut = { "ZoomOut32", "ZoomOut32-over", "ZoomOut32-push", "ZoomOut32-disabled" },
+}
+local ZOOM_SETTERS = { "SetNormalTexture", "SetHighlightTexture",
+  "SetPushedTexture", "SetDisabledTexture" }
+
+function mm.StyleZoom()
+  local name, files
+  for name, files in pairs(mm.zoomArt) do
+    local button = Global(name)
+    if button then
+      local i
+      for i = 1, table.getn(ZOOM_SETTERS) do
+        local setter = button[ZOOM_SETTERS[i]]
+        if type(setter) == "function" then pcall(setter, button, ART .. files[i]) end
+      end
+    end
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Rim icons: every round button around the map (the client's and other
+-- addons') draws its icon inside the gold MiniMap-TrackingBorder ring (frame
+-- scan 2026-12-01). That ring is hidden and the icon set on the HUD buttons'
+-- dark disc under their small ring, as the open / close button. Owners never
+-- learn of it: their frames, scripts and placement are left alone.
+-- ---------------------------------------------------------------------------
+mm.rimNames = {
+  "MiniMapTrackingFrame", "MiniMapMailFrame", "MiniMapBattlefieldFrame",
+  "MiniMapMeetingStoneFrame", "LFTMinimapButton", "OOBR_Minimap",
+  "unrealMapMinimapButton", "UnrealQuestMinimapButton",
+}
+mm.rimRing = 0.95   -- ring side / button side (the native ring's drawn size)
+mm.rimIcon = 0.78   -- icon side / disc side: its corners tuck under the ring
+mm.rimStyled = {}
+
+local function TextureOf(region)
+  local ok, path = pcall(region.GetTexture, region)
+  if ok and type(path) == "string" then return path end
+  ok, path = pcall(region.GetName, region)
+  if ok and type(path) == "string" then return path end
+  return ""
+end
+
+local function IsRing(path)
+  return string.find(string.lower(path), "trackingborder", 1, true) ~= nil
+end
+
+local function IsHighlight(path)
+  return string.find(string.lower(path), "highlight", 1, true) ~= nil
+end
+
+-- The dark backing disc (UI-Minimap-Background) is larger than some icons
+-- (OOBR_Minimap): never take it for the picture.
+local function IsBacking(path)
+  return string.find(string.lower(path), "background", 1, true) ~= nil
+end
+
+-- The ring and the icon among a button's texture regions.
+local function RimParts(button)
+  local list = { pcall(button.GetRegions, button) }
+  if not list[1] then return nil end
+  local ring, icon, iconArea
+  local i
+  for i = 2, table.getn(list) do
+    local r = list[i]
+    local okType, kind = pcall(r.GetObjectType, r)
+    if okType and kind == "Texture" then
+      local path = TextureOf(r)
+      if IsRing(path) then
+        ring = r
+      elseif not IsHighlight(path) and not IsBacking(path) then
+        local w = tonumber(r:GetWidth()) or 0
+        if not iconArea or w > iconArea then icon, iconArea = r, w end
+      end
+    end
+  end
+  return ring, icon
+end
+
+function mm.StyleRimButton(button)
+  local ring, icon = RimParts(button)
+  if not ring then return false end
+  local size = tonumber(button:GetWidth()) or 0
+  if size <= 0 then return false end
+  local S = size * mm.rimRing
+  local disc = S * (round and round.ringDisc or 0.875)
+  local st = {
+    ring = ring,
+    bed = button:CreateTexture(nil, "BACKGROUND"),
+    rim = button:CreateTexture(nil, "OVERLAY"),
+  }
+  st.bed:SetTexture("Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\hud-menu-disc")
+  st.bed:SetWidth(disc)
+  st.bed:SetHeight(disc)
+  st.bed:SetPoint("CENTER", button, "CENTER", 0, 0)
+  st.rim:SetTexture(round and round.ringPath or
+    "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\small-spell-ring")
+  st.rim:SetWidth(S)
+  st.rim:SetHeight(S)
+  st.rim:SetPoint("CENTER", button, "CENTER", 0, 0)
+  if icon then
+    st.icon = icon -- quickminimap.lua shows the same picture
+    pcall(icon.SetDrawLayer, icon, "ARTWORK")
+    pcall(icon.ClearAllPoints, icon)
+    pcall(icon.SetPoint, icon, "CENTER", button, "CENTER", 0, 0)
+    pcall(icon.SetWidth, icon, disc * mm.rimIcon)
+    pcall(icon.SetHeight, icon, disc * mm.rimIcon)
+  end
+  mm.rimStyled[button] = st
+  return true
+end
+
+-- Ticked: buttons appear late, and owners may show their ring again.
+function mm.StyleRim()
+  local i
+  for i = 1, table.getn(mm.rimNames) do
+    local button = Global(mm.rimNames[i])
+    if button and not mm.rimStyled[button] then pcall(mm.StyleRimButton, button) end
+  end
+  local button, st
+  for button, st in pairs(mm.rimStyled) do
+    if Shown(st.ring) then
+      pcall(st.ring.SetAlpha, st.ring, 0)
+      pcall(st.ring.Hide, st.ring)
+    end
+  end
+end
+
+-- The day / night dial is one ringed picture with no plain icon to keep; the
+-- desktop Modern WoW minimap drops it too.
+function mm.HideClock()
+  local clock = Global("GameTimeFrame")
+  if clock and Shown(clock) then
+    pcall(clock.EnableMouse, clock, false)
+    pcall(clock.Hide, clock)
+  end
+end
+
+-- ---------------------------------------------------------------------------
+-- Open / close
+-- ---------------------------------------------------------------------------
+function mm.Target()
+  return Global("MinimapCluster") or Global("Minimap")
+end
+
+function mm.IsOpen()
+  return not Saved().hidden
+end
+
+-- MinimapCluster:Hide() reports hidden but its children keep drawing on this
+-- client (emulator 2026-12-01), so each shown frame and region under it is
+-- hidden itself, plus UIParent frames anchored to the map (rim buttons other
+-- addons park there). Only what this file hid is shown again.
+mm.closed = {}
+mm.closedSet = {}
+
+local function Collect(frame, out, depth)
+  table.insert(out, frame)
+  local list = { pcall(frame.GetRegions, frame) }
+  local i
+  if list[1] then
+    for i = 2, table.getn(list) do table.insert(out, list[i]) end
+  end
+  if depth >= 4 then return end
+  list = { pcall(frame.GetChildren, frame) }
+  if list[1] then
+    for i = 2, table.getn(list) do Collect(list[i], out, depth + 1) end
+  end
+end
+
+-- A frame's rect in screen pixels (rect getters are in its own units).
+local function ScreenRect(f)
+  local okL, l = pcall(f.GetLeft, f)
+  local okR, r = pcall(f.GetRight, f)
+  local okT, t = pcall(f.GetTop, f)
+  local okB, b = pcall(f.GetBottom, f)
+  if not (okL and okR and okT and okB and l and r and t and b) then return nil end
+  local s = Scale(f)
+  return l * s, r * s, t * s, b * s
+end
+
+-- The map in the screen's top right corner, its zone bar above it. The whole
+-- cluster moves, so whatever hangs on it or on the map follows.
+function mm.PlaceMap()
+  local cluster, minimap = Global("MinimapCluster"), Global("Minimap")
+  if not cluster or not minimap then return end
+  local _, cr, ct = ScreenRect(cluster)
+  local ml, mr, mt = ScreenRect(minimap)
+  if not cr or not mr then return end
+  local ms, cs = Scale(minimap), Scale(cluster)
+  local edge = (mm.edge or 0) * ms
+  local W = mr - ml + 2 * edge
+  local right = W * mm.screenRight + edge + mm.rightGap * Scale(UIParent)
+  local top = W * (mm.screenTop + mm.barHeight * (1 - 2 * mm.barEdge)) + edge
+  -- The map's inset in the cluster does not change as the cluster moves.
+  local x = (cr - mr - right) / cs
+  local y = (ct - mt - top) / cs
+  local ok, point, rel, relPoint, px, py = pcall(cluster.GetPoint, cluster, 1)
+  if ok and point == "TOPRIGHT" and rel == UIParent and relPoint == "TOPRIGHT"
+    and px and py and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5 then
+    return
+  end
+  pcall(cluster.ClearAllPoints, cluster)
+  pcall(cluster.SetPoint, cluster, "TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+end
+
+-- The native buff / debuff row ends right beside the map: its stock anchor
+-- leaves room for the larger native cluster (user request 2026-12-04). Desktop
+-- modules\buffframe.lua is off on mobile.
+mm.buffFrames = { BuffFrame = true, TemporaryEnchantFrame = true }
+mm.buffGap = 10  -- UIParent units between the row and the map or its bar
+
+-- Its icons are 15% smaller than native (user request 2026-12-04).
+mm.auraShare = 0.85
+mm.auraSizes = {}  -- region name -> its native { w, h }, read before any write
+
+-- Dimensions rather than SetScale, which a Button does not honour here. Each
+-- button's icon and border are sized with it.
+function mm.ShrinkAura(button)
+  local parts = { button, button .. "Icon", button .. "Border" }
+  local i
+  for i = 1, 3 do
+    local name = parts[i]
+    local obj = Global(name)
+    if obj and not mm.auraSizes[name] then
+      local okW, w = pcall(obj.GetWidth, obj)
+      local okH, h = pcall(obj.GetHeight, obj)
+      w, h = okW and tonumber(w), okH and tonumber(h)
+      if w and h and w > 0 and h > 0 then mm.auraSizes[name] = { w, h } end
+    end
+  end
+  for i = 1, 3 do
+    local obj, size = Global(parts[i]), mm.auraSizes[parts[i]]
+    if obj and size then
+      local ok, w = pcall(obj.GetWidth, obj)
+      local want = size[1] * mm.auraShare
+      if ok and w and math.abs(w - want) > 0.1 then
+        pcall(obj.SetWidth, obj, want)
+        pcall(obj.SetHeight, obj, size[2] * mm.auraShare)
+      end
+    end
+  end
+end
+
+function mm.ShrinkAuras()
+  local i
+  for i = 0, 23 do mm.ShrinkAura("BuffButton" .. i) end
+  for i = 1, 2 do mm.ShrinkAura("TempEnchant" .. i) end
+end
+
+-- Placed from rects, so both containers move by one shift and keep the gap the
+-- client put between them. One anchored to the other is left to follow it.
+function mm.PlaceBuffs()
+  local minimap = Global("Minimap")
+  if not minimap or not mm.button then return end
+  local left = ScreenRect(minimap)
+  if not left then return end
+  left = left - (mm.edge or 0) * Scale(minimap)
+  local barLeft = ScreenRect(mm.button) -- a long zone name grows the bar
+  if barLeft and barLeft < left then left = barLeft end
+
+  local found, right = {}, nil
+  local name
+  for name in pairs(mm.buffFrames) do
+    local f = Global(name)
+    if f then
+      local _, r, t = ScreenRect(f)
+      if r then
+        local ok, _, rel = pcall(f.GetPoint, f, 1)
+        local okName, relName = false, nil
+        if ok and rel then okName, relName = pcall(rel.GetName, rel) end
+        table.insert(found, { frame = f, right = r, top = t,
+          follows = okName and mm.buffFrames[relName] })
+        if not right or r > right then right = r end
+      end
+    end
+  end
+  local _, uiRight, uiTop = ScreenRect(UIParent)
+  if not right or not uiRight then return end
+  local shift = left - mm.buffGap * Scale(UIParent) - right
+  if math.abs(shift) < 1 then return end
+
+  local i
+  for i = 1, table.getn(found) do
+    local e = found[i]
+    if not e.follows then
+      local s = Scale(e.frame)
+      pcall(e.frame.ClearAllPoints, e.frame)
+      pcall(e.frame.SetPoint, e.frame, "TOPRIGHT", UIParent, "TOPRIGHT",
+        (e.right + shift - uiRight) / s, (e.top - uiTop) / s)
+    end
+  end
+end
+
+-- Beside the map now, so the close scan below must not take the row for rim
+-- buttons.
+local function IsAura(f)
+  local ok, name = pcall(f.GetName, f)
+  if not ok or type(name) ~= "string" then return false end
+  return mm.buffFrames[name] or string.find(name, "^BuffButton") ~= nil
+    or string.find(name, "^TempEnchant") ~= nil
+    -- The durability figure's anchor (durability.lua), wherever it is moved.
+    or name == "UnrealUIMobileDurabilityAnchor"
+end
+
+-- UIParent's direct children that are rim buttons: anchored to the map, or
+-- small and centred on the map's area (another addon's button may anchor
+-- elsewhere). Once per close.
+mm.rimMax = 80    -- largest rim button side, UIParent units
+
+-- By name too: a walked frame may come back in another wrapper.
+local function IsBar(f)
+  if f == mm.button then return true end
+  local ok, name = pcall(f.GetName, f)
+  return ok and name == "UnrealUIMobileMinimapToggle"
+end
+
+function mm.AnchoredOutside(out)
+  local roots = {}
+  local names = { "MinimapCluster", "Minimap", "MinimapBackdrop" }
+  local i
+  for i = 1, table.getn(names) do
+    local f = Global(names[i])
+    if f then roots[f] = true end
+  end
+  local minimap = Global("Minimap")
+  local ml, mr, mt, mb
+  if minimap then ml, mr, mt, mb = ScreenRect(minimap) end
+  local ui = Scale(UIParent)
+  local pad = mm.rimMax * ui * 0.5 + (mm.edge or 0) * (minimap and Scale(minimap) or 1)
+  local list = { pcall(UIParent.GetChildren, UIParent) }
+  if not list[1] then return end
+  for i = 2, table.getn(list) do
+    local f = list[i]
+    -- Not the full screen chat's close X (chat.lua), which sits over the map.
+    local named, name = pcall(f.GetName, f)
+    local chatOwn = named and type(name) == "string"
+      and string.find(name, "^UnrealUIMobileChat")
+    if not chatOwn and not IsBar(f) and not IsAura(f) and Shown(f) then
+      local ok, _, rel = pcall(f.GetPoint, f, 1)
+      local take = ok and rel and roots[rel]
+      if not take and ml then
+        local l, r, t, b = ScreenRect(f)
+        if l and r - l <= mm.rimMax * ui and t - b <= mm.rimMax * ui then
+          local cx, cy = (l + r) / 2, (t + b) / 2
+          take = cx >= ml - pad and cx <= mr + pad and cy <= mt + pad and cy >= mb - pad
+        end
+      end
+      if take then Collect(f, out, 1) end
+    end
+  end
+end
+
+function mm.HideAll(scanOutside)
+  local cluster = mm.Target()
+  if not cluster then return end
+  local list = {}
+  Collect(cluster, list, 0)
+  if scanOutside then mm.AnchoredOutside(list) end
+  local i
+  for i = 1, table.getn(mm.closed) do table.insert(list, mm.closed[i]) end
+  for i = 1, table.getn(list) do
+    local obj = list[i]
+    if obj ~= mm.button and Shown(obj) then
+      pcall(obj.Hide, obj)
+      if not mm.closedSet[obj] then
+        mm.closedSet[obj] = true
+        table.insert(mm.closed, obj)
+      end
+    end
+  end
+end
+
+function mm.ShowAll()
+  local i
+  for i = 1, table.getn(mm.closed) do
+    local obj = mm.closed[i]
+    pcall(obj.Show, obj)
+  end
+  mm.closed = {}
+  mm.closedSet = {}
+  -- The ring art stays off on the square map.
+  if mm.maskOk then
+    for i = 1, table.getn(mm.ringRegions) do HideRegion(mm.ringRegions[i]) end
+  end
+  mm.HideNativeZone()
+  -- Addon buttons stay in the Quick Menu (quickminimap.lua).
+  local icons = M.quickActions and M.quickActions.mapIcons
+  if icons then pcall(icons.HideAddons) end
+end
+
+function mm.Apply(changed)
+  -- Also closed under the full screen chat (chat.lua), without saving that.
+  local open = mm.IsOpen() and not (M.chat and M.chat.full)
+  if open then
+    if changed or table.getn(mm.closed) > 0 then mm.ShowAll() end
+  else
+    -- Re-checked every tick: the client re-shows some of its own frames.
+    -- Other addons' rim buttons may appear late: rescan every 5 ticks.
+    mm.scanTick = (mm.scanTick or 0) + 1
+    mm.HideAll(changed or mm.scanTick >= 5)
+    if changed or mm.scanTick >= 5 then mm.scanTick = 0 end
+  end
+  if mm.button then mm.ShowState(open) end
+end
+
+function mm.Toggle()
+  local saved = Saved()
+  saved.hidden = not saved.hidden or nil
+  mm.Apply(true)
+end
+
+-- The bar shows the zone name itself.
+function mm.HideNativeZone()
+  if not mm.button then return end
+  HideRegion("MinimapZoneText")
+  local zone = Global("MinimapZoneTextButton")
+  if zone and Shown(zone) then
+    pcall(zone.EnableMouse, zone, false)
+    pcall(zone.Hide, zone)
+  end
+end
+
+function mm.BuildButton()
+  local b = CreateFrame("Button", "UnrealUIMobileMinimapToggle", UIParent)
+  b:SetFrameStrata("MEDIUM")
+  b:EnableMouse(true)
+  -- Left cap, middle, right cap of one picture.
+  b.slices = {}
+  local i
+  for i = 1, 3 do b.slices[i] = b:CreateTexture(nil, "BACKGROUND") end
+  b.arrow = b:CreateTexture(nil, "ARTWORK")
+  b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  b.text:SetTextColor(1, 0.82, 0)
+  pcall(b.text.SetShadowColor, b.text, 0, 0, 0, 1)
+  pcall(b.text.SetShadowOffset, b.text, 1, -1)
+  b:SetScript("OnClick", function() mm.Toggle() end)
+  mm.button = b
+  return b
+end
+
+function mm.ShowState(open)
+  local b = mm.button
+  if b.open == open then return end
+  b.open = open
+  local path = mm.barPath .. (open and "open" or "closed")
+  local cap = mm.barCap
+  local i
+  for i = 1, 3 do b.slices[i]:SetTexture(path) end
+  b.slices[1]:SetTexCoord(0, cap, 0, 1)
+  b.slices[2]:SetTexCoord(cap, 1 - cap, 0, 1)
+  b.slices[3]:SetTexCoord(1 - cap, 1, 0, 1)
+  -- The arrow says what a tap does: up closes, down opens.
+  b.arrow:SetTexture(mm.barPath .. (open and "arrow-up" or "arrow-down"))
+end
+
+-- FontString:SetFont can draw larger than a font object at the same number,
+-- so the factor is measured once.
+function mm.FontRecord()
+  if mm.fontRecord then return mm.fontRecord end
+  local record = { path = "Fonts\\FRIZQT__.TTF", factor = 1 }
+  local text = mm.button.text
+  pcall(function()
+    text:SetText("The Crossroads")
+    local path, base = text:GetFont()
+    base = tonumber(base)
+    if type(path) == "string" and string.find(string.lower(path), "fonts[\\/]") then
+      record.path = path
+    end
+    if not base or base <= 0 then return end
+    local before = tonumber(text:GetStringWidth()) or 0
+    text:SetFont(record.path, base * 2)
+    local after = tonumber(text:GetStringWidth()) or 0
+    if before > 0 and after > before * 1.05 then
+      record.factor = (before * 2) / after
+    end
+  end)
+  mm.fontRecord = record
+  return record
+end
+
+function mm.ZoneName()
+  local ok, zone
+  if type(GetMinimapZoneText) == "function" then
+    ok, zone = pcall(GetMinimapZoneText)
+    if ok and type(zone) == "string" and zone ~= "" then return zone end
+  end
+  if type(GetZoneText) == "function" then
+    ok, zone = pcall(GetZoneText)
+    if ok and type(zone) == "string" then return zone end
+  end
+  return ""
+end
+
+-- Over the map, open or closed, so the bar never moves under the finger. A
+-- long name shrinks, then the bar grows to the left.
+function mm.LayoutButton()
+  local b = mm.button
+  local minimap = Global("Minimap")
+  if not minimap then return end
+  local r = Scale(minimap) / Scale(b)
+  local edge = (mm.edge or 0) * r
+  local W = (tonumber(minimap:GetWidth()) or 140) * r + 2 * edge
+  local zone = mm.ZoneName()
+  if b.zone == zone and b.mapWidth == W then return end
+  b.zone, b.mapWidth = zone, W
+
+  local record = mm.FontRecord()
+  local function SetSize(size)
+    pcall(b.text.SetFont, b.text, record.path, math.max(7, math.floor(size * record.factor + 0.5)))
+  end
+  local size = W * mm.barFont
+  local room = W * (1 - 2 * mm.barPad - mm.barArrow - 0.03)
+  SetSize(size)
+  b.text:SetText(zone)
+  local drawn = tonumber(b.text:GetStringWidth()) or 0
+  if drawn > room then
+    size = size * math.max(mm.barFontMin, room / drawn)
+    SetSize(size)
+    drawn = tonumber(b.text:GetStringWidth()) or 0
+  end
+  local width = W + math.max(0, drawn - room)
+  local H = W * mm.barHeight
+
+  b:SetWidth(width)
+  b:SetHeight(H + W * mm.barTouch)
+  b:ClearAllPoints()
+  -- Sunk by the art's margin, so the drawn bar touches the frame.
+  b:SetPoint("BOTTOMRIGHT", minimap, "TOPRIGHT", edge, edge - H * mm.barEdge)
+
+  local cap = H * mm.barCapAspect
+  local left, mid, right = b.slices[1], b.slices[2], b.slices[3]
+  local i
+  for i = 1, 3 do
+    b.slices[i]:ClearAllPoints()
+    b.slices[i]:SetHeight(H)
+  end
+  left:SetWidth(cap)
+  left:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 0)
+  mid:SetWidth(width - 2 * cap)
+  mid:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", cap, 0)
+  right:SetWidth(cap)
+  right:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 0, 0)
+
+  local arrow = W * mm.barArrow
+  b.arrow:SetWidth(arrow)
+  b.arrow:SetHeight(arrow)
+  b.arrow:ClearAllPoints()
+  b.arrow:SetPoint("CENTER", b, "BOTTOMRIGHT", -W * mm.barPad, H * 0.5)
+  b.text:ClearAllPoints()
+  b.text:SetPoint("CENTER", b, "BOTTOMLEFT",
+    W * mm.barPad + (width - W + room) * 0.5, H * 0.5)
+end
+
+-- ---------------------------------------------------------------------------
+-- The unrealUI logo by the map (user request 2026-12-02): under the square's
+-- bottom-left corner, in the zoom buttons' row (the Quick Menu button is under
+-- the right side). A tap toggles the desktop settings window, as the desktop
+-- minimap button does (user request, 2026-12-02: modules\settings.lua, on
+-- mobile since then). Without it, the Quick Menu on its Minimap page. A
+-- Minimap child, so it closes and opens with the map. quickminimap.lua lists
+-- it by name and takes it off the map like any addon icon.
+-- ---------------------------------------------------------------------------
+mm.logoPath = "Interface\\AddOns\\unrealUI\\media\\icons\\uUI_logo"
+mm.logoSize = 24   -- drawn side: the desktop rim button's (core/media.lua)
+mm.logoTouch = 34  -- touch side, the logo centred in it
+
+function mm.TapLogo()
+  local host = Global("UnrealUI")
+  if type(host) == "table" and type(host.OpenSettings) == "function" then
+    host.OpenSettings()
+    return
+  end
+  local qa = M.quickActions
+  if not qa or type(qa.Open) ~= "function" then return end
+  if qa.IsOpen() then
+    qa.Close()
+    return
+  end
+  -- The touch that closed the drawer may still end as a click here.
+  local closedAt = qa.outside and qa.outside.closedAt
+  if closedAt and GetTime() - closedAt <= 0.5 then return end
+  qa.Open()
+  if qa.IsOpen() then qa.SetPage("minimap") end
+end
+
+function mm.BuildLogo(minimap)
+  local b = CreateFrame("Button", "UnrealUIMobileMinimapLogo", minimap)
+  b:SetWidth(mm.logoTouch)
+  b:SetHeight(mm.logoTouch)
+  b:EnableMouse(true)
+  local logo = b:CreateTexture(nil, "ARTWORK")
+  logo:SetTexture(mm.logoPath)
+  logo:SetWidth(mm.logoSize)
+  logo:SetHeight(mm.logoSize)
+  logo:SetPoint("CENTER", b, "CENTER", 0, 0)
+  b.logo = logo
+  b:SetScript("OnMouseDown", function() pcall(logo.SetVertexColor, logo, 0.75, 0.75, 0.75, 1) end)
+  b:SetScript("OnMouseUp", function() pcall(logo.SetVertexColor, logo, 1, 1, 1, 1) end)
+  b:SetScript("OnClick", function() pcall(mm.TapLogo) end)
+  mm.logo = b
+  return b
+end
+
+-- Centred on the zoom buttons' row; its drawn left edge on the map's, as the
+-- zoom buttons' right edge (mm.PlaceZoom).
+function mm.PlaceLogo()
+  local minimap = Global("Minimap")
+  if not minimap then return end
+  local b = mm.logo or mm.BuildLogo(minimap)
+  local zoomIn = Global("MinimapZoomIn")
+  local okH, row = false, nil
+  if zoomIn then okH, row = pcall(zoomIn.GetHeight, zoomIn) end
+  row = okH and tonumber(row) or mm.logoSize
+  local x = mm.logoSize * 0.5
+  local y = -((mm.edge or 0) + mm.zoomGap + row * 0.5)
+  if b.placedX == x and b.placedY == y then return end
+  b.placedX, b.placedY = x, y
+  b:ClearAllPoints()
+  b:SetPoint("CENTER", minimap, "BOTTOMLEFT", x, y)
+end
+
+-- ---------------------------------------------------------------------------
+-- Driver
+-- ---------------------------------------------------------------------------
+function mm.Setup()
+  if not mm.maskOk then
+    mm.maskOk = mm.Square()
+    if mm.maskOk then mm.PlaceZoom() end
+    mm.StyleZoom()
+  end
+  pcall(mm.PlaceLogo)
+  mm.StyleRim()
+  if mm.maskOk then mm.PlaceMap() end
+  if mm.IsOpen() then mm.HideClock() end
+  if not mm.button then mm.BuildButton() end
+  mm.LayoutButton()
+  mm.button:Show()
+  pcall(mm.ShrinkAuras)
+  if mm.maskOk then pcall(mm.PlaceBuffs) end
+  mm.HideNativeZone()
+  mm.Apply()
+end
+
+local driver = CreateFrame("Frame", nil, UIParent)
+local last, ticks = 0, 0
+driver:SetScript("OnUpdate", function()
+  local now = GetTime()
+  if now - last < 1 then return end
+  last = now
+  pcall(mm.Setup)
+  ticks = ticks + 1
+  if ticks == 8 then
+    local ok, err = pcall(mm.Diagnose)
+    if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
+    UnrealUIDiagDB.mobileMinimapErr = not ok and tostring(err) or nil
+  end
+end)

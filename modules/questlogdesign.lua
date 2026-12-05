@@ -25,6 +25,7 @@
 -- Local budget: state, metrics and drawing hang off tables rather than a file
 -- of top-level locals, per rules/unreal-ui.md.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -230,8 +231,9 @@ end
 local function PlaceModernWowPanes()
   -- By request, UnrealQuest's shorter rows get a list viewport 19px taller to
   -- the bottom. The scroll bar is compensated by the same amount so it stays
-  -- in place.
-  local listGrow = G("UnrealQuest") and 19 or 0
+  -- in place. modules/questlogfallback.lua draws the same rows without it.
+  local listGrow = (type(U.QuestLogTallRows) == "function" and U.QuestLogTallRows() or
+                    G("UnrealQuest")) and 19 or 0
   if design.list then
     pcall(function()
       design.list:ClearAllPoints()
@@ -1003,6 +1005,139 @@ local function RefitChangedLines()
 end
 
 -- ---------------------------------------------------------------------------
+-- UnrealQuest's category artwork on the details page
+--
+-- UnrealQuest owns the quest -> artwork choice (and the fallback files), and
+-- draws them itself only when unrealUI is absent, because this module owns the
+-- window otherwise. So the same answer is asked for here. Every call into that
+-- addon is existence-checked and guarded. Without it, the selected quest's
+-- header picks the art (modules/questlogfallback.lua); an older UnrealQuest
+-- shows none.
+--
+-- The texture is this addon's own, on the page art's chrome: ARTWORK, like the
+-- book, so it is above the BACKGROUND pages and below every native widget.
+-- ---------------------------------------------------------------------------
+local categoryArt = { slug = nil, width = nil, height = nil, dropped = false }
+
+-- The art key of the selected quest, whether or not the page is scrolled.
+function categoryArt.Slug()
+  if not IsShown(design.detail) then return nil end
+  local quest = G("UnrealQuest")
+  if quest == nil and type(U.QuestLogFallbackArtSlug) == "function" then
+    return U.QuestLogFallbackArtSlug()
+  end
+  if type(quest) ~= "table" or type(quest.GetModule) ~= "function" then
+    return nil
+  end
+
+  local ok, slug = pcall(function()
+    local log = quest:GetModule("StandaloneQuestLog")
+    local resolver = quest:GetModule("JournalArtResolver")
+    if not log or not resolver then return nil end
+    local selected = log:GetSelectedQuest()
+    return selected and resolver:Resolve(selected) or nil
+  end)
+  return ok and type(slug) == "string" and slug or nil
+end
+
+function categoryArt.Scrolled()
+  local ok, offset = pcall(design.detail.GetVerticalScroll, design.detail)
+  offset = ok and tonumber(offset) or 0
+  return offset > M.modernWow.questLog.categoryArt.scrollTolerance
+end
+
+-- Makes room for the art between the title block and the summary. The stock
+-- anchor is QuestLogObjectivesText TOPLEFT -> QuestLogQuestTitle BOTTOMLEFT
+-- (/uui qlalign, 2026-09-13; Vanilla's 0, -5), and the rest of the page hangs
+-- off it. Written only when the state changes: re-anchoring inside the scroll
+-- child on every poll flashes the page
+-- (rendering.scroll_child_regions_flash_unscrolled_on_poll). It follows the
+-- quest, not the scroll, so scrolling never moves the text.
+function categoryArt.DropSummary(drop)
+  if categoryArt.dropped == drop then return end
+  local title, summary = G("QuestLogQuestTitle"), G("QuestLogObjectivesText")
+  if not title or not summary then return end
+  local t = M.modernWow.questLog.categoryArt
+  local y = -t.summaryGap - (drop and t.summaryDrop or 0)
+  if pcall(function()
+       summary:ClearAllPoints()
+       summary:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, y)
+     end) then
+    categoryArt.dropped = drop
+    design.UpdateDetailScroll()
+  end
+end
+
+function categoryArt.Texture()
+  if categoryArt.texture then return categoryArt.texture end
+  local state = design.frame and design.frame.uuiModernWowWindow
+  if not state or not state.chrome then return nil end
+  local ok, texture = pcall(state.chrome.CreateTexture, state.chrome, nil, "ARTWORK")
+  if not ok or not texture then return nil end
+  pcall(texture.Hide, texture)
+  categoryArt.texture = texture
+  return texture
+end
+
+function categoryArt.Refresh()
+  local quest = G("UnrealQuest")
+  local client = type(quest) == "table" and quest.Client
+  if type(client) ~= "table" or
+     type(client.SetMobileJournalZoneArt) ~= "function" then
+    -- Without UnrealQuest only this addon's own files are drawn.
+    if quest ~= nil or type(U.QuestLogFallbackOwned) ~= "function" or
+       not U.QuestLogFallbackOwned() then return end
+    client = nil
+  end
+
+  local slug = categoryArt.Slug()
+  categoryArt.DropSummary(slug ~= nil)
+  if slug and categoryArt.Scrolled() then slug = nil end
+  local okW, width = pcall(design.frame.GetWidth, design.frame)
+  local okH, height = pcall(design.frame.GetHeight, design.frame)
+  width, height = okW and tonumber(width), okH and tonumber(height)
+  if not width or not height or width <= 0 or height <= 0 then return end
+  if categoryArt.slug == slug and categoryArt.width == width and
+     categoryArt.height == height then return end
+
+  local texture = categoryArt.Texture()
+  if not texture then return end
+
+  local t = M.modernWow.questLog.categoryArt
+  local page = width * M.modernWow.questLog.split
+  local artWidth, artHeight = t.width * width, t.height * height
+  local ok = pcall(function()
+    texture:ClearAllPoints()
+    texture:SetWidth(artWidth)
+    texture:SetHeight(artHeight)
+    texture:SetPoint("TOPRIGHT", design.frame, "TOPLEFT",
+                     page + t.right * (width - page), -(t.top * height))
+    local files = M.modernWow.questLog.artFiles
+    local own = slug and files and files[slug]
+    if own then
+      texture:SetTexture(t.path .. own)
+      -- UnrealQuest's record of the file it last bound here.
+      texture.unrealQuestJournalSlug = nil
+      texture.unrealQuestJournalPiece = nil
+      texture:SetTexCoord(0, 1, 0, 1)
+      texture:Show()
+    elseif not client then
+      texture:Hide()
+    else
+      client.SetMobileJournalZoneArt(texture, slug)
+      if slug then
+        local shown = (1 - t.cropLeft) * t.aspect * artHeight / artWidth
+        if shown > 1 then shown = 1 end
+        texture:SetTexCoord(t.cropLeft, 1, (1 - shown) / 2, (1 + shown) / 2)
+      end
+    end
+  end)
+  if ok then
+    categoryArt.slug, categoryArt.width, categoryArt.height = slug, width, height
+  end
+end
+
+-- ---------------------------------------------------------------------------
 -- Entry points for modules/questlog.lua
 --
 -- Each one answers design.Active() itself, so the owning module keeps one
@@ -1087,8 +1222,15 @@ function U.ModernWowQuestLogMoneyRefresh()
   return money.Refresh()
 end
 
--- The two polls this path needs, registered by the owning module once its
--- window is built. Both read the window's shown state, so neither does work
+-- Polls pause while the window is dragged: a rect read inside a moving window
+-- makes the client lay it out again, and core/windowdrag.lua holds its anchors
+-- pinned until release.
+function design.Pollable()
+  return IsShown(design.frame) and not U.IsWindowDragging(design.frame)
+end
+
+-- The polls this path needs, registered by the owning module once its
+-- window is built. All read the window's shown state, so none does work
 -- while the Quest Log is closed.
 function U.ModernWowQuestLogBeginPolls()
   if not design.Active() then return false end
@@ -1102,14 +1244,19 @@ function U.ModernWowQuestLogBeginPolls()
       U.UnregisterUpdate("questlog.modernwow-money")
       return
     end
-    if IsShown(design.frame) then money.Refresh() end
+    if design.Pollable() then money.Refresh() end
   end)
   -- Separate from the coin poll above, which retires itself when UnrealQuest
   -- is loaded: this one exists BECAUSE of that addon's translation writes, so
   -- it has to survive exactly the case that one stands down for. Read-only on
   -- an untranslated page.
   U.RegisterUpdate("questlog.modernwow-fit", 0.3, function()
-    if IsShown(design.frame) then RefitChangedLines() end
+    if design.Pollable() then RefitChangedLines() end
+  end)
+  -- Polled like the two above: the selection, the details scroll and
+  -- UnrealQuest's own quest match all change without a shared event.
+  U.RegisterUpdate("questlog.modernwow-categoryart", 0.2, function()
+    if design.Pollable() then categoryArt.Refresh() end
   end)
   return true
 end

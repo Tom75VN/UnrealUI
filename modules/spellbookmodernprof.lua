@@ -4,6 +4,7 @@
 -- data and behavior stay in modules/spellbookprofessions.lua; this file owns
 -- only modern placement, tab chrome and reversible native-button geometry.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

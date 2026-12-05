@@ -41,6 +41,7 @@
 -- zhCN names that would answer a level with two different maximum healths are
 -- left out of those files entirely, so this holds for whichever one loaded.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local V = U.RegisterModule("unitvitals")

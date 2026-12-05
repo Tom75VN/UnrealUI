@@ -36,6 +36,7 @@
 -- string.sub to trim a translated string for display: on any non-ASCII
 -- language that cuts a multi-byte character in half.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local DEFAULT_LANGUAGE = "enUS"

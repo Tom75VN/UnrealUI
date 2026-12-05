@@ -1,0 +1,270 @@
+-- unrealUI :: mobile/pagebuttons.lua
+--
+-- Mobile client: UnrealUI art for the action bar page buttons beside the
+-- movement stick.
+--
+-- They are the client's ActionBarPageButton2-4 (Frame, parent
+-- ActionBarHoldFrame, 57 units) with two textures: <name>Border
+-- (UI-Quickslot) and <name>Highlight (CheckButtonHilight, hidden while the
+-- page is not selected) (unrealUI diag frame scan read through adb).
+-- Both are made transparent, never hidden, so the client's Show / Hide of
+-- Highlight still says which page is selected; one own texture below the
+-- page number shows the idle or the selected art accordingly.
+
+if not UnrealUIMobile then return end
+
+local M = UnrealUIMobile
+local pages = {}
+M.pageButtons = pages
+
+local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\"
+pages.idlePath = TEXTURES .. "page-button"
+pages.selectedPath = TEXTURES .. "page-button-selected"
+pages.artScale = 128 / 126   -- tools/make_mobile_page_buttons.py margin
+pages.names = {
+  "ActionBarPageButton2", "ActionBarPageButton3", "ActionBarPageButton4",
+}
+pages.period = 0.25
+pages.state = {}
+
+-- Arc around the movement stick (user layout 2026-12-01): same distance for
+-- every button, page 2 level with the stick's centre (shortest slide), 3 and
+-- 4 going up, page 1 below at the same step. 24 degrees (user request
+-- 2026-12-04; was 35) also keeps page 1 above the stick art's bottom. Angles in degrees, 0 = right, counter-clockwise. Sizes and gap
+-- are shares of the stick's width, so they follow its size.
+pages.angles = { 0, 24, 48 }
+pages.sizeShare = 0.32      -- button width (user request 2026-12-01; was 0.40)
+pages.gapShare = 0.15       -- stick rim to button rim
+
+local function Locked()
+  if type(InCombatLockdown) ~= "function" then return false end
+  local ok, locked = pcall(InCombatLockdown)
+  return ok and locked and true or false
+end
+
+local function Global(name)
+  if getglobal then return getglobal(name) end
+  if _G then return _G[name] end
+  return nil
+end
+
+local function Call(object, method, a, b, c, d, e)
+  if not object or type(object[method]) ~= "function" then return false end
+  local ok, r1, r2, r3, r4, r5 = pcall(object[method], object, a, b, c, d, e)
+  if ok then return true, r1, r2, r3, r4, r5 end
+  return false
+end
+
+-- Off unless turned on.
+function pages.TapMode()
+  return type(UnrealUIMobileDB) == "table"
+    and type(UnrealUIMobileDB.spellPages) == "table"
+    and UnrealUIMobileDB.spellPages.tap == true
+end
+
+function pages.Select(page)
+  if type(ChangeActionBarPage) ~= "function" then return end
+  -- Documented client contract: set the Lua page before notifying the UI.
+  CURRENT_ACTIONBAR_PAGE = page
+  ChangeActionBarPage()
+end
+
+function pages.SetTapMode(enabled)
+  if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
+  if type(UnrealUIMobileDB.spellPages) ~= "table" then UnrealUIMobileDB.spellPages = {} end
+  UnrealUIMobileDB.spellPages.tap = enabled and true or false
+  pages.Select(1)
+  pages.settleUntil = GetTime() + pages.settle
+end
+
+-- The client pages on touch natively: Lua scripts set on the page buttons
+-- never run (unrealUI diag via adb 2026-12-03). In tap mode an own
+-- mouse-enabled Button covers each page button and takes the tap instead.
+function pages.BindTap(button, page)
+  local cover = CreateFrame("Button", nil, button)
+  cover:SetAllPoints(button)
+  cover:SetFrameLevel(button:GetFrameLevel() + 5)
+  cover:SetScript("OnClick", function() pages.Select(page) end)
+  cover:EnableMouse(false)
+  return cover
+end
+
+-- Turns the covers on or off with tap mode.
+function pages.SyncCovers()
+  local tap = pages.TapMode() and true or false
+  if tap == pages.coversOn then return end
+  pages.coversOn = tap
+  local name, st
+  for name, st in pairs(pages.state) do
+    if st.cover then st.cover:EnableMouse(tap) end
+  end
+end
+
+function pages.FirstButton()
+  if pages.first or not pages.TapMode() then return end
+  local button = CreateFrame("Button", "UnrealUIMobilePageOne", UIParent)
+  button:SetWidth(57)
+  button:SetHeight(57)
+  button:SetFrameStrata("MEDIUM")
+  button:EnableMouse(true)
+  local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  label:SetPoint("CENTER", button, "CENTER", 0, 0)
+  label:SetText("1")
+  label:SetTextColor(1, 1, 1)   -- white like the client's page numbers
+  button:SetScript("OnClick", function() pages.Select(1) end)
+  pages.first = button
+  pages.names[4] = "UnrealUIMobilePageOne"
+  pages.angles[4] = -24
+end
+
+-- `reassert` also redoes what the client could undo: native alpha and size.
+function pages.Style(name, reassert)
+  local button = Global(name)
+  if not button then return end
+  local st = pages.state[name]
+  if not st then
+    local art = button:CreateTexture(nil, "BORDER")
+    art:SetPoint("CENTER", button, "CENTER", 0, 0)
+    st = { art = art }
+    pages.state[name] = st
+    local _, _, number = string.find(name, "ActionBarPageButton(%d+)")
+    local page = tonumber(number)
+    if page then
+      st.cover = pages.BindTap(button, page)
+      pages.coversOn = nil
+    end
+    reassert = true
+  end
+
+  local highlight = Global(name .. "Highlight")
+  if reassert then
+    Call(button, "SetBackdrop", nil)
+    Call(Global(name .. "Border"), "SetAlpha", 0)
+    Call(highlight, "SetAlpha", 0)
+    local ok, size = Call(button, "GetWidth")
+    size = ok and tonumber(size) or nil
+    if size and size > 0 and size ~= st.size then
+      st.size = size
+      st.art:SetWidth(size * pages.artScale)
+      st.art:SetHeight(size * pages.artScale)
+    end
+  end
+
+  local _, shown = Call(highlight, "IsShown")
+  if pages.TapMode() then
+    local _, _, number = string.find(name, "ActionBarPageButton(%d+)")
+    local page = tonumber(number) or 1
+    shown = (tonumber(CURRENT_ACTIONBAR_PAGE) or 1) == page
+  end
+  local path = shown and shown ~= 0 and pages.selectedPath or pages.idlePath
+  if path ~= st.path then
+    st.path = path
+    st.art:SetTexture(path)
+  end
+end
+
+-- Scales button `n` (1-3 = pages 2-4) to its size and centres it on the arc,
+-- in UIParent units converted to its own (SetPoint offsets are in the
+-- anchored frame's units). Skipped until the stick exists, and in combat.
+function pages.Place(n)
+  local button = Global(pages.names[n])
+  local stick = M.moveStick
+  if not button or not stick or not stick.Geometry then return end
+  if Locked() and not (M.gamepadBar and M.gamepadBar.movesHud) then return end
+  local sx, sy, sw, outer = stick.Geometry()
+  if not sx or not sw or sw <= 0 then return end
+  local _, uiEff = Call(UIParent, "GetEffectiveScale")
+  local _, width = Call(button, "GetWidth")
+  local _, scale = Call(button, "GetScale")
+  local _, eff = Call(button, "GetEffectiveScale")
+  uiEff, width, scale, eff = tonumber(uiEff), tonumber(width), tonumber(scale), tonumber(eff)
+  if not uiEff or not width or not scale or not eff or width <= 0 or scale <= 0 then return end
+
+  local size = sw * pages.sizeShare
+  local want = size * uiEff / (width * eff / scale)
+  if math.abs(scale - want) > 0.001 then
+    Call(button, "SetScale", want)
+    eff = eff / scale * want
+  end
+
+  local radius = outer / 2 + sw * pages.gapShare + size / 2
+  local rad = math.rad(pages.angles[n])
+  local r = eff / uiEff
+  local ox = (sx + radius * math.cos(rad)) / r
+  local oy = (sy + radius * math.sin(rad)) / r
+  -- With a controller the gamepad bar has its own page numbers.
+  if M.gamepadBar and M.gamepadBar.active then ox = ox - 4000 / r end
+  local ok, point, rel, relPoint, px, py = Call(button, "GetPoint", 1)
+  if ok and point == "CENTER" and rel == UIParent and relPoint == "BOTTOMLEFT"
+    and math.abs((px or 0) - ox) < 0.5 and math.abs((py or 0) - oy) < 0.5 then
+    return
+  end
+  Call(button, "ClearAllPoints")
+  Call(button, "SetPoint", "CENTER", UIParent, "BOTTOMLEFT", ox, oy)
+end
+
+-- Shared with mobile/chat.lua: the highest top edge of the arc's buttons in
+-- UIParent units, from the same stick geometry Place uses, or nil before the
+-- stick exists.
+function pages.Top()
+  local stick = M.moveStick
+  if not stick or not stick.Geometry then return nil end
+  local _, sy, sw, outer = stick.Geometry()
+  if not sy or not sw or sw <= 0 then return nil end
+  local size = sw * pages.sizeShare
+  local radius = outer / 2 + sw * pages.gapShare + size / 2
+  local top
+  local n
+  for n = 1, table.getn(pages.angles) do
+    local y = sy + radius * math.sin(math.rad(pages.angles[n])) + size / 2
+    if not top or y > top then top = y end
+  end
+  return top
+end
+
+local driver = CreateFrame("Frame", nil, UIParent)
+local elapsed = pages.period   -- first frame places and styles at once
+local lastTick
+
+-- For `settle` seconds after load, entering the world or a scale change the
+-- buttons are placed every frame, so they follow the stick's move at once
+-- instead of showing at the client's spot first.
+pages.settle = 3
+pages.settleUntil = GetTime() + pages.settle
+
+local function Watch(event)
+  pcall(driver.RegisterEvent, driver, event)
+end
+Watch("PLAYER_ENTERING_WORLD")
+Watch("PLAYER_REGEN_ENABLED")
+Watch("UI_SCALE_CHANGED")
+Watch("DISPLAY_SIZE_CHANGED")
+driver:SetScript("OnEvent", function()
+  pages.settleUntil = GetTime() + pages.settle
+end)
+
+-- The selected page is read every frame so a tap shows at once.
+driver:SetScript("OnUpdate", function()
+  local now = GetTime()
+  if lastTick then elapsed = elapsed + (now - lastTick) end
+  lastTick = now
+  local reassert = elapsed >= pages.period
+  if reassert then elapsed = 0 end
+  local place = reassert or now < pages.settleUntil
+  pages.FirstButton()
+  if pages.first then
+    local _, visible = Call(Global("ActionBarPageButton2"), "IsVisible")
+    if pages.TapMode() and visible and visible ~= 0
+      and not (M.gamepadBar and M.gamepadBar.active) then
+      pages.first:Show()
+    else
+      pages.first:Hide()
+    end
+  end
+  local n
+  for n = 1, table.getn(pages.names) do
+    pages.Style(pages.names[n], reassert)
+    if place then pages.Place(n) end
+  end
+  pages.SyncCovers()
+end)

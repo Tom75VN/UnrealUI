@@ -38,6 +38,7 @@
 -- zoom and nothing here is built; the U.WorldMapZoom* functions forward to
 -- unrealMap.MapWindow (U.ExternalMapWindow, modules/worldmap.lua).
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -428,7 +429,8 @@ local function PinnedSpecs()
       y = layout.zoomButtonY or 8 },
     { name = "UnrealUIWorldMapZoomOut", point = "BOTTOMLEFT",
       relativePoint = "BOTTOMLEFT",
-      x = (layout.zoomButtonX or 8) + (layout.zoomButtonGap or 24),
+      x = (layout.zoomButtonX or 8) +
+          (layout.zoomButtonGap or 24) * (U.IsMobileClient() and 2 or 1),
       y = layout.zoomButtonY or 8 },
   }
   return pinnedSpecs
@@ -534,17 +536,85 @@ local function SweepPlacement()
   ApplyPinned(true)
 end
 
+-- ---------------------------------------------------------------------------
+-- The client's player arrow (CreateWorldMapArrowFrame) is a child of
+-- WorldMapFrame, so the zoom does not carry it. The stock UI places it with
+-- PositionWorldMapArrowFrame("CENTER", "WorldMapDetailFrame", "TOPLEFT", x, y)
+-- (worldmap.player_arrow_position_can_be_parked), offsets in the arrow's own
+-- units, which match the canvas only while both draw at one scale. Once the
+-- canvas is in the zoom (mobile: a different scale from the start), the
+-- offsets are rewritten from GetPlayerMapPosition in the arrow's units, and
+-- the arrow is parked outside the visible window. A parked call
+-- (modules/playerarrow.lua, -5000) is passed through as is.
+-- ---------------------------------------------------------------------------
+
+local ARROW_PARK = -5000
+
+local function NativeArrowOffsets()
+  local fn = U.G("GetPlayerMapPosition")
+  if type(fn) ~= "function" then return nil end
+  local ok, u, v = pcall(fn, "player")
+  if not ok or type(u) ~= "number" or type(v) ~= "number" or (u <= 0 and v <= 0) then
+    return nil
+  end
+  local x, y = u * state.width, v * state.height
+  if state.zoom > MIN_ZOOM then
+    local x0, y0, x1, y1 = Window()
+    if x < x0 or x > x1 or y < y0 or y > y1 then return ARROW_PARK, ARROW_PARK end
+  end
+  local dScale = Num(state.detail, "GetEffectiveScale")
+  local mScale = Num(state.map, "GetEffectiveScale")
+  if not dScale or not mScale or dScale <= 0 or mScale <= 0 then return nil end
+  local ratio = dScale / mScale
+  return x * ratio, -y * ratio
+end
+
+local function WrapNativeArrow()
+  if state.arrowOriginal then return end
+  local original = U.G("PositionWorldMapArrowFrame")
+  if type(original) ~= "function" then return end
+  state.arrowOriginal = original
+  PositionWorldMapArrowFrame = function(a1, a2, a3, a4, a5, a6)
+    if state.installed and not state.external and type(a4) == "number" and
+       type(a5) == "number" and a4 > ARROW_PARK / 2 and a5 > ARROW_PARK / 2 then
+      local x, y = NativeArrowOffsets()
+      if x then return original("CENTER", "WorldMapDetailFrame", "TOPLEFT", x, y) end
+    end
+    return original(a1, a2, a3, a4, a5, a6)
+  end
+end
+
 local function Install()
   local map = U.G("WorldMapFrame")
   local guide = U.G("WorldMapPositioningGuide")
   local detail = U.G("WorldMapDetailFrame")
   local button = U.G("WorldMapButton")
-  if not map or not guide or not detail or not button then
+  if not map or not detail or not button then
     return false, "native map frames missing"
   end
   local width, height = Num(detail, "GetWidth"), Num(detail, "GetHeight")
   if not width or not height or width <= 0 or height <= 0 then
     return false, "no WorldMapDetailFrame size"
+  end
+  -- The mobile client has no WorldMapPositioningGuide: the detail frame sits
+  -- in a native scroll child at its own scale (0.78, mobilemap probe). The
+  -- view takes that scale and the detail's measured place, and the detail
+  -- and button draw at 1 inside it, so content and detail share units as on
+  -- desktop. Edges are in each frame's own units
+  -- (frames.ui_scale_frame_anchor_space_ratio).
+  local placeX, placeY, viewScale
+  if not guide then
+    local dLeft, dTop = Num(detail, "GetLeft"), Num(detail, "GetTop")
+    local mLeft, mTop = Num(map, "GetLeft"), Num(map, "GetTop")
+    local dScale, scale = Num(detail, "GetEffectiveScale"), Num(map, "GetEffectiveScale")
+    if not dLeft or not dTop or not mLeft or not mTop or not dScale or dScale <= 0 or
+       not scale or scale <= 0 then
+      return false, "no map placement"
+    end
+    local ratio = dScale / scale
+    placeX, placeY = dLeft * ratio - mLeft, dTop * ratio - mTop
+    viewScale = ratio
+    placeX, placeY = placeX / viewScale, placeY / viewScale
   end
   local detailLevel = Num(detail, "GetFrameLevel")
   local buttonLevel = Num(button, "GetFrameLevel")
@@ -558,7 +628,12 @@ local function Install()
   local built = pcall(function()
     view:SetWidth(width)
     view:SetHeight(height)
-    view:SetPoint("TOPLEFT", guide, "TOP", ANCHOR_X, ANCHOR_Y)
+    if guide then
+      view:SetPoint("TOPLEFT", guide, "TOP", ANCHOR_X, ANCHOR_Y)
+    else
+      view:SetScale(viewScale)
+      view:SetPoint("TOPLEFT", map, "TOPLEFT", placeX, placeY)
+    end
     if detailLevel then view:SetFrameLevel(detailLevel) end
     content:SetWidth(width)
     content:SetHeight(height)
@@ -576,6 +651,12 @@ local function Install()
   detail:ClearAllPoints()
   detail:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
   button:SetParent(content)
+  if viewScale then
+    pcall(detail.SetScale, detail, 1)
+    pcall(button.SetScale, button, 1)
+    state.holdCanvas = true
+    state.detailLevel, state.buttonLevel = detailLevel, buttonLevel
+  end
   if detailLevel then pcall(detail.SetFrameLevel, detail, detailLevel) end
   if buttonLevel then pcall(button.SetFrameLevel, button, buttonLevel) end
 
@@ -589,7 +670,55 @@ local function Install()
   for i = 1, table.getn(specs) do state.pinned[specs[i].name] = true end
 
   state.installed = true
+  WrapNativeArrow()
   return true
+end
+
+-- The mobile map's own layout puts the canvas back in its scroll child, at
+-- its scale, on a zone change: whenever the detail frame or the button left
+-- the zoom content (other scale or place), it is moved back.
+local function HoldCanvas()
+  if not state.holdCanvas then return end
+  local detail, button, content = state.detail, state.button, state.content
+  local want = Num(content, "GetEffectiveScale")
+  if not want then return end
+  local dLeft, dTop = Num(detail, "GetLeft"), Num(detail, "GetTop")
+  local cLeft, cTop = Num(content, "GetLeft"), Num(content, "GetTop")
+  local placed = dLeft and dTop and cLeft and cTop and
+                 math.abs(dLeft - cLeft) < 0.5 and math.abs(dTop - cTop) < 0.5
+  if not placed or math.abs((Num(detail, "GetEffectiveScale") or 0) - want) > 0.001 then
+    pcall(detail.SetParent, detail, content)
+    pcall(detail.ClearAllPoints, detail)
+    pcall(detail.SetPoint, detail, "TOPLEFT", content, "TOPLEFT", 0, 0)
+    pcall(detail.SetScale, detail, 1)
+    if state.detailLevel then pcall(detail.SetFrameLevel, detail, state.detailLevel) end
+    state.sweepDue = true
+  end
+  if math.abs((Num(button, "GetEffectiveScale") or 0) - want) > 0.001 then
+    pcall(button.SetParent, button, content)
+    pcall(button.SetScale, button, 1)
+    if state.buttonLevel then pcall(button.SetFrameLevel, button, state.buttonLevel) end
+  end
+end
+
+-- The native scroll frame the canvas left takes every moving touch landing on
+-- it: the cursor never moves there, so the map cannot be dragged. Hiding it or
+-- disabling its mouse leaves it taking them, so it is moved off screen. The
+-- client anchors it again when the map shows: checked every tick. The native
+-- side panel does not hang on it (knowledge.json
+-- mobile.native_map_scrollframe_takes_drags, measured with unrealMap's
+-- MapMobile.lua MoveNativeScroll; not tested in game here).
+local SCROLL_OFFSCREEN = 5000
+
+local function MoveNativeScroll()
+  if not state.holdCanvas then return end
+  local scroll, map = U.G("WorldMapScrollFrame"), state.map
+  if not scroll or not map then return end
+  if (Num(scroll, "GetLeft") or 0) > SCROLL_OFFSCREEN / 2 then return end
+  pcall(function()
+    scroll:ClearAllPoints()
+    scroll:SetPoint("TOPLEFT", map, "TOPLEFT", SCROLL_OFFSCREEN, 0)
+  end)
 end
 
 local function EnsureInstalled()
@@ -608,13 +737,38 @@ local function EnsureInstalled()
   return true
 end
 
+-- The player's point in view units while it is on the viewed map and inside
+-- the visible window, else nil. GetPlayerMapPosition returns 0, 0 off the
+-- player's map (modules/playerarrow.lua, maparrowzone.v1).
+local function PlayerInView()
+  local fn = U.G("GetPlayerMapPosition")
+  if type(fn) ~= "function" then return nil end
+  local ok, x, y = pcall(fn, "player")
+  if not ok or type(x) ~= "number" or type(y) ~= "number" or
+     (x <= 0 and y <= 0) then
+    return nil
+  end
+  local cx = (x * state.width - state.panX) * state.zoom
+  local cy = (y * state.height - state.panY) * state.zoom
+  if cx < 0 or cy < 0 or cx > state.width or cy > state.height then return nil end
+  return cx, cy
+end
+
 -- Keeps the map point under the cursor fixed; outside the map, the centre.
+-- Mobile zooms from + / - on the map, so the cursor there is the button: it
+-- keeps the player fixed instead (user request, 2026-11-28).
 -- One eased frame; the version is bumped once the zoom settles (StepZoom).
 local function ZoomTo(zoom)
   zoom = Clamp(zoom, MIN_ZOOM, MAX_ZOOM)
   if zoom == state.zoom then return end
   if not EnsureInstalled() then return end
-  local cx, cy, inside = CursorInView()
+  local cx, cy, inside
+  if U.IsMobileClient() then
+    cx, cy = PlayerInView()
+    inside = cx ~= nil
+  else
+    cx, cy, inside = CursorInView()
+  end
   if not cx or not inside then cx, cy = state.width / 2, state.height / 2 end
   local mapX, mapY = state.panX + cx / state.zoom, state.panY + cy / state.zoom
   -- Leaving zoom 1: the canvas is unscaled right now, the one state where
@@ -640,8 +794,26 @@ local function NextStop(stops, from, steps)
   return stops[1]
 end
 
+-- Mobile (+ / - buttons, no wheel): every third stop, so 1x to 4x takes 4
+-- taps (user requests, 2026-11-28: half the steps, then a third fewer). The
+-- top stop is always kept.
+local MOBILE_STOP_STRIDE = 3
+local halfStops = {}
+local function MobileStops(stops)
+  if not U.IsMobileClient() then return stops end
+  local half = halfStops[stops]
+  if half then return half end
+  half = {}
+  local n, i = table.getn(stops)
+  for i = 1, n, MOBILE_STOP_STRIDE do table.insert(half, stops[i]) end
+  if half[table.getn(half)] ~= stops[n] then table.insert(half, stops[n]) end
+  halfStops[stops] = half
+  return half
+end
+
 local function ZoomBy(steps)
-  local target = Clamp(NextStop(ZOOM_STOPS, state.targetZoom, steps), MIN_ZOOM, MAX_ZOOM)
+  local target = Clamp(NextStop(MobileStops(ZOOM_STOPS), state.targetZoom, steps),
+                       MIN_ZOOM, MAX_ZOOM)
   if target == state.targetZoom then return end
   if not EnsureInstalled() then return end
   state.targetZoom = target
@@ -761,11 +933,11 @@ local function OnMouseDown(a1, a2)
   state.down = state.downX ~= nil
 end
 
--- A release soon after a fast move glides on.
-local function StartGlide()
+-- A release soon after a fast move glides on; window overrides how soon.
+local function StartGlide(window)
   local speed = math.sqrt(state.velX * state.velX + state.velY * state.velY) *
                 state.zoom
-  local recent = state.lastMoveAt and Now() - state.lastMoveAt < GLIDE_RELEASE_WINDOW
+  local recent = state.lastMoveAt and Now() - state.lastMoveAt < (window or GLIDE_RELEASE_WINDOW)
   if not recent or speed < GLIDE_START_SPEED then
     state.velX, state.velY = 0, 0
     return false
@@ -794,6 +966,48 @@ local function WrapMouseUp(button)
     end
     if previous then previous(a1, a2, a3, a4, a5) end
   end)
+end
+
+-- Mobile: a moving touch sends no press or release to any frame, only a
+-- still tap does; the cursor alone follows the finger (mobilemap probe drag
+-- trace, 2026-11-28). So a cursor move after a pause starts a touch -- a
+-- press when it lands in the view -- later moves pan through StepDrag, and a
+-- pause ends it. A dragging finger still for TOUCH_LIFT reads as a lift, so a
+-- fling glides on as a mouse release does; a move within TOUCH_GAP of it (a
+-- resting finger, or the next touch) presses again and catches the glide.
+local TOUCH_GAP = 0.2
+local TOUCH_LIFT = 0.06
+
+local function EndTouch()
+  local dragged = state.dragging
+  state.down, state.dragging = false, false
+  if dragged then
+    state.justDragged = true
+    state.touchLifted = true
+    if not StartGlide(TOUCH_LIFT + GLIDE_RELEASE_WINDOW) then
+      state.version = state.version + 1
+    end
+  end
+end
+
+local function StepTouch(now)
+  local x, y = Cursor()
+  if not x then return end
+  local still = now - (state.touchAt or 0)
+  local idle = still > TOUCH_GAP
+  if x == state.touchX and y == state.touchY then
+    if state.down and (idle or (state.dragging and still > TOUCH_LIFT)) then
+      EndTouch()
+    end
+    return
+  end
+  state.touchX, state.touchY, state.touchAt = x, y, now
+  local lifted = state.touchLifted
+  state.touchLifted = false
+  if not idle and not (lifted and not state.down) then return end
+  if state.down then EndTouch() end
+  local _, _, inside = CursorInView()
+  if inside then OnMouseDown(nil, "LeftButton") end
 end
 
 -- Pans by the cursor's move since the last frame, so a wheel zoom during a
@@ -891,12 +1105,17 @@ local function Drive()
     last = now
   end
   local dt = Clamp(now - last, 0, MAX_FRAME_TIME)
+  if state.holdCanvas then StepTouch(now) end
   if state.down then
     StepDrag()
   elseif state.gliding then
     StepGlide(dt)
   end
-  if state.installed then StepZoom(dt) end
+  if state.installed then
+    MoveNativeScroll()
+    HoldCanvas()
+    StepZoom(dt)
+  end
   -- The client rewrites overlays on its own map updates; they are placed
   -- again in full a few times a second while zoomed, and at once after a
   -- WORLD_MAP_UPDATE that kept the map.
@@ -1015,8 +1234,12 @@ local function BuildZoomButton(canvas, name, which, onClick)
   if not cells or not path then return nil end
   local ok, button = pcall(CreateFrame, "Button", name, canvas)
   if not ok or not button then return nil end
-  button:SetWidth(cells.width)
-  button:SetHeight(cells.height)
+  -- The mobile client has no wheel: + and - are its zoom, twice the size for
+  -- a finger.
+  local scale = U.IsMobileClient() and 2 or 1
+  button:SetWidth(cells.width * scale)
+  button:SetHeight(cells.height * scale)
+  pcall(button.RegisterForClicks, button, "LeftButtonUp")
   -- +25 over the shared control level: above every map marker (unrealQuest
   -- pins sit at that level plus boosts up to 19), below its giver menu (+30).
   button:SetFrameLevel(math.max((Num(canvas, "GetFrameLevel") or 0) + 20, 120) + 25)
@@ -1183,9 +1406,12 @@ function ZOOM:OnEnable()
   WrapMouseUp(canvas)
 
   -- The catcher covers the canvas rectangle; until the zoom installs its view
-  -- it sits over the canvas itself, which is the same rectangle.
+  -- it sits over the canvas itself, which is the same rectangle. Not on the
+  -- mobile client: a touch screen has no wheel, and the catcher, a UIParent
+  -- child never hidden, blocked the movement stick once the map closed
+  -- (knowledge.json mobile.uiparent_scrollframe_blocks_thumbstick).
   local hud = U.G("UIParent")
-  if hud then BuildWheelCatcher(canvas, hud, true) end
+  if hud and not U.IsMobileClient() then BuildWheelCatcher(canvas, hud, true) end
 
   state.mapKey = MapKey()
   U.RegisterEvent("WORLD_MAP_UPDATE", OnMapUpdate)

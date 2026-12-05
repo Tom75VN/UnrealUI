@@ -2,10 +2,10 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.13.1
+## Version: 0.14.0
 ## X-License: MIT
-## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB
-## SavedVariablesPerCharacter: UnrealUIProfileDB, UnrealUIFavoriteDB, UnrealUIBankCountDB, UnrealUIBankCacheDB, UnrealUIEquipmentSetDB
+## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
+## SavedVariablesPerCharacter: UnrealUIProfileDB, UnrealUIFavoriteDB, UnrealUIBankCountDB, UnrealUIBankCacheDB, UnrealUIEquipmentSetDB, UnrealUIMobileDB
 
 core\init.lua
 
@@ -21,6 +21,9 @@ locales\frFR.lua
 
 core\perf.lua
 core\media.lua
+core\questlogart.lua
+# Quest-log header -> category art key (tools/make_questlog_art_names.py).
+core\questlogartnames.lua
 core\theme.lua
 themes\modern-wow.lua
 themes\modern.lua
@@ -59,9 +62,12 @@ core\config.lua
 core\style.lua
 core\easing.lua
 core\statusbarfx.lua
+core\itemcompare.lua
 core\itemslot.lua
 core\itemsortdata.lua
 core\itemcategory.lua
+# Player-made bag categories (store and rules); both clients.
+core\itemcustomcategory.lua
 core\itemsort.lua
 core\itemstack.lua
 core\widgets.lua
@@ -89,7 +95,13 @@ core\moverpanel.lua
 # show/hide path, and before any module that registers a sample.
 core\moversample.lua
 core\windowdrag.lua
+# Controller detection, both clients.
+# Gamepad support is off for 0.14.0; uncomment every "#GAMEPAD-0.15.0#" line
+# for 0.15.0 and drop gamepadnotice.lua (.claude/reference/gamepad.md
+# section 13). Detection stays on for the notice.
+core\gamepad.lua
 core\commands.lua
+core\gamepadnotice.lua
 
 modules\settings.lua
 modules\screenalerts.lua
@@ -152,6 +164,8 @@ modules\actionbarconfig.lua
 modules\quickbind.lua
 modules\petbarcustom.lua
 modules\petbar.lua
+# Rogue poison items and charge counts, both clients; before buffframe and rogue.
+modules\roguepoison.lua
 modules\buffframe.lua
 modules\stancebar.lua
 modules\rogue.lua
@@ -194,6 +208,11 @@ modules\questlog.lua
 # modules\windowmove.lua so the window is already at its extended size
 # when the drag header is measured.
 modules\questlogextended.lua
+# UnrealQuest's Quest Log presentation without UnrealQuest: row levels and
+# colours, row layout, the level line, objective colours and the header art
+# answer. Stands down whenever UnrealQuest is loaded. After the two modules
+# above so its QuestLog_Update hooks run after theirs.
+modules\questlogfallback.lua
 modules\spellbook.lua
 
 # The Spellbook's modern-wow drawing path. Defines entry points only;
@@ -271,3 +290,124 @@ modules\windowmove.lua
 # built by the time its OnEnable runs. Classic can route only its selected
 # modules through the same complete drawing paths.
 modules\modernwow.lua
+
+# Mobile client only. Each file returns at once unless core\init.lua found
+# the Android client and created UnrealUIMobile (the desktop files above are
+# then all off). Features are added here one at a time as they are adapted.
+mobile\locale.lua
+mobile\theme.lua
+# Controller state, and a temporary capture of the client's gamepad API.
+#GAMEPAD-0.15.0#mobile\gamepad.lua
+#GAMEPAD-0.15.0#mobile\gamepaddiag.lua
+# Shared finger scrolling (glide, clipped row lists) for the windows below.
+mobile\scroll.lua
+mobile\frameborder.lua
+mobile\uiart.lua
+mobile\movestick.lua
+mobile\cameratouch.lua
+mobile\roundbuttons.lua
+mobile\xpbar.lua
+mobile\pagebuttons.lua
+mobile\chat.lua
+mobile\chatscroll.lua
+mobile\quickactions.lua
+mobile\quickpicker.lua
+mobile\quickmove.lua
+mobile\professions.lua
+mobile\bagslocale.lua
+mobile\bagscore.lua
+mobile\bags.lua
+mobile\bagsdrag.lua
+mobile\bagscategories.lua
+mobile\bagsdetail.lua
+mobile\compare.lua
+mobile\bagsmenu.lua
+mobile\bank.lua
+# The merchant window; docks the Inventory above beside it.
+mobile\merchantlocale.lua
+mobile\merchant.lua
+# The NPC dialogue and quest windows; they need the Inventory art and the
+# merchant's header parts.
+mobile\dialog.lua
+mobile\gossip.lua
+mobile\quest.lua
+# The mailbox window; docks the Inventory beside it and uses dialog.lua's pages.
+mobile\maillocale.lua
+mobile\mail.lua
+# The trade window; docks the Inventory beside it.
+mobile\tradelocale.lua
+mobile\trade.lua
+# The loot window, drawn under the client's own loot buttons.
+mobile\lootlocale.lua
+mobile\loot.lua
+# Group loot roll cards, under the client's own roll buttons.
+mobile\lootroll.lua
+mobile\questjournallocale.lua
+mobile\questjournalart.lua
+mobile\questjournalclient.lua
+mobile\questjournal.lua
+mobile\spellbooklocale.lua
+mobile\spellbook.lua
+# The fullscreen trainer window; uses the Spellbook's icon and scrollbar.
+mobile\trainerlocale.lua
+mobile\trainer.lua
+# The fullscreen crafting window (trade skills, Enchanting) and its tracked
+# recipes; uses the Spellbook's icon and scrollbar.
+mobile\craftlocale.lua
+mobile\craft.lua
+mobile\crafttracker.lua
+mobile\talentslocale.lua
+mobile\talents.lua
+mobile\characterlocale.lua
+mobile\character.lua
+mobile\characterpages.lua
+mobile\inspect.lua
+mobile\sociallocale.lua
+mobile\social.lua
+mobile\quickmicrobar.lua
+mobile\groupfinder.lua
+# The client's Emotes panel; uses the Spellbook's framed icon.
+mobile\emoteslocale.lua
+mobile\emotes.lua
+mobile\quickminimap.lua
+mobile\quickhud.lua
+mobile\hudarc.lua
+mobile\hudextra.lua
+mobile\petbar.lua
+mobile\minimap.lua
+# The armour durability figure, placed beside the minimap.
+mobile\durability.lua
+mobile\nameplates.lua
+mobile\nameplateparts.lua
+mobile\nameplatepreview.lua
+mobile\unitframes.lua
+mobile\partyframes.lua
+mobile\actionpress.lua
+# The controller action bar and the bindings it needs.
+#GAMEPAD-0.15.0#mobile\gamepadlocale.lua
+#GAMEPAD-0.15.0#mobile\gamepadbinds.lua
+#GAMEPAD-0.15.0#mobile\gamepadbar.lua
+# Button glyphs on the client's cursor strip; needs the bar's glyph art.
+#GAMEPAD-0.15.0#mobile\gamepadlegend.lua
+# The unit menu on a controller.
+#GAMEPAD-0.15.0#mobile\gamepadmenu.lua
+mobile\interactbutton.lua
+mobile\tutorial.lua
+# The client's tooltips in the mobile frame style; needs the journal client.
+mobile\tooltip.lua
+# The fullscreen world map, without unrealMap (it owns the map when
+# installed). Window core first: the zoom and the layout hang off its table.
+mobile\worldmaplocale.lua
+mobile\worldmapwindow.lua
+mobile\worldmapzoom.lua
+mobile\worldmap.lua
+# The touch settings window (needs every mobile feature above).
+mobile\settingslocale.lua
+mobile\settingsdata.lua
+mobile\settingsunitframes.lua
+mobile\settingsbagcategories.lua
+# UnrealQuest's and unrealMap's options as rows of that window.
+mobile\settingsaddons.lua
+mobile\settingswindow.lua
+# Edit mode's touch toolbar and panel.
+mobile\editmode.lua

@@ -36,6 +36,7 @@
 -- result), so the zone breakdown was removed; only the total online count
 -- is queried.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

@@ -4,6 +4,7 @@
 -- core/media.lua and its shared components in core/style.lua/widgets.lua; this
 -- registration makes that established implementation an explicit theme.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 U.RegisterThemeStyle("modern", {

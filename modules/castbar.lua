@@ -86,6 +86,7 @@
 --     pet cast never registers a start there, the routing event is outside
 --     that family and the gap is then a probe, not a rewrite.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -1881,6 +1882,7 @@ local function BuildClassicPlayerBar()
   U.RegisterMover("castbar.player", bar, {
     label = U.L("MOVER_LABEL_CASTBAR"),
     default = { point = "CENTER", relativePoint = "CENTER", x = 0, y = -220 },
+    held = function() return craftDock.docked end,
   })
 
   return true
@@ -1945,6 +1947,7 @@ local function Build()
   U.RegisterMover("castbar.player", bar, {
     label = U.L("MOVER_LABEL_CASTBAR"),
     default = { point = "CENTER", relativePoint = "CENTER", x = 0, y = -220 },
+    held = function() return craftDock.docked end,
   })
 
   BuildTargetBar()
@@ -2143,6 +2146,10 @@ local function ApplyNativeAnchor()
   -- the stored position is only re-applied while locked. The native bar is
   -- anchored *to* the anchor, so it tracks the handle live during a drag with
   -- no second write.
+  if not unlocked then
+    -- Same screen clamp core/mover.lua applies, or this would undo it.
+    position = U.ClampPositionToScreen(nativeMoverAnchor, position)
+  end
   if not unlocked and AnchorDrifted(position) then
     U.ApplyFramePoint(nativeMoverAnchor, position)
   end

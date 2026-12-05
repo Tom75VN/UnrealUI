@@ -34,6 +34,7 @@
 -- answer for anything that wants more than "installed". unrealUI wins whenever
 -- both addons are loaded, under every theme.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 local QLX = U.RegisterModule("questlogextended")
@@ -403,7 +404,8 @@ local function RefreshRewards()
   if not frame or frame.uuiExtendedQuestLog ~= true
      or not detail or not detailChild or not rewardText
      or not rewardMoney or not rewardSpacer
-     or not IsShown(frame) or not IsShown(rewardText) or not IsShown(rewardMoney) then
+     or not IsShown(frame) or U.IsWindowDragging(frame)
+     or not IsShown(rewardText) or not IsShown(rewardMoney) then
     return false
   end
 

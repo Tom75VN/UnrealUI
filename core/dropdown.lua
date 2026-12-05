@@ -2,6 +2,7 @@
 -- controls. The popup lists are a shared native pool, so this owns both the
 -- per-control presentation and the shared-list cleanup in one component.
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -551,6 +552,13 @@ local function AttachPlacement(dropdown, button)
     D.PlaceListBelow(dropdown)
   end)
   if installed then button.uuiDropdownPlacementAttached = true end
+end
+
+-- Whether the shared DropDownList skin is hooked. Always true on desktop once
+-- any module styles a dropdown; on mobile only after the settings window has
+-- built one. unrealMap's MapMenu reads it to know who restores list art.
+function D.MenuSkinActive()
+  return menuHooked
 end
 
 function D.EnsureMenuSkin()

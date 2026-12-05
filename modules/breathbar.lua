@@ -13,6 +13,7 @@
 -- No timer scripts, events, or values are replaced, so the client remains the
 -- single owner of breath timing.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

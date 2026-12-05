@@ -1,3 +1,4 @@
+if not (UnrealUI or UnrealUIMobile) then return end -- shared with mobile/bags.lua
 UnrealUIItemSortDB = {
   version = 1,
 

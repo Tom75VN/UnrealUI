@@ -52,7 +52,8 @@
 -- with "The item was not found." A swap this engine cannot make is a swap it
 -- must not plan -- see IS.Swap.
 
-local U = UnrealUI
+if not (UnrealUI or UnrealUIMobile) then return end -- shared with mobile/bags.lua
+local U = UnrealUIMobile or UnrealUI
 
 -- One table rather than a top-level local per member, per the local-budget rule
 -- in .claude/rules/unreal-ui.md.

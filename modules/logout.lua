@@ -9,6 +9,7 @@
 -- known globals and `which` values below come from the existing working path;
 -- every lookup and repaint therefore remains capability-checked.
 
+if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
 local M = U.media
 

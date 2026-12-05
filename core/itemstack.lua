@@ -41,7 +41,8 @@
 -- and it goes back into the pane slot it came from. A bank with no free slot
 -- in an ordinary bank bag cannot merge pane-only stacks, and says so.
 
-local U = UnrealUI
+if not (UnrealUI or UnrealUIMobile) then return end -- shared with mobile/bags.lua
+local U = UnrealUIMobile or UnrealUI
 
 -- One table rather than a top-level local per member, per the local-budget rule
 -- in .claude/rules/unreal-ui.md.

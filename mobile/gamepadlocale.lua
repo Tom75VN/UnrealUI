@@ -1,0 +1,93 @@
+-- unrealUI :: mobile/gamepadlocale.lua
+
+if not UnrealUIMobile then return end
+
+local M = UnrealUIMobile
+
+M.AddStrings("enUS", {
+  SET_GAMEPAD_BAR = "Gamepad action bar",
+  SET_GAMEPAD_BAR_HINT = "A controller bar replaces the touch buttons while you use a pad; touch brings them back. Changes pad bindings; off restores yours. On by default.",
+  GAMEPAD_BIND_FAILED = "The controller bindings could not be changed.",
+  GAMEPAD_TARGET_MENU = "Target menu",
+  GAMEPAD_CANCEL = "Cancel",
+  GAMEPAD_HOLD_PARTY = "Hold: party",
+  GAMEPAD_ENEMY = "Target enemy",
+  GAMEPAD_FRIEND = "Target friend",
+  GAMEPAD_SELF = "Target self",
+  GAMEPAD_ASSIST = "Assist",
+  GAMEPAD_PARTY = "Party %d",
+  GAMEPAD_PARTY_ALL = "Party",
+  GAMEPAD_PET = "Target pet",
+  GAMEPAD_TOT = "Target of target",
+  GAMEPAD_RAID_MARK = "Raid marker",
+  GAMEPAD_ZOOM = "Camera zoom",
+  GAMEPAD_AUTORUN = "Auto-run",
+  GAMEPAD_MENU = "Menu",
+  GAMEPAD_BAGS = "Bags",
+})
+
+M.AddStrings("frFR", {
+  SET_GAMEPAD_BAR = "Barre d'action manette",
+  SET_GAMEPAD_BAR_HINT = "La barre manette remplace les boutons tactiles quand vous jouez a la manette; le tactile les ramene. Change les raccourcis manette; desactivez pour les retrouver. Active par defaut.",
+  GAMEPAD_BIND_FAILED = "Impossible de changer les raccourcis de la manette.",
+  GAMEPAD_TARGET_MENU = "Menu de cible",
+  GAMEPAD_CANCEL = "Annuler",
+  GAMEPAD_HOLD_PARTY = "Maintenir : groupe",
+  GAMEPAD_ENEMY = "Cibler un ennemi",
+  GAMEPAD_FRIEND = "Cibler un allie",
+  GAMEPAD_SELF = "Se cibler",
+  GAMEPAD_ASSIST = "Assister",
+  GAMEPAD_PARTY = "Groupe %d",
+  GAMEPAD_PARTY_ALL = "Groupe",
+  GAMEPAD_PET = "Cibler le familier",
+  GAMEPAD_TOT = "Cible de la cible",
+  GAMEPAD_RAID_MARK = "Marqueur de raid",
+  GAMEPAD_ZOOM = "Zoom camera",
+  GAMEPAD_AUTORUN = "Course auto",
+  GAMEPAD_MENU = "Menu",
+  GAMEPAD_BAGS = "Sacs",
+})
+
+M.AddStrings("ruRU", {
+  SET_GAMEPAD_BAR = "Панель действий геймпада",
+  SET_GAMEPAD_BAR_HINT = "Панель геймпада заменяет сенсорные кнопки, пока вы играете с геймпада; касание возвращает их. Меняет назначения геймпада; выключите, чтобы вернуть свои. По умолчанию включено.",
+  GAMEPAD_BIND_FAILED = "Не удалось изменить назначения геймпада.",
+  GAMEPAD_TARGET_MENU = "Меню цели",
+  GAMEPAD_CANCEL = "Отмена",
+  GAMEPAD_HOLD_PARTY = "Удерж.: группа",
+  GAMEPAD_ENEMY = "Выбрать врага",
+  GAMEPAD_FRIEND = "Выбрать союзника",
+  GAMEPAD_SELF = "Выбрать себя",
+  GAMEPAD_ASSIST = "Помочь",
+  GAMEPAD_PARTY = "Участник %d",
+  GAMEPAD_PARTY_ALL = "Группа",
+  GAMEPAD_PET = "Выбрать питомца",
+  GAMEPAD_TOT = "Цель цели",
+  GAMEPAD_RAID_MARK = "Метка рейда",
+  GAMEPAD_ZOOM = "Приближение камеры",
+  GAMEPAD_AUTORUN = "Автобег",
+  GAMEPAD_MENU = "Меню",
+  GAMEPAD_BAGS = "Сумки",
+})
+
+M.AddStrings("zhCN", {
+  SET_GAMEPAD_BAR = "手柄动作条",
+  SET_GAMEPAD_BAR_HINT = "使用手柄时由手柄动作条替换触屏按钮，触摸屏幕即换回。会更改手柄按键绑定，关闭即可恢复。默认开启。",
+  GAMEPAD_BIND_FAILED = "无法更改手柄按键绑定。",
+  GAMEPAD_TARGET_MENU = "目标菜单",
+  GAMEPAD_CANCEL = "取消",
+  GAMEPAD_HOLD_PARTY = "按住：队伍",
+  GAMEPAD_ENEMY = "选取敌人",
+  GAMEPAD_FRIEND = "选取友方",
+  GAMEPAD_SELF = "选取自己",
+  GAMEPAD_ASSIST = "协助",
+  GAMEPAD_PARTY = "队友%d",
+  GAMEPAD_PARTY_ALL = "队伍",
+  GAMEPAD_PET = "选取宠物",
+  GAMEPAD_TOT = "目标的目标",
+  GAMEPAD_RAID_MARK = "团队标记",
+  GAMEPAD_ZOOM = "镜头缩放",
+  GAMEPAD_AUTORUN = "自动奔跑",
+  GAMEPAD_MENU = "菜单",
+  GAMEPAD_BAGS = "背包",
+})

@@ -21,6 +21,7 @@
 -- modules/unitframes.lua because that file is close to Lua's 200 top-level
 -- local limit (rules/unreal-ui.md, "Lua local budget").
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 local M = U.media
 
@@ -170,10 +171,12 @@ end
 -- the same accessors as that page, so changing either view updates all frames.
 local function BuildHealthTextControls(frame, pad, contentTop, widgets,
                                        controls, namePrefix)
+  U.MoverPanelSection("text")
   AddCaption(frame, widgets, pad, contentTop, U.L("UF_HEALTH_TEXT_HEADER"),
              CONTENT_WIDTH)
 
   local leftLabel = U.CreateSettingsLabel(frame, {
+    field = true,
     size = M.fontSize.small,
     color = M.color.accent,
     inherits = "GameFontNormalSmall",
@@ -187,6 +190,7 @@ local function BuildHealthTextControls(frame, pad, contentTop, widgets,
   end
 
   local sideLabel = U.CreateSettingsLabel(frame, {
+    field = true,
     size = M.fontSize.small,
     color = M.color.accent,
     inherits = "GameFontNormalSmall",
@@ -202,6 +206,7 @@ local function BuildHealthTextControls(frame, pad, contentTop, widgets,
 
   local left = U.CreateDropdown(frame, {
     name = namePrefix .. "HealthTextLeft",
+    title = U.L("UF_HEALTH_TEXT_LEFT"),
     width = HEALTH_DROPDOWN_WIDTH,
     height = 24,
     rowHeight = 20,
@@ -221,6 +226,7 @@ local function BuildHealthTextControls(frame, pad, contentTop, widgets,
 
   local right = U.CreateDropdown(frame, {
     name = namePrefix .. "HealthTextRight",
+    title = U.L("UF_HEALTH_TEXT_RIGHT"),
     width = HEALTH_DROPDOWN_WIDTH,
     height = 24,
     rowHeight = 20,
@@ -253,6 +259,7 @@ local function BuildHealthTextControls(frame, pad, contentTop, widgets,
   for i = 1, 2 do
     local side = sides[i]
     local label = U.CreateSettingsLabel(frame, {
+      field = true,
       size = M.fontSize.small,
       color = M.color.accent,
       inherits = "GameFontNormalSmall",
@@ -266,6 +273,7 @@ local function BuildHealthTextControls(frame, pad, contentTop, widgets,
     end
     local dropdown = U.CreateDropdown(frame, {
       name = namePrefix .. side.name,
+      title = U.L(side.caption),
       width = HEALTH_DROPDOWN_WIDTH,
       height = 24,
       rowHeight = 20,
@@ -298,6 +306,7 @@ local function BuildHealthTextControls(frame, pad, contentTop, widgets,
   for i = 1, 2 do
     local side = sizes[i]
     local label = U.CreateSettingsLabel(frame, {
+      field = true,
       size = M.fontSize.small,
       color = M.color.accent,
       inherits = "GameFontNormalSmall",
@@ -311,6 +320,7 @@ local function BuildHealthTextControls(frame, pad, contentTop, widgets,
     end
     local dropdown = U.CreateDropdown(frame, {
       name = namePrefix .. side.name,
+      title = U.L(side.caption),
       width = HEALTH_DROPDOWN_WIDTH,
       height = 24,
       rowHeight = 20,
@@ -539,11 +549,13 @@ local function BuildPanel(def, frame, contentTop, contentWidth)
   BuildHealthTextControls(frame, pad, contentTop, widgets, controls,
                           def.namePrefix)
 
+  U.MoverPanelSection("layout")
   BuildGroup(frame, pad, contentTop, HEALTH_SECTION_HEIGHT, def.toggles,
              widgets, controls,
              def.namePrefix)
 
   -- The aura rows this frame carries (modules/auras.lua).
+  U.MoverPanelSection("auras")
   AddCaption(frame, widgets, pad,
              contentTop - HEALTH_SECTION_HEIGHT - layout.auraCaption,
              U.L("UF_TAB_AURAS"), contentWidth)
@@ -554,6 +566,7 @@ local function BuildPanel(def, frame, contentTop, contentWidth)
   -- Which of the two frames draws the points. It is one stored value, so both
   -- panels show it and either one may write it.
   if ComboClass() then
+    U.MoverPanelSection("layout")
     AddCaption(frame, widgets, pad,
                contentTop - HEALTH_SECTION_HEIGHT - layout.comboCaption,
                U.L("UF_COMBO_POINTS_HEADER"), contentWidth)
@@ -615,6 +628,7 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
   BuildHealthTextControls(frame, pad, contentTop, widgets, controls,
                           "UnrealUIPartyFrameMover")
   contentTop = contentTop - HEALTH_SECTION_HEIGHT
+  U.MoverPanelSection("layout")
 
   local function BeginLiveEdit()
     if type(U.FreezeMoverPanel) == "function" then U.FreezeMoverPanel() end
@@ -696,6 +710,7 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
     table.insert(widgets, raid)
   end
 
+  U.MoverPanelSection("auras")
   if type(U.AuraPartyIconSizeLimits) == "function" then
     local min, max, step = U.AuraPartyIconSizeLimits()
     local iconSize = U.CreateSlider(frame, {
@@ -717,6 +732,7 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
   end
   portraitOffset = portraitOffset + PARTY_ICON_SLIDER_HEIGHT
 
+  U.MoverPanelSection("hots")
   AddCaption(frame, widgets, pad,
              contentTop - PARTY_LAYOUT.hotCaption - portraitOffset,
              U.L("HOTS_HEADER"), contentWidth)
@@ -734,6 +750,7 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
   table.insert(widgets, enabled)
 
   local cornerLabel = U.CreateSettingsLabel(frame, {
+    field = true,
     size = M.fontSize.small,
     color = M.color.accent,
     inherits = "GameFontNormalSmall",
@@ -760,6 +777,7 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
 
   local corner = U.CreateDropdown(frame, {
     name = "UnrealUIPartyFrameMoverHotsCorner",
+    title = U.L("HOTS_CORNER"),
     width = DROPDOWN_WIDTH,
     height = 24,
     rowHeight = 20,
@@ -842,6 +860,7 @@ local function BuildPetPanel(frame, contentTop, contentWidth)
   local controls = {}
   BuildHealthTextControls(frame, pad, contentTop, widgets,
                           controls, "UnrealUIPetFrameMover")
+  U.MoverPanelSection("layout")
 
   local portrait3d = U.CreateCheckbox(frame, {
     name = "UnrealUIPetFrameMoverPortrait3D",

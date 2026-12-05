@@ -57,7 +57,12 @@
 -- each other), tooltips and dropdown menus (placed against the cursor or their
 -- owner every time they open), and frames not parented to UIParent (their edges
 -- are in another frame's space).
+--
+-- A frame with `uuiScreenGuardOff` set was put off screen on purpose and is left there:
+-- the mobile windows keep the client's window parked that way
+-- (mobile/dialog.lua, mobile/merchant.lua).
 
+if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
 
 local sg = {
@@ -166,6 +171,79 @@ local function Overshoot(left, bottom, width, height, screenWidth, screenHeight)
     dy = -bottom
   end
   return dx, dy
+end
+
+-- ---------------------------------------------------------------------------
+-- Screen references
+--
+-- UIParent's layout span changes with the resolution and the UI scale, so an
+-- offset from one fixed corner means a different place on every screen: a bar
+-- dropped at the bottom right kept its distance from the TOP LEFT. A stored
+-- position is therefore re-expressed against the part of the screen it was
+-- dropped in -- an edge or the centre, per axis -- through its relativePoint
+-- alone. Its own point, and so its growth direction, is kept, and it is drawn
+-- in the same place when nothing changed.
+--
+-- A frame's size is fixed in layout units, so scaling every coordinate in
+-- proportion to the span instead would push neighbouring bars into each other.
+-- ---------------------------------------------------------------------------
+
+-- The reference for an interval: 0 the low edge, 0.5 the centre, 1 the high
+-- edge, whichever is nearest.
+function U.ScreenReference(low, high, span)
+  local fromLow, fromHigh = low, span - high
+  local fromMiddle = math.abs((low + high) / 2 - span / 2)
+  if fromMiddle <= fromLow and fromMiddle <= fromHigh then return 0.5 end
+  return fromLow <= fromHigh and 0 or 1
+end
+
+function sg.ReferenceName(factorX, factorY)
+  local vertical = factorY == 1 and "TOP" or factorY == 0 and "BOTTOM" or ""
+  local horizontal = factorX == 1 and "RIGHT" or factorX == 0 and "LEFT" or ""
+  local name = vertical .. horizontal
+  return name ~= "" and name or "CENTER"
+end
+
+-- The rectangle a stored position draws `frame` at, in UIParent layout units.
+function U.StoredRect(frame, position)
+  if not frame or type(position) ~= "table" then return nil end
+  local width, height = FrameSize(frame)
+  if not width then return nil end
+  local ratio = LayoutRatio(frame)
+  local relativePoint = position.relativePoint or position.point
+  width, height = width * ratio, height * ratio
+  local left = U.UILayoutWidth() * PointFactor(relativePoint, "LEFT", "RIGHT") +
+               (tonumber(position.x) or 0) * ratio -
+               width * PointFactor(position.point, "LEFT", "RIGHT")
+  local bottom = U.UILayoutHeight() *
+                 PointFactor(relativePoint, "BOTTOM", "TOP") +
+                 (tonumber(position.y) or 0) * ratio -
+                 height * PointFactor(position.point, "BOTTOM", "TOP")
+  return left, bottom, width, height
+end
+
+-- Re-expresses the position stored under `id` against a screen reference, its
+-- own nearest one unless factors are given. A position not pinned yet was just
+-- dropped, or predates this: it is taken from where the clamp draws it.
+function U.PinStoredPosition(id, frame, factorX, factorY)
+  local position = U.GetPosition(id)
+  if not position then return false end
+  if not position.pinned then
+    position = U.ClampPositionToScreen(frame, position)
+  end
+  local left, bottom, width, height = U.StoredRect(frame, position)
+  if not left then return false end
+
+  local spanX, spanY = U.UILayoutWidth(), U.UILayoutHeight()
+  factorX = factorX or U.ScreenReference(left, left + width, spanX)
+  factorY = factorY or U.ScreenReference(bottom, bottom + height, spanY)
+  local ratio = LayoutRatio(frame)
+  return U.SavePinnedPosition(id, position.point,
+    sg.ReferenceName(factorX, factorY),
+    (left + width * PointFactor(position.point, "LEFT", "RIGHT") -
+     spanX * factorX) / ratio,
+    (bottom + height * PointFactor(position.point, "BOTTOM", "TOP") -
+     spanY * factorY) / ratio)
 end
 
 -- position  { point, relativePoint, x, y } in UIParent units, as stored.
@@ -399,6 +477,7 @@ end
 function U.CheckOnScreen(frame)
   local options = sg.guarded[frame]
   if not options or not IsShown(frame) or sg.holds[frame] then return false end
+  if frame.uuiScreenGuardOff then return false end
   if type(options.suspended) == "function" and options.suspended() then
     return false
   end
@@ -410,6 +489,9 @@ function U.CheckOnScreen(frame)
     U.SavePosition(options.id, position.point, position.relativePoint,
                    position.x, position.y)
   end
+  -- After the fit and the clamp, so the place it is pinned at is the final one.
+  local stored = options.id and U.GetPosition(options.id)
+  if stored and not stored.pinned then U.PinStoredPosition(options.id, frame) end
   if (restored or fitted or position) and type(options.onChanged) == "function" then
     options.onChanged(frame)
   end
