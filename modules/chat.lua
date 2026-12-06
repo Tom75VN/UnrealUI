@@ -69,6 +69,22 @@ local function LayoutSizeFor(target)
   return U.UILayoutWidth() / ratio, U.UILayoutHeight() / ratio
 end
 
+-- The highest the chat's top edge may reach, in the chat's own units: the
+-- screen top less the General tab, which sits above the chat (user report
+-- 2026-12-06: a tall chat pushed its tab off the screen).
+local TAB_HEIGHT = 32
+local TOP_GAP = 4
+
+local function TopLimit()
+  local _, layoutHeight = LayoutSizeFor(frame)
+  local tab = _G["ChatFrame1Tab"]
+  local tabHeight = ReadNumber(tab, "GetHeight")
+  if not tabHeight or tabHeight <= 0 then tabHeight = TAB_HEIGHT end
+  local limit = layoutHeight - tabHeight - TOP_GAP
+  if limit < MIN_HEIGHT then limit = MIN_HEIGHT end
+  return limit
+end
+
 local function AnchorGrip()
   if not grip or not frame then return end
   grip:ClearAllPoints()
@@ -175,10 +191,11 @@ local function SavedGeometry()
   local bottom = tonumber(config.bottom)
   if not (width and height and left and bottom) then return nil end
 
-  local layoutWidth, layoutHeight = LayoutSizeFor(frame)
+  local layoutWidth = LayoutSizeFor(frame)
+  local limit = TopLimit()
   width = Clamp(width, MIN_WIDTH, layoutWidth - left)
-  height = Clamp(height, MIN_HEIGHT, layoutHeight)
-  bottom = Clamp(bottom, 0, layoutHeight - height)
+  height = Clamp(height, MIN_HEIGHT, limit)
+  bottom = Clamp(bottom, 0, limit - height)
   return width, height, left, bottom
 end
 
@@ -294,7 +311,7 @@ end
 local function GeometryAtGrip(gripLeft, gripBottom)
   local deltaX = gripLeft - startGripLeft
   local deltaY = gripBottom - startGripBottom
-  local fixedTop = startFrameBottom + startFrameHeight
+  local fixedTop = math.min(startFrameBottom + startFrameHeight, TopLimit())
 
   local layoutWidth = LayoutSizeFor(frame)
   local maxWidth = layoutWidth - startFrameLeft
@@ -781,12 +798,66 @@ function Chat:OnInit()
   end
 end
 
+-- The channel name and typed text in the chat input could be drawn black on
+-- the dark input (user report 2026-12-06). Any of them reading as black is
+-- repainted in the chat type's colour; other colours are left alone.
+local function InputColor(box)
+  local info
+  if type(ChatTypeInfo) == "table" then
+    local kind = box.chatType
+    if type(kind) ~= "string" and type(box.GetAttribute) == "function" then
+      local ok, value = pcall(box.GetAttribute, box, "chatType")
+      if ok then kind = value end
+    end
+    if kind == "CHANNEL" and box.channelTarget then
+      info = ChatTypeInfo["CHANNEL" .. tostring(box.channelTarget)]
+    end
+    if not info and type(kind) == "string" then info = ChatTypeInfo[kind] end
+  end
+  if info and tonumber(info.r) and tonumber(info.g) and tonumber(info.b)
+     and info.r + info.g + info.b > 0.6 then
+    return info.r, info.g, info.b
+  end
+  return 1, 0.75, 0.75
+end
+
+local function FixInputColor()
+  local box = U.G("ChatFrameEditBox")
+  if not box then return end
+  local targets = { U.G("ChatFrameEditBoxHeader"), box }
+  local i
+  for i = 1, 2 do
+    local target = targets[i]
+    local ok, r, g, b = false, nil, nil, nil
+    if target and type(target.GetTextColor) == "function" then
+      ok, r, g, b = pcall(target.GetTextColor, target)
+    end
+    r, g, b = tonumber(r), tonumber(g), tonumber(b)
+    if ok and r and g and b and r + g + b <= 0.6 then
+      pcall(target.SetTextColor, target, InputColor(box))
+    end
+  end
+end
+
+local function HookInputColor()
+  if type(hooksecurefunc) == "function"
+     and type(ChatEdit_UpdateHeader) == "function" then
+    pcall(hooksecurefunc, "ChatEdit_UpdateHeader", FixInputColor)
+  end
+  local box = U.G("ChatFrameEditBox")
+  if box and type(box.HookScript) == "function" then
+    pcall(box.HookScript, box, "OnShow", FixInputColor)
+  end
+end
+
 function Chat:OnEnable()
   frame = U.G("ChatFrame1")
   if not frame then
     U.Error("chat resize: ChatFrame1 is unavailable")
     return
   end
+
+  HookInputColor()
 
   CreateGrip()
   U.ApplyChatAppearance()

@@ -182,8 +182,8 @@ function CS.HoldButton()
   local busy = chat.busy
   chat.busy = true
   Call(button, "ClearAllPoints")
-  Call(button, "SetPoint", "BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -8,
-    (chat.fullBottom or 0) + 8)
+  Call(button, "SetPoint", "BOTTOMRIGHT", UIParent, "BOTTOMRIGHT",
+    -8 - chat.FrameGap(), (chat.fullBottom or 0) + 8)
   chat.busy = busy
 end
 
@@ -211,7 +211,8 @@ function CS.Layout()
   cover:SetFrameLevel(level + 2)
   cover:ClearAllPoints()
   cover:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
-  cover:SetPoint("TOPRIGHT", UIParent, "BOTTOMRIGHT", 0, chat.fullBottom or 0)
+  cover:SetPoint("TOPRIGHT", UIParent, "BOTTOMRIGHT", -chat.RightGap(),
+    chat.fullBottom or 0)
   cover:Show()
   local _, own = Call(box, "GetFrameLevel")
   if (tonumber(own) or 0) <= level + 2 then
@@ -225,8 +226,7 @@ function CS.Metrics()
   local frame = Global("ChatFrame1")
   local _, _, size = Call(frame, "GetFont")
   local _, scale = Call(frame, "GetEffectiveScale")
-  local _, width = Call(UIParent, "GetWidth")
-  if tonumber(width) then CS.width = tonumber(width) end
+  CS.width = chat.PanelWidth() or CS.width
   size, scale = tonumber(size), tonumber(scale)
   if not size or not scale then return end
   local _, one = CS.Ruler("A")
@@ -296,8 +296,10 @@ function CS.Over(x, y)
   local _, scale = Call(UIParent, "GetEffectiveScale")
   if not chat.full or not tonumber(scale) then return false end
   if y <= (chat.fullBottom or 0) * scale then return false end
+  if x > (chat.PanelWidth() or 100000) then return false end
   local SC = M.scroll
   if SC.Over(chat.buttons and chat.buttons.close, x, y)
+    or SC.Over(chat.buttons and chat.buttons.collapse, x, y)
     or SC.Over(Global("ChatFrame1BottomButton"), x, y) then return false end
   local n
   for n = 1, table.getn(CS.menus) do

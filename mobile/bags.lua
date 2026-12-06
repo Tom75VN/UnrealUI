@@ -557,6 +557,14 @@ function bw.Paint(b)
     end
   end
 
+  -- Retail's junk coin on a poor-quality bag item while a vendor is open
+  -- (modules/bags.lua does the same on desktop).
+  if M.SetItemSlotJunk then
+    M.SetItemSlotJunk(b, not e.kind and e.bag >= 0 and e.bag <= 4 and
+                      b.hasItem and tonumber(quality) == 0 and
+                      M.MerchantOpen() or false)
+  end
+
   local star = link and not e.kind and e.bag >= 0 and not bw.InBank(e.bag) and
                M.IsFavoriteLink(link) or false
   if b.starred ~= star then
@@ -1707,6 +1715,7 @@ function bw.Dock(owner, area, wide, onClose)
     bw.frame:SetParent(owner)
     bw.frame:SetFrameStrata(owner:GetFrameStrata())
     bw.SetLevel(owner:GetFrameLevel() + 20)
+    if bw.detail and bw.detail.panel then bw.detail.Restrata(bw.detail.panel, 1) end
     bw.Fit(width / bw.k, height / bw.k)
     bw.Anchor()
     bw.Open()
@@ -1730,6 +1739,7 @@ function bw.Undock()
   frame:SetParent(UIParent)
   frame:SetFrameStrata("HIGH")
   bw.SetLevel(20)
+  if bw.detail and bw.detail.panel then bw.detail.Restrata(bw.detail.panel, 1) end
   bw.Fit(bw.normal.width, bw.normal.height)
   bw.Anchor()
 end

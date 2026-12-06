@@ -269,7 +269,7 @@ end
 -- the chat short of the screen (user screenshot).
 chat.fullStrata = "FULLSCREEN_DIALOG"
 chat.shadeStrata = "FULLSCREEN"
-chat.shadeAlpha = 0.75
+chat.shadeAlpha = 0.6        -- 0.75 less 20% (user request 2026-12-06)
 chat.shadeName = "UnrealUIMobileChatShade"
 chat.faded = {}             -- HUD frames made invisible, with their alpha
 chat.raised = {}            -- input buttons lifted over the shade
@@ -285,10 +285,100 @@ function chat.Shade()
     dark:SetVertexColor(0, 0, 0)
     dark:SetAlpha(chat.shadeAlpha)
     dark:SetAllPoints(shade)
+    shade.dark = dark
     shade:Hide()
     chat.shade = shade
   end
   return chat.shade
+end
+
+-- Half width ---------------------------------------------------------------
+
+-- The full screen chat can be folded to the left half of the screen with the
+-- button left of the red X (user request 2026-12-06), so the game stays in
+-- view. The choice is kept per character and used the next time it opens. The
+-- shade still covers the whole screen for touches (the faded HUD must not be
+-- tapped), only its dark paint stops at the chat's right edge.
+chat.halfFraction = 0.476       -- the 56% it first drew, less 15%
+
+function chat.IsHalf()
+  return type(UnrealUIMobileDB) == "table" and type(UnrealUIMobileDB.chat) == "table"
+    and UnrealUIMobileDB.chat.half == true
+end
+
+-- Offsets of SetPoint are in the coordinates GetLeft / GetRight report, which
+-- are wider than UIParent:GetWidth (emulator 2026-12-06: 1558.4 against 1371.4,
+-- scale 0.88); a gap taken from GetWidth left the chat 12% too wide.
+function chat.CoordWidth()
+  local _, left = Call(UIParent, "GetLeft")
+  local _, right = Call(UIParent, "GetRight")
+  left, right = tonumber(left), tonumber(right)
+  if left and right and right > left then return right - left end
+  local _, width = Call(UIParent, "GetWidth")
+  return tonumber(width)
+end
+
+-- What the dark shade and the strip under the input leave free on the right.
+function chat.RightGap()
+  local width = chat.CoordWidth()
+  if width and chat.IsHalf() then return width * (1 - chat.halfFraction) end
+  return 0
+end
+
+-- The chat window's own backdrop (ChatFrame1MobilePanel) reaches 10 past the
+-- frame's right edge, so the frame stops that much short of the shade's edge
+-- and the border lands on it. Full screen it is off the screen.
+chat.edge = 10
+
+-- What the frame, its input and our buttons leave free on the right.
+function chat.FrameGap()
+  if chat.IsHalf() then return chat.RightGap() + chat.edge end
+  return 0
+end
+
+-- The frame's width in the units GetWidth / SetWidth use.
+function chat.PanelWidth()
+  local _, width = Call(UIParent, "GetWidth")
+  width = tonumber(width)
+  local coord = chat.CoordWidth()
+  if width and coord and coord > 0 then
+    return width * math.max(coord - chat.FrameGap(), 0) / coord
+  end
+  return width
+end
+
+function chat.LayoutShade()
+  local dark = chat.Shade().dark
+  dark:ClearAllPoints()
+  dark:SetPoint("BOTTOMLEFT", chat.shade, "BOTTOMLEFT", 0, 0)
+  dark:SetPoint("TOPRIGHT", chat.shade, "TOPRIGHT", -chat.RightGap(), 0)
+  chat.LayoutOutside()
+end
+
+-- A tap on the game side of the half width chat closes the chat, as the red X
+-- does (user request 2026-12-06). Over the shade, which still takes the touch.
+function chat.LayoutOutside()
+  local outside = chat.outside
+  if not outside then
+    outside = CreateFrame("Button", "UnrealUIMobileChat_outside", UIParent)
+    outside:SetFrameStrata(chat.shadeStrata)
+    outside:EnableMouse(true)
+    outside:SetScript("OnClick", function()
+      if chat.full and chat.IsHalf() then chat.CloseInput() end
+    end)
+    outside:Hide()
+    chat.outside = outside
+  end
+  if not chat.IsHalf() then
+    outside:Hide()
+    return
+  end
+  local _, level = Call(chat.shade, "GetFrameLevel")
+  outside:SetFrameLevel((tonumber(level) or 1) + 2)
+  outside:ClearAllPoints()
+  outside:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", 0, 0)
+  outside:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMRIGHT", -chat.RightGap(), 0)
+  outside:Show()
 end
 
 function chat.IsChatName(frame)
@@ -709,8 +799,58 @@ function chat.ShowClose(size)
   button:SetHeight(1.1 * size)
   button:SetFrameLevel((tonumber(level) or 1) + 10)
   button:ClearAllPoints()
-  button:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -8, -8)
+  button:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -8 - chat.FrameGap(), -8)
   button:Show()
+  chat.ShowCollapse(size)
+end
+
+-- Folds the chat to half the screen width and back: left of the red X. The
+-- Modern WoW red button atlas (U.CreateRedGlyphButton): the minimize cell while
+-- the chat is full, the maximize cell while it is half.
+function chat.NewCollapse()
+  local U = UnrealUI
+  if not U or type(U.CreateRedGlyphButton) ~= "function" then return nil end
+  local button = U.CreateRedGlyphButton(UIParent, {
+    name = "UnrealUIMobileChat_collapse", size = 40, glyph = "minimize",
+    onClick = function() chat.ToggleHalf() end,
+  })
+  if button then button:SetFrameStrata(chat.fullStrata) end
+  return button
+end
+
+function chat.ShowCollapse(size)
+  local close = chat.buttons.close
+  local button = chat.buttons.collapse
+  if not button then
+    button = chat.NewCollapse()
+    if not button then return end
+    chat.buttons.collapse = button
+  end
+  local _, level = Call(Global("ChatFrame1"), "GetFrameLevel")
+  button:SetWidth(1.1 * size)
+  button:SetHeight(1.1 * size)
+  button:SetFrameLevel((tonumber(level) or 1) + 10)
+  button:ClearAllPoints()
+  button:SetPoint("TOPRIGHT", close, "TOPLEFT", -8, 0)
+  button.uuiSetGlyph(chat.IsHalf() and "maximize" or "minimize")
+  button:Show()
+end
+
+-- Flips the width and keeps it for the next opening.
+function chat.ToggleHalf()
+  if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
+  if type(UnrealUIMobileDB.chat) ~= "table" then UnrealUIMobileDB.chat = {} end
+  UnrealUIMobileDB.chat.half = not chat.IsHalf()
+  if not chat.full then return end
+  chat.CloseMenus()
+  if chat.scroll then chat.scroll.Metrics() end
+  chat.LayoutShade()
+  chat.AnchorFull()
+  local frame = Global("ChatFrame1")
+  local rect = frame and chat.Rect(frame)
+  local drop = rect and chat.InputDrop(rect) or 40
+  chat.ShowButtons(math.max((chat.fullBottom or 0) - drop, 0))
+  if chat.scroll then chat.scroll.Layout() end
 end
 
 function chat.ShowButtons(inputBottom)
@@ -730,8 +870,9 @@ function chat.ShowButtons(inputBottom)
     button:SetHeight(size)
     button:SetFrameLevel((tonumber(level) or 1) + 10)
     button:ClearAllPoints()
-    button:SetPoint("CENTER", UIParent, def.side, def.slot * size,
-      inputBottom + size / 2)
+    local x = def.slot * size
+    if def.side == "BOTTOMRIGHT" then x = x - chat.FrameGap() end
+    button:SetPoint("CENTER", UIParent, def.side, x, inputBottom + size / 2)
     button:Show()
   end
   chat.NarrowInput(size, inputBottom)
@@ -864,6 +1005,7 @@ function chat.Expand()
     chat.boxStrata = strata
     Call(box, "SetFrameStrata", chat.fullStrata)
     Call(frame, "SetFrameStrata", chat.fullStrata)
+    chat.LayoutShade()
     chat.Shade():Show()
     chat.ApplyMinimap()
     if chat.scroll then chat.scroll.Begin() end
@@ -892,14 +1034,15 @@ function chat.AnchorFull()
   local above = scroll and scroll.Above() or 0
   local bottom = chat.fullBottom
   local busy = chat.busy
+  local gap = chat.FrameGap()
   chat.busy = true
   Call(frame, "ClearAllPoints")
   Call(frame, "SetPoint", "BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0,
     (bottom - shift) / rect.r)
-  Call(frame, "SetPoint", "TOPRIGHT", UIParent, "TOPRIGHT", 0,
+  Call(frame, "SetPoint", "TOPRIGHT", UIParent, "TOPRIGHT", -gap / rect.r,
     (above - shift) / rect.r)
   -- The client keeps reporting the set size, which lines may wrap by.
-  Call(frame, "SetWidth", uiWidth / rect.r)
+  Call(frame, "SetWidth", chat.PanelWidth() / rect.r)
   Call(frame, "SetHeight", math.max(uiHeight - bottom + above, 40) / rect.r)
   chat.busy = busy
   if scroll then
@@ -920,6 +1063,7 @@ function chat.Shrink()
   chat.ShowHud()
   chat.RestoreEmote()
   chat.Shade():Hide()
+  if chat.outside then chat.outside:Hide() end
   chat.ApplyMinimap()
   local frame = Global("ChatFrame1")
   Call(frame, "SetFrameStrata", chat.strata)

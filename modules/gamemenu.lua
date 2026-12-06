@@ -63,6 +63,7 @@ local uuiButton
 local bindButton
 local editModeButton
 local supportButton
+local addOnsButton
 local gameSettingsButton
 local closeButton
 
@@ -120,10 +121,20 @@ local function HideGameSettingsRows()
     local button = U.G(name)
     if button then pcall(button.Hide, button) end
   end
+  local addons = U.G("GameMenuButtonAddOns")
+  if addons then pcall(addons.Hide, addons) end
 end
 
 local function IsNamed(button, name)
   return button and button == U.G(name)
+end
+
+-- The client's own AddOns row. UnrealUI's AddOns window (modules/addons.lua)
+-- takes its seat on desktop, so the native row goes the way the four settings
+-- rows did.
+local function IsNativeAddOnsRow(button)
+  if U.mobile or not button then return false end
+  return IsNamed(button, "GameMenuButtonAddOns")
 end
 
 -- The caption the client drew on a native row, read raw (NativeText below
@@ -368,6 +379,11 @@ local function OpenGameSettings(frame)
   end
 end
 
+local function OpenAddOns(frame)
+  HideMenu(frame)
+  if type(U.OpenAddOns) == "function" then U.OpenAddOns() end
+end
+
 local function OpenQuickBinding(frame)
   HideMenu(frame)
   if type(U.OpenQuickBind) == "function" then
@@ -479,6 +495,15 @@ local function EnsureOwnButtons(frame)
     RaiseAbove(supportButton, frame, 20)
   end
 
+  -- The AddOns window's row, in the block with Edit Mode / Quick Binding /
+  -- Support (user request, 2026-12-06).
+  if not addOnsButton then
+    addOnsButton = skin.OwnButton(frame, "UnrealUIGameMenuAddOnsButton",
+      U.L("GAMEMENU_ADDONS"),
+      function() OpenAddOns(frame) end)
+    RaiseAbove(addOnsButton, frame, 20)
+  end
+
   -- Labelled with the client's own wording for this row rather than "Close"
   -- (user request, 2026-09-22): it is the menu's Return to Game, and it stands
   -- in for the native GameMenuButtonContinue this module hides.
@@ -502,7 +527,8 @@ local function CaptureOrder(frame, buttons)
     if button ~= continueBtn and button ~= gameSettingsButton and
        button ~= uuiButton and button ~= bindButton and
        button ~= editModeButton and button ~= supportButton and
-       button ~= closeButton then
+       button ~= addOnsButton and button ~= closeButton and
+       not IsNativeAddOnsRow(button) then
       table.insert(sorted, button)
     end
   end
@@ -531,6 +557,7 @@ local function CaptureOrder(frame, buttons)
     InsertOwn(editModeButton)
     InsertOwn(bindButton)
     InsertOwn(supportButton)
+    InsertOwn(addOnsButton)
     editInserted = true
   end
 
@@ -570,6 +597,7 @@ local function ButtonGroup(button)
   if IsClosingRow(button) then return 4 end
   if button == uuiButton or button == bindButton or
      button == editModeButton or button == supportButton or
+     button == addOnsButton or
      IsNamed(button, "GameMenuButtonKeybindings") or
      IsMacrosRow(button) or
      IsNamed(button, "GameMenuButtonAddOns") then return 3 end
@@ -731,7 +759,7 @@ local function Layout(frame)
     if IsShownRow(button) then
       if button ~= gameSettingsButton and button ~= uuiButton and button ~= bindButton and
          button ~= editModeButton and button ~= supportButton and
-         button ~= closeButton then
+         button ~= addOnsButton and button ~= closeButton then
         skin.StyleRow(button)
       end
 
@@ -1045,6 +1073,7 @@ classicMenu.OWN = {
   ["UnrealUIGameMenuQuickBindButton"] = true,
   ["UnrealUIGameMenuEditModeButton"] = true,
   ["UnrealUIGameMenuSupportButton"] = true,
+  ["UnrealUIGameMenuAddOnsButton"] = true,
 }
 
 function classicMenu.NameOf(object)
@@ -1058,7 +1087,8 @@ end
 function classicMenu.IsOwn(button)
   if not button then return false end
   if button == classicMenu.settings or button == classicMenu.bind or
-     button == classicMenu.editMode or button == classicMenu.support then
+     button == classicMenu.editMode or button == classicMenu.support or
+     button == classicMenu.addOns then
     return true
   end
   if button.uuiClassicMenuVisual then return true end
@@ -1334,7 +1364,9 @@ end
 
 function classicMenu.Ensure(frame)
   if classicMenu.options and classicMenu.settings and classicMenu.bind and
-     classicMenu.editMode and classicMenu.support then return end
+     classicMenu.editMode and classicMenu.support and classicMenu.addOns then
+    return
+  end
   classicMenu.template = classicMenu.template or classicMenu.FindTemplate(frame)
 
   classicMenu.options = classicMenu.options or classicMenu.CreateButton(
@@ -1357,6 +1389,10 @@ function classicMenu.Ensure(frame)
   classicMenu.support = classicMenu.support or classicMenu.CreateButton(
     frame, "UnrealUIGameMenuSupportButton", U.L("GAMEMENU_SUPPORT"),
       function() OpenSupport(frame) end)
+
+  classicMenu.addOns = classicMenu.addOns or classicMenu.CreateButton(
+    frame, "UnrealUIGameMenuAddOnsButton", U.L("GAMEMENU_ADDONS"),
+      function() OpenAddOns(frame) end)
 end
 
 -- Native rows, top to bottom, excluding the two UnrealUI adds.
@@ -1453,6 +1489,7 @@ function classicMenu.CaptureOrder(frame)
     table.insert(result, classicMenu.editMode)
     table.insert(result, classicMenu.bind)
     table.insert(result, classicMenu.support)
+    table.insert(result, classicMenu.addOns)
     editInserted = true
   end
 
@@ -1463,6 +1500,8 @@ function classicMenu.CaptureOrder(frame)
         table.insert(result, classicMenu.options)
         settingsInserted = true
       end
+    elseif IsNativeAddOnsRow(button) then
+      -- Replaced by the AddOns window's own row above.
     elseif classicMenu.IsReturnRow(button) then
       returnRow = button
     elseif IsClosingRow(button) then
@@ -1490,6 +1529,7 @@ function classicMenu.Group(button)
   if IsClosingRow(button) then return 4 end
   if button == classicMenu.settings or button == classicMenu.bind or
      button == classicMenu.editMode or button == classicMenu.support or
+     button == classicMenu.addOns or
      IsMacrosRow(button) or IsNamed(button, "GameMenuButtonAddOns") then
     return 3
   end
@@ -1506,7 +1546,8 @@ function classicMenu.Layout()
 
   classicMenu.Ensure(frame)
   if not classicMenu.options or not classicMenu.settings or not classicMenu.bind or
-     not classicMenu.editMode or not classicMenu.support then return end
+     not classicMenu.editMode or not classicMenu.support or
+     not classicMenu.addOns then return end
 
   HideGameSettingsRows()
 
@@ -1615,7 +1656,8 @@ function U.DumpGameMenu()
   local names = { "UnrealUIGameMenuOptionsButton", "UnrealUIGameMenuButton",
                   "UnrealUIGameMenuQuickBindButton",
                   "UnrealUIGameMenuEditModeButton",
-                  "UnrealUIGameMenuSupportButton" }
+                  "UnrealUIGameMenuSupportButton",
+                  "UnrealUIGameMenuAddOnsButton" }
   local i
   for i = 1, table.getn(names) do
     local button = U.G(names[i])

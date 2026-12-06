@@ -2,7 +2,8 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.14.0
+## Version: 0.14.1
+## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
 ## SavedVariablesPerCharacter: UnrealUIProfileDB, UnrealUIFavoriteDB, UnrealUIBankCountDB, UnrealUIBankCacheDB, UnrealUIEquipmentSetDB, UnrealUIMobileDB
@@ -123,6 +124,8 @@ modules\gamesettings.lua
 # Rebuilds a hosted settings page as Forever's settings list; needs
 # U.gameSettings from the line above.
 modules\gamesettingslist.lua
+# The AddOns window the Escape menu's AddOns row opens: list, on/off, Reload UI.
+modules\addons.lua
 modules\logout.lua
 # One-time login reminder to like UnrealUI in the launcher.
 modules\supportpopup.lua

@@ -283,11 +283,14 @@ function round.StyleNative(entry)
   -- carry the icon (a see-through overlay there made it vanish on press).
   local normal, newNormal = round.NativeArt(button, entry, "Normal")
   local pushed, newPushed = round.NativeArt(button, entry, "Pushed")
-  if newNormal or newPushed then st.size = nil end
+  -- Disabled while the player moves it (quickmove.lua): else the icon vanishes.
+  local off, newOff = round.NativeArt(button, entry, "Disabled")
+  if newNormal or newPushed or newOff then st.size = nil end
 
   local ok, size = Call(button, "GetWidth")
   size = ok and tonumber(size) or nil
-  if not size or size <= 0 or size == st.size or not normal or not pushed then
+  if not size or size <= 0 or size == st.size or not normal or not pushed
+    or not off then
     return
   end
   st.size = size
@@ -296,7 +299,7 @@ function round.StyleNative(entry)
   st.ring:SetWidth(S)
   st.ring:SetHeight(S)
   local _, tex
-  for _, tex in ipairs({ normal, pushed }) do
+  for _, tex in ipairs({ normal, pushed, off }) do
     tex:ClearAllPoints()
     tex:SetPoint("CENTER", button, "CENTER", 0, 0)
     tex:SetWidth(disc)

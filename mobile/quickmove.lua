@@ -29,6 +29,11 @@ mv.touchGap = 0.2     -- a move after this pause is a new touch
 mv.maxJump = 120      -- and so is a longer jump, UIParent units
 mv.tapGrace = 0.35    -- a click this soon after a move or the start is not a tap
 mv.hooked, mv.own = {}, {}
+-- Jump and target (hudarc.lua) are the client's own buttons: tapped far more
+-- than a menu icon, so they need a longer hold (user request 2026-12-06), and
+-- like a slot they run the client's click, so they are disabled while moving.
+mv.nativeHold = 1.0
+mv.native, mv.holdFor = {}, {}
 
 local function Global(name)
   if getglobal then return getglobal(name) end
@@ -292,7 +297,7 @@ function mv.Watch()
     mv.press = nil
     return
   end
-  if now - press.at < mv.hold then return end
+  if now - press.at < (mv.holdFor[press.i] or mv.hold) then return end
   Log("hold", { key = tostring(press.i) })
   mv.StartHold(press.i, press.button)
 end
@@ -303,7 +308,7 @@ function mv.StartHold(i, button)
   if mv.index ~= i then return end
   mv.held = i
   -- A slot runs the client's own click; disabled, the release runs nothing.
-  if not mv.own[i] and button.IsEnabled and button:IsEnabled() then
+  if (not mv.own[i] or mv.native[i]) and button.IsEnabled and button:IsEnabled() then
     pcall(button.Disable, button)
     mv.disabled = button
   end
@@ -335,4 +340,17 @@ function mv.Attach(i, button, own)
     pcall(button.HookScript, button, "OnMouseUp", function() mv.Release(i) end)
   end
   mv.Apply(i, button)
+end
+
+-- From hudarc.lua, once per client button (jump, target). The press is read
+-- from the cursor as for `own` buttons; a tap's click ends it, a hold gets no
+-- click. The place is put back by hudarc.lua after each layout.
+function mv.AttachNative(key, button)
+  if mv.native[key] then return end
+  mv.native[key] = true
+  mv.holdFor[key] = mv.nativeHold
+  mv.own[key] = button
+  if type(button.HookScript) == "function" then
+    pcall(button.HookScript, button, "OnClick", function() mv.Release(key) end)
+  end
 end

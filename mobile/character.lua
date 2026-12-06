@@ -141,6 +141,8 @@ CH.SPEC = {
   -- the feet, on the scene's floor slab (user request: no floating).
   MODEL_SCALE = 3.4, MODEL_FOOT_PADDING = 0.14,
   MODEL_SIZE = 1.66, MODEL_RENDER = 0.71, MODEL_FEET = 430,
+  -- Most the holder's width may be of its height (about 0.56 on 16:9).
+  MODEL_MAX_ASPECT = 0.58,
   WEAPON_TOP = 458, WEAPON_GAP = 22, AMMO_SIZE = 22,
   TRANSMOG_TOP = 624, TRANSMOG_WIDTH = 460, TRANSMOG_HEIGHT = 88, TRANSMOG_SIZE = 34,
   -- Full-height doll (CH:DollScale): the most its heights stretch and its
@@ -842,8 +844,11 @@ function CH:LayoutDoll(spec, x0, width, height)
   -- Sized from the alcove's width at scale 1, times `v`: the render follows
   -- the holder's width, so this keeps the character as tall as its alcove
   -- whatever the larger slots took from the alcove's width.
-  local holderWidth = naturalAlcove * spec.MODEL_SIZE * v
   local holderHeight = alcove[4] * (1 + spec.MODEL_FOOT_PADDING) * spec.MODEL_SIZE
+  -- A wide, short screen (about 2.2:1) widens the alcove but not its height,
+  -- so the width-fitted render grew past the panel (player report,
+  -- 2026-12-06). The width is capped to the 16:9 proportion it was tuned on.
+  local holderWidth = math.min(naturalAlcove * spec.MODEL_SIZE * v, holderHeight * spec.MODEL_MAX_ASPECT)
   local centreY = spec.MODEL_FEET * v - holderWidth * spec.MODEL_RENDER / 2
   local raceToken = CH.Identity().raceToken
   local nudge = (CH.MODEL_X[raceToken or ""] or 0) * v

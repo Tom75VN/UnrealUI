@@ -58,6 +58,8 @@ arc.native = {
   JumpButton = { 128, -67 },
 }
 arc.nativeSize = { NearestTargetButton = arc.mediumSize }
+-- Holding one moves it (quickmove.lua); the place is saved under this key.
+arc.moveKey = "hud:"
 
 -- Soft dark crescent behind both rings of spells (user choice 2026-12-01).
 -- Drawn by tools/make_mobile_hud_arc.py, which prints the size and centre
@@ -118,7 +120,7 @@ end
 
 -- Scale so the button is `size` UIParent units wide (nil keeps its scale),
 -- then centre it at (x, y) UIParent units from the screen's bottom-right corner.
-local function Place(button, size, x, y, uiEff)
+local function Place(button, size, x, y, uiEff, keepPoint)
   -- Moved, not hidden: the client's ActionButtonDown / Up still reach them.
   if arc.Replaced() then x = x + arc.away end
   local width = Num(button, "GetWidth")
@@ -133,6 +135,7 @@ local function Place(button, size, x, y, uiEff)
     eff = eff / scale * want
   end
 
+  if keepPoint then return end
   local r = eff / uiEff
   local ox, oy = x / r, y / r
   local okN, n = Call(button, "GetNumPoints")
@@ -295,10 +298,18 @@ local function ApplyAll()
   end
   arc.Lift()
   local name, off
+  local mv = M.quickActions and M.quickActions.mover
   for name, off in pairs(arc.native) do
     local button = Global(name)
     if button then
-      Place(button, arc.nativeSize[name], arc.bigX + off[1], arc.bigY + off[2], uiEff)
+      -- Held long enough, it was moved by the player (quickmove.lua): their
+      -- place wins, except while the gamepad bar sends the arc away.
+      local key = arc.moveKey .. name
+      local own = mv and mv.AttachNative and not arc.Replaced()
+        and (mv.Moved(key) or mv.index == key)
+      if mv and mv.AttachNative then pcall(mv.AttachNative, key, button) end
+      Place(button, arc.nativeSize[name], arc.bigX + off[1], arc.bigY + off[2], uiEff, own)
+      if own then pcall(mv.Apply, key, button) end
     end
   end
   -- Page 1's slots 9-10 (hudextra.lua) take the held pages' places.

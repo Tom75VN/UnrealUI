@@ -80,12 +80,15 @@ end
 -- The client pages on touch natively: Lua scripts set on the page buttons
 -- never run (unrealUI diag via adb 2026-12-03). In tap mode an own
 -- mouse-enabled Button covers each page button and takes the tap instead.
+-- The cover exists hidden otherwise: shown, even mouse-disabled, it cuts the
+-- client's native hold (OnMouseUp ~0.4 s after the press).
 function pages.BindTap(button, page)
   local cover = CreateFrame("Button", nil, button)
   cover:SetAllPoints(button)
   cover:SetFrameLevel(button:GetFrameLevel() + 5)
   cover:SetScript("OnClick", function() pages.Select(page) end)
   cover:EnableMouse(false)
+  cover:Hide()
   return cover
 end
 
@@ -96,7 +99,12 @@ function pages.SyncCovers()
   pages.coversOn = tap
   local name, st
   for name, st in pairs(pages.state) do
-    if st.cover then st.cover:EnableMouse(tap) end
+    if st.cover then
+      -- Hidden, not just mouse-disabled: a mouse-disabled cover still ended the
+      -- client's native page hold after ~0.4 s (emulator 2026-12-06).
+      st.cover:EnableMouse(tap)
+      if tap then st.cover:Show() else st.cover:Hide() end
+    end
   end
 end
 

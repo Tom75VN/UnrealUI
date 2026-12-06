@@ -43,7 +43,7 @@ local U = UnrealUI
 U.mobile = isMobile
 
 U.name      = "unrealUI"
-U.version   = "0.14.0"
+U.version   = "0.14.1"
 U.modules   = {}       -- name -> module table
 U.moduleOrder = {}     -- load/enable order, registration order
 U.ready     = false    -- set once PLAYER_LOGIN work has run

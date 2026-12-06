@@ -306,8 +306,26 @@ end
 
 -- Docked, the panel lies over the owner's window, so it goes above all of it:
 -- the merchant's filter and its list reach 22 levels over the docked bag.
+--
+-- The panel is also a strata above every window it covers (merchant, bank,
+-- mail, trade, docked bag), so no frame level left in those windows can lie
+-- over its text (user report 2026-12-06: Duskwood merchant, the panel's stats
+-- under the Inventory tabs). The window's strata follows its owner on Dock and
+-- Undock and may reach the panel's children, hence the walk and the re-apply.
+dt.strata = "DIALOG"
+
+function dt.Restrata(frame, depth)
+  if not frame or depth > 8 then return end
+  if type(frame.SetFrameStrata) == "function" then pcall(frame.SetFrameStrata, frame, dt.strata) end
+  local list = { pcall(frame.GetChildren, frame) }
+  if not list[1] then return end
+  local i
+  for i = 2, table.getn(list) do dt.Restrata(list[i], depth + 1) end
+end
+
 function dt.Raise()
   bw.SetLevel(bw.frame:GetFrameLevel() + (bw.docked and 50 or 10), dt.panel, dt.use)
+  dt.Restrata(dt.panel, 1)
 end
 
 -- At a merchant the panel lies over a window full of items: that window is

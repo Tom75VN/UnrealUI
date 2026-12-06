@@ -4,6 +4,23 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-06
+
+### Added
+
+- Game menu: an AddOns button opens a window to search, enable or disable AddOns, with a Reload UI button.
+- Mobile chat: a button next to the close X shrinks the chat to half the screen (remembered); tap the game side to close it. The shade is lighter.
+- Mobile bags: gray items show a coin icon while a merchant is open, as on desktop.
+- Mobile: hold the target or jump button for a second to move it; a tap still works as before.
+
+### Fixed
+
+- Mobile bags: an item's stats panel at a merchant could show behind the Inventory tabs; it now always lies on top.
+- Mobile: the Character window showed a giant character on wide phone screens.
+- Mobile: holding a spell page button sent you back to page 1 after half a second.
+- Chat: the channel name in the chat input could be unreadable black.
+- Chat: a tall chat window could push its tab off the top of the screen.
+
 ## [0.14.0] - 2026-12-06
 
 ### Added
