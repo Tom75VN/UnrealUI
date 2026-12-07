@@ -127,6 +127,7 @@ TRACKEDBARS_CONTENT_ICON = "Icon only",
 TRACKEDBARS_CONTENT_NAME = "Name only",
 MOVER_LABEL_MINIMAP       = "Minimap",
 MOVER_LABEL_DURABILITY    = "Armor Durability",
+MOVER_LABEL_FOCUS         = "Focus",
 MOVER_LABEL_TOOLTIP       = "Tooltip",
 MOVER_LABEL_PET_BAR       = "Pet Bar",
 MOVER_LABEL_STANCE_BAR    = "Stance Bar",
@@ -1146,10 +1147,5 @@ SUPPORT_POPUP_MESSAGE     = "Give a like to this addon from the launcher",
 SUPPORT_POPUP_THANKS      = "THANKS FOR YOUR SUPPORT!",
 SUPPORT_POPUP_ALREADY_LIKED = "I already liked it",
 SUPPORT_POPUP_WILL_LIKE   = "OK, I will add a like",
-
--- Shown in the middle of the screen when a gamepad is connected
--- (core/gamepadnotice.lua) while gamepad support is held back.
-GAMEPAD_NOTICE            = "Gamepad support is still in development.\nIt will arrive in the next version of UnrealUI.",
-GAMEPAD_NOTICE_STOP       = "Disconnect the gamepad to stop this message.",
 
 })

@@ -366,6 +366,17 @@ function micro.OpenNativeBags()
   end
 end
 
+-- Edit Mode (user request 2026-12-07): the mover overlay, as the Game Menu's
+-- own row (modules/gamemenu.lua).
+function micro.EditModeAvailable()
+  local U = UnrealUI
+  return U and type(U.UnlockUI) == "function"
+end
+
+function micro.OpenEditMode()
+  if micro.EditModeAvailable() then UnrealUI.UnlockUI() end
+end
+
 -- Icon (0-based pair in the sheet), window, and how it opens: the client's toggle
 -- function, else a native button's script, else the panel (`nativeFirst`: the
 -- script before the function).
@@ -400,6 +411,8 @@ micro.list = {
     native = "MainMenuMobileMicroButton", panel = "GameMenuFrame" },
   { group = 3, cell = 10, label = "HELP", window = "HelpFrame",
     toggle = "ToggleHelpFrame", native = "HelpMicroButton" },
+  { group = 3, cell = 11, label = "EDIT_MODE",
+    open = micro.OpenEditMode, available = micro.EditModeAvailable },
 }
 
 -- Reference pixels. The list scrolls between the tabs and the footer's rule
@@ -459,8 +472,11 @@ end
 -- Customize (user request 2026-12-01): a tap puts the window's button on the
 -- HUD or takes it off (quickhud.lua); the list itself never changes.
 function micro.Tap(entry)
-  if micro.scroller and micro.scroller:TapBlocked() then return end
-  if not micro.InView() then return end
+  -- A pad press (quickpad.lua) has no finger to check.
+  if not qa.padTap then
+    if micro.scroller and micro.scroller:TapBlocked() then return end
+    if not micro.InView() then return end
+  end
   if micro.customize and qa.hud then
     qa.hud.Toggle(entry)
     micro.Update()

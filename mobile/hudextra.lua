@@ -6,7 +6,14 @@
 -- the arc (hudarc.lua places them) while page 1 is shown, rounded by
 -- roundbuttons.lua. A tap runs UseAction on the slot, or drops a spell or
 -- item held on the cursor into it. In a stance they follow the bonus bar,
--- like BonusActionButton1-8.
+-- like BonusActionButton1-8 (user request 2026-12-07). The pad bar's page 1
+-- (gamepadbar.lua) and the Spellbook's page 1 (spellbook.lua) read the same
+-- slots through Slot: the Spellbook used to fill slots 9-10 while the HUD
+-- showed the stance's own, so a spell placed there never showed in a stance.
+--
+-- Shown state is checked on every tick, not only after an event: the HUD
+-- comes back after a full screen window or the pad bar with no event, and
+-- the buttons used to stay hidden until one (player reports 2026-12-07).
 --
 -- The cooldown model draws nothing on this client
 -- (cooldown.model_swipe_not_rendered): the time left is shown as text.
@@ -40,20 +47,51 @@ local function CallGlobal(name, a)
   return false
 end
 
--- Action slot of HUD position `i` on page 1, or of the bonus bar in a
--- stance (stock ActionButton_GetPagedID for bonus buttons).
-function extra.Slot(i)
-  local _, bonus = Call(Global("BonusActionBarFrame"), "IsShown")
-  if bonus then
-    local _, offset = CallGlobal("GetBonusBarOffset")
-    offset = tonumber(offset)
-    if offset and offset > 0 then
-      local pages = tonumber(NUM_ACTIONBAR_PAGES) or 6
-      local per = tonumber(NUM_ACTIONBUTTONS) or 12
-      return (pages + offset - 1) * per + i
-    end
+-- Action slot of HUD position `i` (1-10) on page 1, or of the stance bar in
+-- a stance. The stance slots are asked from the client's own paging, the
+-- same ActionButton_GetPagedID that draws and casts BonusActionButton1-8
+-- (roundbuttons.lua round.Slot): a stock formula of our own gave other slots
+-- than the HUD on a warrior (Spellbook page 1 and 9-10 empty while 1-8 were
+-- filled, user screenshot 2026-12-07; this client's pages are not stock
+-- either, see PageSlot). In a stance while BonusActionBarFrame is shown (the
+-- stock toggle) or the offset is above 0 (desktop Bar 1's measured signal,
+-- actionpaging.state_sequence.v1): either one is enough, so a hidden frame
+-- behind a fullscreen window or a late offset does not switch bars.
+function extra.StanceBase()
+  local _, shown = Call(Global("BonusActionBarFrame"), "IsShown")
+  local _, offset = CallGlobal("GetBonusBarOffset")
+  offset = tonumber(offset) or 0
+  if not shown and offset <= 0 then return nil end
+  local paged = Global("ActionButton_GetPagedID")
+  local first = Global("BonusActionButton1")
+  if type(paged) == "function" and first then
+    local ok, slot = pcall(paged, first)
+    slot = ok and tonumber(slot)
+    if slot and slot > 1 then return slot - 1 end
   end
+  if offset > 0 then
+    local pages = tonumber(NUM_ACTIONBAR_PAGES) or 6
+    local per = tonumber(NUM_ACTIONBUTTONS) or 12
+    return (pages + offset - 1) * per
+  end
+  return nil
+end
+
+function extra.Slot(i)
+  local base = extra.StanceBase()
+  if base then return base + i end
   return i
+end
+
+-- The mobile HUD pages hold 10 slots, not 12: held page p shows slots
+-- (p - 1) * 10 + 1-10 (user screenshots 2026-12-07: page 3's button 7 showed
+-- what the Spellbook had placed in slot 27, page 4's button 1 slot 31). The
+-- Spellbook and the pad bar read every page through here so all three agree.
+extra.perPage = 10
+
+function extra.PageSlot(page, i)
+  if page == 1 then return extra.Slot(i) end
+  return (page - 1) * extra.perPage + i
 end
 
 -- GameFontHighlight is the template seen working here (petbar.lua).
@@ -106,16 +144,35 @@ function extra.Build(i)
   return button
 end
 
--- Strata and level of ActionButton8, the nearest native slot.
-function extra.Layer(button)
+-- Strata of ActionButton8, the nearest native slot, one level above every
+-- native button that can sit on this spot: hudarc.lua places the client's
+-- ActionButton9-10 (and their bonus twins) here for the held pages, and an
+-- invisible one on top would take the tap and fire another slot.
+extra.under = { "ActionButton8", "BonusActionButton8", "ActionButton", "BonusActionButton" }
+
+function extra.Layer(button, i)
   local ref = Global("ActionButton8") or Global("ActionButton1")
   local _, strata = Call(ref, "GetFrameStrata")
-  local _, level = Call(ref, "GetFrameLevel")
+  local top
+  local _, name
+  for _, name in ipairs(extra.under) do
+    if not string.find(name, "%d$") then name = name .. i end
+    local _, lv = Call(Global(name), "GetFrameLevel")
+    lv = tonumber(lv)
+    if lv and (not top or lv > top) then top = lv end
+  end
   local _, own = Call(button, "GetFrameStrata")
   local _, ownLevel = Call(button, "GetFrameLevel")
   if strata and own ~= strata then Call(button, "SetFrameStrata", strata) end
-  level = tonumber(level)
-  if level and ownLevel ~= level then Call(button, "SetFrameLevel", level) end
+  if top and tonumber(ownLevel) ~= top + 1 then Call(button, "SetFrameLevel", top + 1) end
+end
+
+-- The HUD is up: ActionButton1, or in a stance BonusActionButton1.
+function extra.HudVisible()
+  local _, visible = Call(Global("ActionButton1"), "IsVisible")
+  if visible then return true end
+  _, visible = Call(Global("BonusActionButton1"), "IsVisible")
+  return visible and true or false
 end
 
 function extra.Cooldown(button)
@@ -150,15 +207,14 @@ function extra.CountText(button)
   button.uuiCount:SetText(text)
 end
 
--- `force` redraws the icon; otherwise only a changed slot or icon does.
+-- `force` redraws the icon; otherwise only a changed slot or icon, or a
+-- button shown again, does. Shown state is enforced on every call.
 function extra.Refresh(force)
-  local big = Global("ActionButton1")
-  local _, visible = Call(big, "IsVisible")
   local page = M.hudArc and M.hudArc.Page() or 1
-  local show = visible and page <= 1
+  local show = page <= 1 and extra.HudVisible()
     and not (M.gamepadBar and M.gamepadBar.active)
   local round = M.roundButtons
-  local built = false
+  local place = false
   local _, i
   for _, i in ipairs(extra.slots) do
     local button = extra.buttons[i]
@@ -166,29 +222,30 @@ function extra.Refresh(force)
     if not button and show then
       button = extra.Build(i)
       new = button and true or false
-      built = built or new
     end
     if button then
       if show then
         local slot = extra.Slot(i)
         local _, path = CallGlobal("GetActionTexture", slot)
-        if force or new or slot ~= button.uuiSlot or path ~= button.uuiPath then
+        local back = not button:IsShown()
+        extra.Layer(button, i)
+        if force or new or back or slot ~= button.uuiSlot or path ~= button.uuiPath then
           button.uuiSlot, button.uuiPath = slot, path
-          extra.Layer(button)
-          if not button:IsShown() then button:Show() end
+          if back then button:Show() end
           if round then round.Refresh(button) end
           extra.CountText(button)
         elseif round then
           round.RefreshUsable(button)
         end
+        place = place or back
         extra.Cooldown(button)
       elseif button:IsShown() then
         button:Hide()
       end
     end
   end
-  -- A new button goes onto the arc at once (hudarc.lua).
-  if built and M.hudArc then M.hudArc.Apply() end
+  -- A new or re-shown button goes onto the arc at once (hudarc.lua).
+  if place and M.hudArc then M.hudArc.Apply() end
 end
 
 local driver = CreateFrame("Frame", nil, UIParent)

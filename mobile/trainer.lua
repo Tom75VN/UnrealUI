@@ -49,6 +49,9 @@ TR.SPEC = {
   CARD_TOP = 132, CARD_INSET = 18,
   ICON = 112, ICON_X = 30, ICON_Y = 30, NAME_SIZE = 44, RANK_SIZE = 28,
   BODY_SIZE = 28, BODY_MIN_SIZE = 20,
+  -- Description view: gap to the card's end, slack under the last line, and
+  -- the thumb right of it while it scrolls.
+  BODY_BOTTOM = 8, BODY_PAD = 4, BODY_THUMB = 5, BODY_THUMB_GAP = 8, BODY_THUMB_MIN = 24,
   DETAIL_RULE = 9, DETAIL_RULE_GAP = 12,
   NEED_GAP = 16, NEED_HEIGHT = 262, NEED_X = 26, NEED_TITLE_Y = 20, NEED_TITLE_SIZE = 34,
   NEED_RULE_Y = 68, NEED_ROW_Y = 102, NEED_ROW = 40, NEED_ROWS = 3, NEED_SIZE = 27,
@@ -381,7 +384,15 @@ function TR:Build()
   self.detailRuleRight = art(self.cardText, "ARTWORK", "Description_Divider")
   if self.detailRule then pcall(self.detailRule.SetTexCoord, self.detailRule, 1, 0.5, 0, 1) end
   if self.detailRuleRight then pcall(self.detailRuleRight.SetTexCoord, self.detailRuleRight, 0.5, 1, 0, 1) end
-  self.detailBody = Label(self.cardText)
+  -- The description is clipped to the card and finger scrolls (scroll.lua).
+  self.bodyPage = UnrealUIMobile.scroll.NewList({
+    owner = self.cardText,
+    scale = function() return TR.s or 1 end,
+    moved = function() TR:DrawBodyThumb() end,
+  })
+  self.detailBody = Label(self.bodyPage.body)
+  self.bodyThumb = Texture(self.cardText, "OVERLAY", "Interface\\Buttons\\WHITE8X8")
+  Paint(self.bodyThumb, { 0.75, 0.6, 0.3, 0.7 })
   self.emptyDetail = Label(self.cardText)
 
   -- Requirements and cost.
@@ -776,6 +787,18 @@ function TR:DrawTile(tile, item)
   tile.uuiSubject = service
 end
 
+-- None while the whole description fits.
+function TR:DrawBodyThumb()
+  local page, thumb = self.bodyPage, self.bodyThumb
+  if not page or not thumb then return end
+  Show(thumb, page.max > 0)
+  if page.max <= 0 then return end
+  local spec = TR.SPEC
+  local length = math.max(spec.BODY_THUMB_MIN, page.view * page.view / page.content)
+  At(thumb, self.bodyThumbX, self.bodyTop + (page.view - length) * page.offset / page.max,
+    spec.BODY_THUMB, length, self.cardText)
+end
+
 function TR:DrawCard(service)
   local spec = TR.SPEC
   local framed = self.detailIcon
@@ -784,6 +807,8 @@ function TR:DrawCard(service)
   local n
   for n = 1, table.getn(parts) do Show(parts[n], service ~= nil) end
   if not service then
+    Client.HideObject(self.bodyPage.frame)
+    Client.HideObject(self.bodyThumb)
     Fit(self.emptyDetail, L("MOBILE_TRAINER_NO_SELECTION"), spec.EMPTY_SIZE, self.innerWidth - 40, Color("muted"))
     Client.ShowObject(self.emptyDetail)
     return
@@ -800,11 +825,13 @@ function TR:DrawCard(service)
   local top = ruleTop + spec.DETAIL_RULE + spec.DETAIL_RULE_GAP
   At(self.detailRule, spec.ICON_X, ruleTop, width / 2, spec.DETAIL_RULE, self.cardText)
   At(self.detailRuleRight, spec.ICON_X + width / 2, ruleTop, width / 2, spec.DETAIL_RULE, self.cardText)
-  At(self.detailBody, spec.ICON_X, top, nil, nil, self.cardText)
   local text = Read("GetTrainerServiceDescription", service.index)
   text = type(text) == "string" and text or ""
   local size = spec.BODY_SIZE
-  local room = self.cardHeight - top - 14
+  local room = self.cardHeight - top - spec.BODY_BOTTOM
+  self.bodyTop, self.bodyThumbX = top, spec.ICON_X + width + spec.BODY_THUMB_GAP
+  self.bodyPage:Lay(spec.ICON_X, top, width, room)
+  At(self.detailBody, 0, 0, nil, nil, self.bodyPage.body)
   local height = Wrap(self.detailBody, text, size, width, Color("cream"))
   while height > room and size > spec.BODY_MIN_SIZE do
     size = size - 2
@@ -813,6 +840,15 @@ function TR:DrawCard(service)
   Show(self.detailBody, text ~= "")
   Show(self.detailRule, text ~= "")
   Show(self.detailRuleRight, text ~= "")
+  Show(self.bodyPage.frame, text ~= "")
+  -- Another service starts at the top; a redraw of the same one keeps its place.
+  local key = service.name .. ":" .. service.rank
+  if key ~= self.bodyKey then
+    self.bodyKey = key
+    self.bodyPage:Reset()
+  end
+  self.bodyPage:Set({}, 1, text ~= "" and height + spec.BODY_PAD or 0)
+  self:DrawBodyThumb()
 end
 
 -- The requirements, the cost and what Train would do.
@@ -1093,6 +1129,7 @@ TR.ticker:SetScript("OnUpdate", function()
   if not TR.shown then return end
   TR.Conceal(true)
   if not pcall(TR.list.Step, TR.list) then TR.errors = (TR.errors or 0) + 1 end
+  if TR.bodyPage and not pcall(TR.bodyPage.Step, TR.bodyPage) then TR.errors = (TR.errors or 0) + 1 end
   local now = Client.Now() or 0
   if now - (TR.ticker.last or 0) < REFRESH_INTERVAL then return end
   TR.ticker.last = now

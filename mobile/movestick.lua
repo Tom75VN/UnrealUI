@@ -45,6 +45,9 @@ stick.travelShare = 0.33
 -- documented knob follows the pointer clamped to the widget, so the widget's
 -- rectangle is taken to be the touch area; not yet confirmed in game.
 stick.sizeScale = 1.25
+-- Edit Mode's scale of the stick and its page buttons.
+stick.factor = 1
+stick.anchorName = "UnrealUIMobileStickAnchor"
 
 local function Global(name)
   if getglobal then return getglobal(name) end
@@ -76,8 +79,8 @@ local function Geometry(native)
 end
 
 -- Shared with mobile/pagebuttons.lua and mobile/petbar.lua, in UIParent
--- units: the stick's centre, the client's width (what neighbouring buttons are
--- sized from) and the enlarged width (what they stay clear of). nil before the
+-- units: the stick's centre, the client's width times Edit Mode's scale (what
+-- neighbouring buttons are sized from) and the enlarged width (what they stay clear of). nil before the
 -- stick exists.
 function stick.Geometry()
   if not stick.native then return nil end
@@ -89,17 +92,138 @@ end
 -- The client puts the stick's centre ~8% of the screen width from the left
 -- edge, where notches and rounded corners clip it (user screenshot
 -- 2026-12-01). Its centre moves to centreShare of the width and `lift` units
--- above the client's height. Whether the touch area follows the widget is not
--- yet confirmed in game. Never moved in combat.
+-- above the client's height. The touch area follows the widget
+-- (mobile.thumbstick_reposition_follows_touch). Never moved in combat.
 stick.centreShare = 0.12
 stick.lift = 4   -- user request 2026-12-04
 
+local function Locked()
+  if type(InCombatLockdown) ~= "function" then return false end
+  local ok, locked = pcall(InCombatLockdown)
+  return ok and locked and true or false
+end
+
+function stick.Editing()
+  local U = UnrealUI
+  return U and U.IsUnlocked and U.IsUnlocked() and true or false
+end
+
+-- The page buttons beyond the anchor (the stick's square at 100%): left,
+-- right, bottom, top, for Edit Mode's handle and its magnet. None while free
+-- mode's "Page buttons" is off (hudarc.lua): the handle is the stick alone.
+function stick.Outline()
+  local pages, width = M.pageButtons, stick.clientWidth
+  if not pages or not pages.Reach or not width then return 0, 0, 0, 0 end
+  if pages.Off and pages.Off() then return 0, 0, 0, 0 end
+  local half = width * stick.sizeScale / 2
+  local right, bottom, top = pages.Reach(width, half * 2)
+  return 0, math.max(0, right - half), math.max(0, -bottom - half),
+    math.max(0, top - half)
+end
+
+function stick.Rescale(factor)
+  stick.factor = factor
+  stick.Grow()
+  if not stick.moving then stick.Place(0, 0) end
+  local pages = M.pageButtons
+  if pages then pages.settleUntil = GetTime() + pages.settle end
+end
+
+-- The stick and its page buttons rest on one anchor, moved and scaled in Edit
+-- Mode (user request 2026-12-07). Its default is the place Position gave the
+-- stick; registered once the profile is loaded and the stick's size is read.
+function stick.Anchor(x, y)
+  local U = UnrealUI
+  if stick.anchor or not stick.clientWidth or not U or not U.db or
+     type(U.RegisterMover) ~= "function" then
+    return
+  end
+  local anchor = CreateFrame("Frame", stick.anchorName, UIParent)
+  anchor:SetWidth(stick.clientWidth * stick.sizeScale)
+  anchor:SetHeight(stick.clientWidth * stick.sizeScale)
+  anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+  stick.anchor, stick.homeY = anchor, y
+  U.RegisterMover("mobilestick", anchor, {
+    label = M.L("HUD_STICK"),
+    default = { point = "CENTER", relativePoint = "BOTTOMLEFT", x = x, y = y },
+    visible = function()
+      return not (M.gamepadBar and M.gamepadBar.active)
+    end,
+    inputStrata = "HIGH",
+    scalable = true,
+    onScale = stick.Rescale,
+    outline = stick.Outline,
+    resettable = true,
+  })
+  -- Free mode's "Page buttons" here too (hudarc.lua owns it; greyed out
+  -- outside free mode), and "Tap to keep spell page".
+  if type(U.RegisterMoverPanel) == "function" then
+    U.RegisterMoverPanel("mobilestick", {
+      name = "UnrealUIMobileStickMoverSettings",
+      width = 220 + U.MoverPanelPad() * 2,
+      height = 70,
+      build = stick.BuildPanel,
+      title = function() return M.L("HUD_STICK") end,
+    })
+  end
+end
+
+function stick.BuildPanel(frame, contentTop)
+  local U, arc = UnrealUI, M.hudArc
+  local check = U.CreateCheckbox(frame, {
+    name = "UnrealUIMobileStickPages",
+    text = M.L("HUD_PAGE_BUTTONS"),
+    hint = M.L("HUD_PAGE_BUTTONS_HINT"), card = true,
+    value = not (arc and arc.PagesOff and arc.PagesOff()),
+    onChange = function(value)
+      if arc and arc.SetPages then arc.SetPages(value) end
+    end,
+  })
+  check.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop)
+  -- Settings' "Tap to keep spell page" here too (pagebuttons.lua owns it;
+  -- user request 2026-12-07): its page 1 button sits beside the stick.
+  local pages = M.pageButtons
+  local tap = U.CreateCheckbox(frame, {
+    name = "UnrealUIMobileStickPageTap",
+    text = M.L("SET_SPELL_PAGE_TAP"),
+    hint = M.L("SET_SPELL_PAGE_TAP_HINT"), card = true,
+    value = pages and pages.TapMode and pages.TapMode() or false,
+    onChange = function(value)
+      if pages and pages.SetTapMode then pages.SetTapMode(value) end
+    end,
+  })
+  tap.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop - 24)
+  return { check, tap }, function()
+    local shown = not (arc and arc.PagesOff and arc.PagesOff())
+    check.SetValue(shown)
+    if check.SetEnabled then check.SetEnabled(arc and arc.Free and arc.Free() and true or false) end
+    tap.SetValue(pages and pages.TapMode and pages.TapMode() or false)
+    if tap.SetEnabled then tap.SetEnabled(shown) end
+  end
+end
+
+-- Keeps the client's stick on the anchor.
+function stick.Bind()
+  local native = stick.native
+  local _, count = Call(native, "GetNumPoints")
+  if count == 1 then
+    local _, _, rel = Call(native, "GetPoint", 1)
+    if type(rel) ~= "string" then
+      local _, name = Call(rel, "GetName")
+      rel = name
+    end
+    if rel == stick.anchorName then return end
+  end
+  Call(native, "ClearAllPoints")
+  Call(native, "SetPoint", "CENTER", stick.anchor, "CENTER", 0, 0)
+end
+
 function stick.Position()
   local native = stick.native
-  if not native then return end
-  if type(InCombatLockdown) == "function" then
-    local ok, locked = pcall(InCombatLockdown)
-    if ok and locked then return end
+  if not native or Locked() then return end
+  if stick.anchor then
+    stick.Bind()
+    return
   end
   local x, y, _, factor = Geometry(native)
   local _, uiWidth = Call(UIParent, "GetWidth")
@@ -110,10 +234,13 @@ function stick.Position()
   -- alone. Any height but the lifted one is the client's and is lifted once.
   local own = y / factor
   local lifted = stick.liftedY and math.abs(own - stick.liftedY) * factor < 0.5
-  if lifted and math.abs(x - want) < 0.5 then return end
-  if not lifted then stick.liftedY = own + stick.lift / factor end
-  Call(native, "ClearAllPoints")
-  Call(native, "SetPoint", "CENTER", UIParent, "BOTTOMLEFT", want / factor, stick.liftedY)
+  if not lifted or math.abs(x - want) >= 0.5 then
+    if not lifted then stick.liftedY = own + stick.lift / factor end
+    Call(native, "ClearAllPoints")
+    Call(native, "SetPoint", "CENTER", UIParent, "BOTTOMLEFT", want / factor,
+      stick.liftedY)
+  end
+  stick.Anchor(want, stick.liftedY * factor)
 end
 
 -- Resizes the client widget around its centre. The size set is read back and
@@ -121,21 +248,23 @@ end
 -- own and is enlarged again. Never resized in combat.
 function stick.Grow()
   local native = stick.native
-  if not native then return end
-  if type(InCombatLockdown) == "function" then
-    local ok, locked = pcall(InCombatLockdown)
-    if ok and locked then return end
-  end
+  if not native or Locked() then return end
   local _, width = Call(native, "GetWidth")
   local _, height = Call(native, "GetHeight")
   width, height = tonumber(width), tonumber(height)
   if not width or not height or width <= 0 or height <= 0 then return end
-  if stick.grownWidth and math.abs(width - stick.grownWidth) < 0.5 then return end
-  Call(native, "SetWidth", width * stick.sizeScale)
-  Call(native, "SetHeight", height * stick.sizeScale)
+  if not stick.grownWidth or math.abs(width - stick.grownWidth) >= 0.5 then
+    stick.ownWidth, stick.ownHeight = width, height
+    local _, _, _, factor = Geometry(native)
+    if factor then stick.clientWidth = width * factor end
+  end
+  local scale = stick.sizeScale * stick.factor
+  if math.abs(width - stick.ownWidth * scale) < 0.5 then return end
+  Call(native, "SetWidth", stick.ownWidth * scale)
+  Call(native, "SetHeight", stick.ownHeight * scale)
   local _, now = Call(native, "GetWidth")
   stick.grownWidth = tonumber(now) or width
-  stick.grown = stick.grownWidth / width
+  stick.grown = stick.grownWidth / (stick.ownWidth * stick.factor)
 end
 
 -- Places the art on the stick and the knob at (angle, magnitude).
@@ -375,6 +504,15 @@ function stick.Suppress(on, show)
   stick.Sync()
 end
 
+-- In Edit Mode a finger on the stick drags its anchor, not the character.
+stick.editing = false
+function stick.EditMouse()
+  local editing = stick.Editing()
+  if not stick.native or editing == stick.editing or Locked() then return end
+  stick.editing = editing
+  Call(stick.native, "EnableMouse", not editing)
+end
+
 -- Between touches: follow the stick's visibility and any change of its place
 -- or size (layout, UI scale) while the knob rests.
 function stick.Sync()
@@ -419,7 +557,9 @@ driver:SetScript("OnUpdate", function()
     UnrealUIDiagDB.mobileLogin = login
   end
   lastTick = now
-  if waited < 0.25 then return end
+  stick.EditMouse()
+  -- Every frame in Edit Mode, so the art follows a drag.
+  if waited < 0.25 and not stick.editing then return end
   waited = 0
   if stick.Apply() then stick.Sync() end
 end)

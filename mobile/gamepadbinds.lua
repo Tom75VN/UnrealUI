@@ -29,8 +29,18 @@
 -- is cleared (gamepadbar.lua sets the raid marker from the release, as
 -- Forever). With RB held too (Forever's HUD modifier) LB's A sits or stands.
 -- Its L3 / R3 are left as the client has them.
+-- LB + LT (the client's third layer) is the pet bar while a pet has actions:
+-- its ten slot buttons are BONUSACTIONBUTTON1-10 (attack, follow, stay, the
+-- pet's spells, aggressive, defensive, passive). Without a pet it repeats the
+-- LT layer, so holding both changes nothing. The layer is optional: when the
+-- client refuses to read it, it is left alone and the pet bar is off.
+-- With RT held too (ctx.auto) every button is unbound, as with the Quick Menu,
+-- and gamepadbar.lua toggles the pet action's autocast from the press.
 -- Start is unbound (the client's is the Game Menu): gamepadbar.lua opens the
--- quick menu from the press (user 2026-12-05).
+-- quick menu from the press (user 2026-12-05). While that menu is open every
+-- button and layer is unbound (ctx.menu): quickpad.lua drives the menu.
+-- Back is unbound too (the client's is OPENALLBAGS): gamepadbar.lua opens the
+-- bags on a tap and the world map on a hold (user 2026-12-06).
 --
 -- The player's own bindings are saved first, account-wide like the
 -- client's, and written back when the bar is turned off or the controller
@@ -43,14 +53,16 @@ if not UnrealUIMobile or not UnrealUI or not UnrealUI.Gamepad then return end
 
 local M = UnrealUIMobile
 local U = UnrealUI
-local binds = { retry = 1, nextTry = 0, version = 7 }
+local binds = { retry = 1, nextTry = 0, version = 9 }
 M.gamepadBinds = binds
 
 -- Button of each action slot of a held page.
 binds.slots = { "A", "DD", "X", "Y", "B", "DL", "DU", "DR", "LS", "RS" }
 binds.base = { "A", "DD", "X", "Y", "B", "DL", "DU", "DR", "LS", "RS",
-  "RB", "RT", "LBTAP", "START" }
-binds.layers = { "LT", "LB" }
+  "RB", "RT", "LBTAP", "START", "BACK" }
+binds.layers = { "LT", "LB", "LB+LT" }
+-- Layers whose failure to read or write never holds the others back.
+binds.optional = { ["LB+LT"] = true }
 -- The friendly targeting bar while LB is held (Forever's mapping; ASSISTTARGET
 -- targets the target's target).
 binds.friendly = {
@@ -62,6 +74,7 @@ binds.friendly = {
 binds.layerIds = {
   LT = binds.slots,
   LB = { "DU", "DR", "DD", "DL", "A", "X", "B", "Y" },
+  ["LB+LT"] = binds.slots,
 }
 -- LB's layer while RB is held too: A sits or stands (Forever: sit / descend).
 binds.hud = {}
@@ -152,7 +165,10 @@ function binds.Save()
   for n = 1, table.getn(binds.layers) do
     local layer = binds.layers[n]
     original.layers[layer] = {}
-    if not Keep(layer, binds.layerIds[layer], original.layers[layer]) then return false end
+    if not Keep(layer, binds.layerIds[layer], original.layers[layer]) then
+      if not binds.optional[layer] then return false end
+      original.layers[layer] = nil
+    end
   end
   store.original = original
   return true
@@ -169,12 +185,18 @@ binds.byPress = { RT = true, RB = true }
 -- `ctx` (gamepadbar.lua, may be nil): esc = something for Escape to cancel,
 -- attack = an attackable target, sit = LB and RB held.
 function binds.Wanted(hold, ctx)
+  -- Quick Menu open: every base and layer button unbound; gamepadbar.lua
+  -- hands the presses to quickpad.lua (A must not jump, LB not target).
+  if ctx and (ctx.menu or ctx.auto) then
+    return {}, { LT = {}, LB = {}, ["LB+LT"] = {} }
+  end
   local original = binds.Store().original
   local rewrite = binds.byPress[hold]
-  local base, lt = {}, {}
+  local base, lt, pet = {}, {}, {}
   local n
   for n = 1, table.getn(binds.slots) do
     lt[binds.slots[n]] = "ACTIONBUTTON" .. n
+    pet[binds.slots[n]] = (ctx and ctx.pet and "BONUSACTIONBUTTON" or "ACTIONBUTTON") .. n
   end
   if not rewrite then
     base.A = "Jump"
@@ -185,7 +207,8 @@ function binds.Wanted(hold, ctx)
   base.LBTAP = "TARGETNEARESTFRIEND"
   -- LT + RT: the LT layer covers every slot, whatever the base holds.
   if hold == "LT+RT" then base = nil end
-  return base, { LT = lt, LB = (ctx and ctx.sit) and binds.hud or binds.friendly }
+  return base, { LT = lt, LB = (ctx and ctx.sit) and binds.hud or binds.friendly,
+    ["LB+LT"] = pet }
 end
 
 -- Stick CVars held while the bar is bound (user 2026-12-05).
@@ -231,9 +254,14 @@ function binds.Apply(hold, ctx)
   for i = 1, table.getn(binds.layers) do
     local layer = binds.layers[i]
     local ids = binds.layerIds[layer]
-    for n = 1, table.getn(ids) do
-      local id = ids[n]
-      if not binds.Write(layer, id, layers[layer][id]) then done = false end
+    local optional = binds.optional[layer]
+    if not optional or binds.Store().original.layers[layer] then
+      for n = 1, table.getn(ids) do
+        local id = ids[n]
+        if not binds.Write(layer, id, layers[layer][id]) and not optional then
+          done = false
+        end
+      end
     end
   end
   for n = 1, base and table.getn(binds.base) or 0 do
@@ -270,7 +298,8 @@ end
 -- (an LT tap targets) writes and reads nothing.
 binds.group = { [""] = "", LT = "", RT = "R", RB = "R", ["LT+RT"] = "LT+RT" }
 
--- Only the context buttons changed (same hold group): B, X and LB's A.
+-- Only the context buttons changed (same hold group): B, X, LB's A and the
+-- pet bar layer.
 function binds.ApplyContext(hold, ctx)
   local base, layers = binds.Wanted(hold, ctx)
   local done = true
@@ -279,15 +308,25 @@ function binds.ApplyContext(hold, ctx)
     if not binds.Write(nil, "X", base.X) then done = false end
   end
   if not binds.Write("LB", "A", layers.LB.A) then done = false end
+  -- The pet bar layer: written only when it was saved, failures ignored.
+  local original = binds.Store().original
+  if original and original.layers["LB+LT"] then
+    local n
+    for n = 1, table.getn(binds.slots) do
+      binds.Write("LB+LT", binds.slots[n], layers["LB+LT"][binds.slots[n]])
+    end
+  end
   return done
 end
 
 -- The state key of the context: B and X matter only where the base holds
--- them (group ""), sitting only with RB held (group "R").
+-- them (group ""), as does the pet bar layer (LB + LT), sitting only with RB
+-- held (group "R").
 function binds.ContextKey(group, ctx)
   if not ctx then return "" end
   if group == "" then
     return (ctx.esc and "e" or "") .. (ctx.attack and "a" or "")
+      .. (ctx.pet and "p" or "")
   end
   if group == "R" and ctx.sit then return "s" end
   return ""
@@ -295,6 +334,8 @@ end
 
 function binds.Sync(bound, hold, ctx)
   local group = binds.group[hold] or hold
+  -- The Quick Menu is a group of its own: entering or leaving it rewrites all.
+  if ctx and ctx.menu then group = "menu" elseif ctx and ctx.auto then group = "auto" end
   local want = bound and ("on" .. group .. ":" .. binds.ContextKey(group, ctx)) or "off"
   if want == binds.done then return end
   local now = GetTime()

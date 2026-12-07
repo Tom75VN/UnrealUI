@@ -155,6 +155,17 @@ local MAX_GRID_SIZE = 300
 local GRID_SIZE_STEP = 5
 local MAGNET_DISTANCE = 8
 local ALIGNMENT_EPSILON = 0.01
+-- Reach between anchors of one alignGroup (RegisterMover): the mobile HUD's
+-- buttons, placed with a finger, line up from twice as far (user report
+-- 2026-12-07, an extra button left a few units off its column). Magnet on
+-- only on mobile: see `hint`.
+local GROUP_ALIGN_DISTANCE = 16
+-- Mobile with Magnet off (user request 2026-12-07: a bar could not be set
+-- midway between two others, the group alignment kept pulling it): nothing
+-- pulls an anchor while it is dragged. The red guides only show a line, or
+-- equal gaps to the neighbours either side, within TOL UIParent units of the
+-- anchor, and the drop settles onto what they show (at most TOL away).
+local hint = { TOL = 3, segs = {} }
 
 local function MoverConfig()
   -- Read every frame while a mover is switched off: return the saved table
@@ -164,6 +175,7 @@ local function MoverConfig()
   if type(saved) == "table" and type(saved.gridShown) == "boolean" and
      type(saved.gridSize) == type(DEFAULT_GRID_SIZE) and
      type(saved.magnet) == "boolean" and
+     type(saved.mobileMagnet) == "boolean" and
      type(saved.groupTouching) == "boolean" and
      type(saved.anchorEnabled) == "table" and type(saved.scales) == "table" and
      saved.gridMagnetic == true then
@@ -173,6 +185,9 @@ local function MoverConfig()
     gridShown = true,
     gridSize = DEFAULT_GRID_SIZE,
     magnet = true,
+    -- The mobile client's own Magnet, off by default there (user request
+    -- 2026-12-07); `magnet` stays the desktop one. Read through MagnetOn.
+    mobileMagnet = false,
     -- Anchors that touch travel as one block. Off moves the anchor under the
     -- cursor and nothing else, for placing a single element out of a stack.
     -- Off by default.
@@ -188,6 +203,13 @@ local function MoverConfig()
     config.gridMagnetic = true
   end
   return config
+end
+
+-- Magnet for this client: desktop and mobile share the profile but not it.
+local function MagnetOn()
+  local config = MoverConfig()
+  if U.mobile then return config.mobileMagnet and true or false end
+  return config.magnet and true or false
 end
 
 local function GridSize()
@@ -488,9 +510,9 @@ local function Overlaps(left, right, bottom, top,
          top > otherBottom + ALIGNMENT_EPSILON
 end
 
-local function ClosestDelta(candidate, best, bestDistance)
+local function ClosestDelta(candidate, best, bestDistance, limit)
   local distance = math.abs(candidate)
-  if distance <= MAGNET_DISTANCE and distance < bestDistance then
+  if distance <= (limit or MAGNET_DISTANCE) and distance < bestDistance then
     return candidate, distance
   end
   return best, bestDistance
@@ -504,18 +526,19 @@ end
 -- let a centre-to-edge match capture every step, so centre-to-centre was
 -- never reachable (pandaUI user screenshot 2026-10-26, swing bar beside cast
 -- bar).
+-- `limit` is the reach, MAGNET_DISTANCE when nil.
 local function AlignDelta(low, high, otherLow, otherHigh,
-                          same, sameDistance, cross, crossDistance)
+                          same, sameDistance, cross, crossDistance, limit)
   local mid, otherMid = (low + high) / 2, (otherLow + otherHigh) / 2
-  same, sameDistance = ClosestDelta(otherLow - low, same, sameDistance)
-  same, sameDistance = ClosestDelta(otherMid - mid, same, sameDistance)
-  same, sameDistance = ClosestDelta(otherHigh - high, same, sameDistance)
-  cross, crossDistance = ClosestDelta(otherLow - high, cross, crossDistance)
-  cross, crossDistance = ClosestDelta(otherHigh - low, cross, crossDistance)
-  cross, crossDistance = ClosestDelta(otherMid - low, cross, crossDistance)
-  cross, crossDistance = ClosestDelta(otherMid - high, cross, crossDistance)
-  cross, crossDistance = ClosestDelta(otherLow - mid, cross, crossDistance)
-  cross, crossDistance = ClosestDelta(otherHigh - mid, cross, crossDistance)
+  same, sameDistance = ClosestDelta(otherLow - low, same, sameDistance, limit)
+  same, sameDistance = ClosestDelta(otherMid - mid, same, sameDistance, limit)
+  same, sameDistance = ClosestDelta(otherHigh - high, same, sameDistance, limit)
+  cross, crossDistance = ClosestDelta(otherLow - high, cross, crossDistance, limit)
+  cross, crossDistance = ClosestDelta(otherHigh - low, cross, crossDistance, limit)
+  cross, crossDistance = ClosestDelta(otherMid - low, cross, crossDistance, limit)
+  cross, crossDistance = ClosestDelta(otherMid - high, cross, crossDistance, limit)
+  cross, crossDistance = ClosestDelta(otherLow - mid, cross, crossDistance, limit)
+  cross, crossDistance = ClosestDelta(otherHigh - mid, cross, crossDistance, limit)
   return same, sameDistance, cross, crossDistance
 end
 
@@ -638,7 +661,11 @@ end
 -- the frame. The placement is converted by old/new scale, which keeps the
 -- frame's anchor point where it was on screen.
 -- ---------------------------------------------------------------------------
-local scaling = { MIN = 50, MAX = 200, STEP = 5, byFrame = {}, preview = nil }
+local scaling = { MIN = 50, MAX = 200, STEP = 5, byFrame = {}, preview = nil,
+  -- A mover with `sizeBase` (its width at 100%) is set by size instead: whole
+  -- steps of its width, so anchors of different base sizes can match. The
+  -- stored value stays a percent.
+  SIZE_MIN = 48, SIZE_MAX = 328, SIZE_STEP = 4 }
 
 function scaling.Percent(entry, value)
   value = tonumber(value)
@@ -647,6 +674,13 @@ function scaling.Percent(entry, value)
     value = type(stored) == "table" and tonumber(stored[entry.id]) or nil
   end
   if not value then return 100 end
+  local base = entry.sizeBase
+  if base then
+    local size = math.floor(base * value / 100 / scaling.SIZE_STEP + 0.5) *
+      scaling.SIZE_STEP
+    size = math.max(scaling.SIZE_MIN, math.min(scaling.SIZE_MAX, size))
+    return size / base * 100
+  end
   value = math.floor(value / scaling.STEP + 0.5) * scaling.STEP
   if value < scaling.MIN then value = scaling.MIN end
   if value > scaling.MAX then value = scaling.MAX end
@@ -734,6 +768,14 @@ end
 
 function U.MoverScaleRange()
   return scaling.MIN, scaling.MAX, scaling.STEP
+end
+
+-- For a mover set by size: its width at 100%, then the size range. nil for one
+-- set by scale.
+function U.MoverSizeRange(id)
+  local entry = type(id) == "string" and movers[id] or nil
+  if not entry or not entry.scalable or not entry.sizeBase then return nil end
+  return entry.sizeBase, scaling.SIZE_MIN, scaling.SIZE_MAX, scaling.SIZE_STEP
 end
 
 -- The player's scale for a mover, in percent (100 = the owner's own size).
@@ -1014,7 +1056,7 @@ function trace.Begin(entry, point, relativePoint, x, y, config)
     dragging = entry.dragging and true or false,
     grid = config.gridShown and true or false,
     gridSize = GridSize(),
-    magnet = config.magnet and true or false,
+    magnet = MagnetOn(),
     ratio = Rounded(EntryScale(entry)),
     point = point,
     relativePoint = relativePoint,
@@ -1147,6 +1189,94 @@ local function IsFollower(entry, other)
   return entry.followerSet[other.id] and true or false
 end
 
+function hint.Free()
+  return U.mobile and not MagnetOn()
+end
+
+-- The smaller move of `best` and putting `value` on `line`, within TOL.
+function hint.Try(best, value, line)
+  local d = line - value
+  if math.abs(d) <= hint.TOL and (not best or math.abs(d) < math.abs(best.d)) then
+    return { d = d, line = line }
+  end
+  return best
+end
+
+-- One axis: any of the anchor's three lines onto any of the other's. On the
+-- screen, edge onto edge, centre onto centre and either onto the centre line
+-- (ScreenAlignDelta's pairs).
+function hint.Lines(best, low, high, otherLow, otherHigh, screen)
+  local own = { low, (low + high) / 2, high }
+  local other = { otherLow, (otherLow + otherHigh) / 2, otherHigh }
+  local i, j
+  for i = 1, 3 do
+    for j = 1, 3 do
+      if not screen or i == j or j == 2 then best = hint.Try(best, own[i], other[j]) end
+    end
+  end
+  return best
+end
+
+-- One axis: the anchor midway between its nearest neighbours before and
+-- after it there, those overlapping it across. `rects` are the others' bounds.
+function hint.Gap(best, rects, low, high, crossLow, crossHigh, vertical)
+  local mid = (low + high) / 2
+  local before, after, i
+  for i = 1, table.getn(rects) do
+    local r = rects[i]
+    local oLow, oHigh, cLow, cHigh = r[1], r[2], r[3], r[4]
+    if vertical then oLow, oHigh, cLow, cHigh = r[3], r[4], r[1], r[2] end
+    if cLow < crossHigh and cHigh > crossLow then
+      if oLow >= mid and oLow - high > -hint.TOL and
+         (not after or oLow < after) then after = oLow end
+      if oHigh <= mid and low - oHigh > -hint.TOL and
+         (not before or oHigh > before) then before = oHigh end
+    end
+  end
+  if not before or not after then return best end
+  local d = ((after - high) - (low - before)) / 2
+  if math.abs(d) > hint.TOL or (best and math.abs(best.d) <= math.abs(d)) then
+    return best
+  end
+  return { d = d, gap = { before, low + d, high + d, after },
+    at = (crossLow + crossHigh) / 2 }
+end
+
+-- What the guides show for the anchor at these bounds: per axis { d, line }
+-- or { d, gap, at }, or nil.
+function hint.Find(entry, left, right, bottom, top)
+  local bx = hint.Lines(nil, left, right, 0, U.UILayoutWidth(), true)
+  local by = hint.Lines(nil, bottom, top, 0, U.UILayoutHeight(), true)
+  local rects, i = {}, nil
+  for i = 1, table.getn(moverOrder) do
+    local other = movers[moverOrder[i]]
+    if other ~= entry and IsEntryVisible(other) and not IsFollower(entry, other) then
+      local oLeft, oRight, oBottom, oTop = MoverBounds(other, EntryPosition(other))
+      if oLeft then
+        bx = hint.Lines(bx, left, right, oLeft, oRight)
+        by = hint.Lines(by, bottom, top, oBottom, oTop)
+        table.insert(rects, { oLeft, oRight, oBottom, oTop })
+      end
+    end
+  end
+  bx = hint.Gap(bx, rects, left, right, bottom, top, false)
+  by = hint.Gap(by, rects, bottom, top, left, right, true)
+  return bx, by
+end
+
+-- The drop: onto what the guides showed.
+function hint.Settle(entry, point, relativePoint, x, y)
+  local left, right, bottom, top = MoverBounds(entry, {
+    point = point, relativePoint = relativePoint, x = x, y = y,
+  })
+  if not left then return x, y, false, false end
+  local bx, by = hint.Find(entry, left, right, bottom, top)
+  local ratio = EntryScale(entry)
+  if bx then x = x + bx.d / ratio end
+  if by then y = y + by.d / ratio end
+  return x, y, bx ~= nil, by ~= nil
+end
+
 -- Forever's magnetism (Blizzard_EditMode/Shared/EditModeUtil.lua,
 -- EditModeMagnetismManager): the anchor follows the cursor freely and is
 -- pulled, within MAGNET_DISTANCE on each axis, onto the nearest of:
@@ -1171,9 +1301,18 @@ local function SnapToMovers(entry, point, relativePoint, x, y, gridOn,
     point = point, relativePoint = relativePoint, x = x, y = y,
   })
   if not left then return x, y, false, false end
+  if hint.Free() then
+    if entry.dragging then return x, y, false, false end
+    return hint.Settle(entry, point, relativePoint, x, y)
+  end
   local gLeft, gRight, gBottom, gTop = left, right, bottom, top
 
-  local reach = MAGNET_DISTANCE + ALIGNMENT_EPSILON
+  -- An alignGroup member aligns with the rest of its group from further away,
+  -- Magnet on or off on desktop (mobile with it off: hint); contact and the
+  -- collision barrier still need Magnet.
+  local group = entry.alignGroup
+  local reach = (group and GROUP_ALIGN_DISTANCE or MAGNET_DISTANCE) +
+    ALIGNMENT_EPSILON
   local bestX, bestY, bestXDistance, bestYDistance = nil, nil,
     MAGNET_DISTANCE + 1, MAGNET_DISTANCE + 1
   -- Same-line tier (screen included) and cross tier, per axis.
@@ -1195,13 +1334,15 @@ local function SnapToMovers(entry, point, relativePoint, x, y, gridOn,
       local position = EntryPosition(other)
       local otherLeft, otherRight, otherBottom, otherTop =
         MoverBounds(other, position)
-      if otherLeft and magnetOn then
+      local grouped = group and other.alignGroup == group
+      local limit = grouped and GROUP_ALIGN_DISTANCE or nil
+      if otherLeft and (magnetOn or grouped) then
         alignX, alignXDistance, crossX, crossXDistance = AlignDelta(
           gLeft, gRight, otherLeft, otherRight,
-          alignX, alignXDistance, crossX, crossXDistance)
+          alignX, alignXDistance, crossX, crossXDistance, limit)
         alignY, alignYDistance, crossY, crossYDistance = AlignDelta(
           gBottom, gTop, otherBottom, otherTop,
-          alignY, alignYDistance, crossY, crossYDistance)
+          alignY, alignYDistance, crossY, crossYDistance, limit)
       end
       if otherLeft and magnetOn then
         if IntervalsNear(bottom, top, otherBottom, otherTop) then
@@ -1371,7 +1512,7 @@ local function ResolveSnap(entry, point, relative, relativePoint, x, y)
     local magneticX, magneticY
     x, y, magneticX, magneticY =
       SnapToMovers(entry, point, relativePoint, x, y, config.gridShown,
-                   config.magnet and true or false)
+                   MagnetOn())
     snapped = snapped or magneticX or magneticY
   end
   trace.Commit(sample, gridX, gridY, x, y)
@@ -2333,7 +2474,23 @@ end
 -- a rest is a new touch, travel past `slop` from an anchor drags it, and a rest
 -- drops it. Moving again on the anchor picks it up again. Seconds and UIParent
 -- units.
-local touchDrag = { gap = 0.2, jump = 200, slop = 6 }
+local touchDrag = { gap = 0.2, jump = 200, slop = 6, claims = {} }
+
+-- A mobile owner's own edit-mode control on an anchor (the chat's resize grip,
+-- mobile/chatlayout.lua) keeps a touch that starts on it: fn(x, y) gets the
+-- touch-down point in screen units and returns true to keep it from the drag.
+function U.AddMoverTouchClaim(fn)
+  if type(fn) == "function" then table.insert(touchDrag.claims, fn) end
+end
+
+function touchDrag.Claimed(x, y)
+  local i
+  for i = 1, table.getn(touchDrag.claims) do
+    local ok, claimed = pcall(touchDrag.claims[i], x, y)
+    if ok and claimed then return true end
+  end
+  return false
+end
 
 -- The anchor under a screen point. `hovered` is the client's own hit test, so a
 -- window over an anchor keeps the finger; the rect check drops a stale one.
@@ -2402,7 +2559,8 @@ function touchDrag.Step()
   local startX, startY = touchDrag.startX, touchDrag.startY
   if touchDrag.entry or not startX then return end
   -- A finger on the editor's windows never takes the anchor under them.
-  if U.MobileEditor and U.MobileEditor.Covers(startX, startY) then
+  if (U.MobileEditor and U.MobileEditor.Covers(startX, startY)) or
+     touchDrag.Claimed(startX, startY) then
     touchDrag.startX = nil
     return
   end
@@ -2804,10 +2962,89 @@ HideAlignmentGuides = function()
   if not alignmentGuides then return end
   alignmentGuides.vertical:Hide()
   alignmentGuides.horizontal:Hide()
+  local i
+  for i = 1, table.getn(hint.segs) do hint.segs[i]:Hide() end
   alignmentGuides:Hide()
 end
 
+-- A guide segment from a to b along one axis, at `at` across, UIParent units
+-- from the bottom-left. Four: two gaps per axis.
+function hint.Seg(index, vertical, a, b, at)
+  local tex = hint.segs[index]
+  if not tex then
+    tex = alignmentGuides:CreateTexture(nil, "OVERLAY")
+    tex:SetTexture(M.texture.plain)
+    U.SetColor(tex, M.Unpack(M.color.moverGuide))
+    hint.segs[index] = tex
+  end
+  local thickness = U.BorderSize() * 2
+  local length = math.max(math.abs(b - a), 1)
+  local centre = (a + b) / 2
+  tex:ClearAllPoints()
+  if vertical then
+    tex:SetWidth(thickness)
+    tex:SetHeight(length)
+    tex:SetPoint("CENTER", UIParent, "BOTTOMLEFT", at, centre)
+  else
+    tex:SetWidth(length)
+    tex:SetHeight(thickness)
+    tex:SetPoint("CENTER", UIParent, "BOTTOMLEFT", centre, at)
+  end
+  tex:Show()
+end
+
+-- Mobile, Magnet off: a full line for an aligned line, two segments for
+-- equal gaps (the gap marks run along the gap's own axis).
+function hint.Draw(entry, point, relativePoint, x, y)
+  local left, right, bottom, top = MoverBounds(entry, {
+    point = point, relativePoint = relativePoint, x = x, y = y,
+  })
+  local bx, by
+  if left then bx, by = hint.Find(entry, left, right, bottom, top) end
+  if not bx and not by then
+    HideAlignmentGuides()
+    return
+  end
+  if not alignmentGuides then CreateAlignmentGuides() end
+  alignmentGuides:Show()
+  local thickness = U.BorderSize()
+  local width, height = U.UILayoutWidth(), U.UILayoutHeight()
+  local lines = { { bx, alignmentGuides.vertical, true }, { by, alignmentGuides.horizontal, false } }
+  local i
+  for i = 1, 2 do
+    local found, tex, vertical = lines[i][1], lines[i][2], lines[i][3]
+    if found and found.line then
+      local half = thickness / 2
+      local at = math.max(half, math.min((vertical and width or height) - half, found.line))
+      tex:ClearAllPoints()
+      if vertical then
+        tex:SetWidth(thickness)
+        tex:SetHeight(height)
+        tex:SetPoint("CENTER", UIParent, "BOTTOMLEFT", at, height / 2)
+      else
+        tex:SetWidth(width)
+        tex:SetHeight(thickness)
+        tex:SetPoint("CENTER", UIParent, "BOTTOMLEFT", width / 2, at)
+      end
+      tex:Show()
+    else
+      tex:Hide()
+    end
+    local base = i * 2 - 1
+    if found and found.gap then
+      local g = found.gap
+      -- bx's gaps run left-right (horizontal marks), by's up-down.
+      hint.Seg(base, not vertical, g[1], g[2], found.at)
+      hint.Seg(base + 1, not vertical, g[3], g[4], found.at)
+    else
+      if hint.segs[base] then hint.segs[base]:Hide() end
+      if hint.segs[base + 1] then hint.segs[base + 1]:Hide() end
+    end
+  end
+end
+
 UpdateAlignmentGuides = function(entry, point, relativePoint, x, y)
+  if hint.Free() then return hint.Draw(entry, point, relativePoint, x, y) end
   local left, right, bottom, top = MoverBounds(entry, {
     point = point, relativePoint = relativePoint, x = x, y = y,
   })
@@ -2828,11 +3065,14 @@ UpdateAlignmentGuides = function(entry, point, relativePoint, x, y)
   for pass = 1, 2 do
     if not guideX then guideX = AlignedLine(left, right, 0, width, pass == 1) end
     if not guideY then guideY = AlignedLine(bottom, top, 0, height, pass == 1) end
-    for i = 1, (MoverConfig().magnet and table.getn(moverOrder) or 0) do
+    -- With Magnet off, only the anchor's own alignGroup, as in the snap.
+    local magnetOn = MagnetOn()
+    for i = 1, ((magnetOn or entry.alignGroup) and table.getn(moverOrder) or 0) do
       if guideX and guideY then break end
       local other = movers[moverOrder[i]]
       if other ~= entry and IsEntryVisible(other) and
-         not IsFollower(entry, other) then
+         not IsFollower(entry, other) and
+         (magnetOn or other.alignGroup == entry.alignGroup) then
         local otherLeft, otherRight, otherBottom, otherTop =
           MoverBounds(other, EntryPosition(other))
         if otherLeft then
@@ -2955,7 +3195,12 @@ function editOptions.SetGrid(value)
   if value then U.ShowAlignmentGrid() else U.HideAlignmentGrid() end
 end
 
-function editOptions.SetMagnet(value) MoverConfig().magnet = value end
+function editOptions.Magnet() return MagnetOn() end
+
+function editOptions.SetMagnet(value)
+  value = value and true or false
+  if U.mobile then MoverConfig().mobileMagnet = value else MoverConfig().magnet = value end
+end
 
 function editOptions.SetGroupTouching(value)
   MoverConfig().groupTouching = value
@@ -3037,7 +3282,7 @@ local function CreateEditPanel()
     text = U.L("MOVER_MAGNET"),
     size = editChrome.CheckboxSize(),
     textWidth = 220,
-    value = config.magnet,
+    value = MagnetOn(),
     onChange = editOptions.SetMagnet,
   })
   editPanel.magnetToggle.SetPoint("TOPLEFT", editPanel, "TOPLEFT", 18, -76)
@@ -3741,7 +3986,7 @@ local function ShowEditOverlay()
 
   if not editPanel then CreateEditPanel() end
   editPanel.gridToggle.SetValue(config.gridShown)
-  editPanel.magnetToggle.SetValue(config.magnet)
+  editPanel.magnetToggle.SetValue(MagnetOn())
   editPanel.gridSlider.SetValue(GridSize())
   if config.gridShown then U.ShowAlignmentGrid() else U.HideAlignmentGrid() end
   editPanel:Show()
@@ -3928,6 +4173,11 @@ end
 --            held = function() return false end,  -- true while the owner has
 --                               -- parked the frame somewhere else
 --            onScale = function(factor) end,  -- extra frames to follow it
+--            sizeBase = 92,      -- the mobile editor offers Size, not Scale
+--            resettable = true,  -- the mobile editor offers Reset position
+--            resetScale = true,  -- which puts the scale back to 100% first
+--            alignGroup = "mobilehud",  -- aligns with the group's other
+--                               -- anchors from further (mobile: Magnet on)
 --            outline = function() return left, right, bottom, top end }
 --                               -- drawn element beyond the frame, frame units
 function U.RegisterMover(id, frame, options)
@@ -3951,6 +4201,9 @@ function U.RegisterMover(id, frame, options)
     setEditShown = options.setEditShown,
     held = options.held,
     outline = options.outline,
+    resettable = options.resettable,
+    resetScale = options.resetScale,
+    alignGroup = options.alignGroup,
     -- Optional edit-mode-only input override for a native target whose own
     -- children otherwise sit above the transparent drag/click Button.
     inputStrata = options.inputStrata,
@@ -3981,6 +4234,7 @@ function U.RegisterMover(id, frame, options)
   if options.scalable then
     entry.scalable = true
     entry.onScale = options.onScale
+    entry.sizeBase = options.sizeBase
     entry.baseScale = scaling.FrameScale(frame) or 1
     scaling.byFrame[frame] = entry
     -- Also at 100%: a child of a scaled anchor divides that scale out.
@@ -4007,6 +4261,16 @@ end
 
 function U.IsUnlocked()
   return unlocked
+end
+
+-- Selects a mover from code, panel open, as a plain click on it does: for an
+-- owner that left edit mode for a moment (mobile Spellbook, Choose spell).
+function U.SelectMover(id)
+  local entry = type(id) == "string" and movers[id] or nil
+  if not unlocked or not entry or not IsEntryVisible(entry) then return false end
+  if not entry.handleShown then ShowHandle(entry) end
+  SetActiveMover(entry, true)
+  return true
 end
 
 function U.UnlockUI()
@@ -4193,6 +4457,28 @@ function U.ResetPositions()
 
   U.Print(U.LN("MOVER_RESET", restored))
   return restored
+end
+
+function U.MoverResettable(id)
+  local entry = type(id) == "string" and movers[id] or nil
+  return entry and entry.resettable and true or false
+end
+
+-- One mover back on its default place; its player scale is kept, unless it
+-- registered resetScale: then the scale goes back to 100% first.
+function U.ResetMoverPosition(id)
+  local entry = type(id) == "string" and movers[id] or nil
+  if not entry or not entry.default then return false end
+  if entry.resetScale and entry.scalable then U.SetMoverScale(id, 100) end
+  U.ClearPosition(id)
+  if not ApplyStoredPosition(entry) then return false end
+  -- The default was authored at the owner's own size: converted to the
+  -- player's scale, and stored, so it lands on the same spot after a reload.
+  if entry.scalable then
+    scaling.Place(entry, { position = entry.default,
+      scale = (entry.baseScale or 1) / U.MoverAncestorScale(entry.frame) }, true)
+  end
+  return true
 end
 
 -- Re-applies the stored (or default) point of the mover that owns `frame`.

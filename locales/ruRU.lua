@@ -118,6 +118,7 @@ TRACKEDBARS_CONTENT_ICON = "Только значок",
 TRACKEDBARS_CONTENT_NAME = "Только название",
 MOVER_LABEL_MINIMAP       = "Миникарта",
 MOVER_LABEL_DURABILITY    = "Прочность брони",
+MOVER_LABEL_FOCUS         = "Фокус",
 MOVER_LABEL_TOOLTIP       = "Подсказка",
 MOVER_LABEL_PET_BAR       = "Панель питомца",
 MOVER_LABEL_STANCE_BAR    = "Панель стоек",
@@ -1135,8 +1136,6 @@ SUPPORT_POPUP_THANKS      = "СПАСИБО ЗА ПОДДЕРЖКУ!",
 SUPPORT_POPUP_ALREADY_LIKED = "Я уже поставил лайк",
 SUPPORT_POPUP_WILL_LIKE   = "ОК, поставлю лайк",
 
-GAMEPAD_NOTICE            = "Поддержка геймпада ещё в разработке.\nОна появится в следующей версии UnrealUI.",
-GAMEPAD_NOTICE_STOP       = "Отключите геймпад, чтобы убрать это сообщение.",
 
 })
 

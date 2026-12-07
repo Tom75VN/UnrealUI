@@ -1112,6 +1112,14 @@ mw.units = {
     -- The name is anchored by its RIGHT edge only (no width), so its last
     -- letter always ends here, just left of the portrait ring.
     header = { name = -9, level = 6 } },
+  -- Mobile focus frame: the target's housing and bars, without the
+  -- classification dragon (which follows the target alone).
+  { id = "focus",        art = "targetHousing", ring = "targetRing",
+    ringTint = "targetRingTint", layout = "retailTarget",
+    power = "powerFillTarget2x", mirror = false,
+    healthFill = "targetHealthFill2x", healthFillTint = "targetHealthFillTint2x",
+    shiftLabels = true, alignPowerValue = true, powerPercentY = 3.5,
+    header = { name = -9, level = 6 } },
   -- Portrait LEFT, by request: the housing is flipped so the ring sits on the
   -- left. The bed takes the player file, whose opaque region lies under the
   -- portrait-left bar rectangle; the target bed only fits portrait-right.

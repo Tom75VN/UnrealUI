@@ -227,6 +227,15 @@ end
 chat.textFont = "ChatFontNormal"
 chat.textBonus = 3          -- added to the client's own chat font size
 chat.textSize = {}          -- what GetFont reported after our last change
+chat.textBase = {}          -- the client's own size, per window
+chat.textWant = {}          -- the size last asked for, per window
+
+-- The size wanted: the Edit Mode text size (mobile/chatlayout.lua), else the
+-- client's own plus textBonus.
+function chat.TextWant(n)
+  local custom = chat.layout and chat.layout.TextSize()
+  return custom or (chat.textBase[n] + chat.textBonus)
+end
 
 -- Compared with the size read back, not the one requested, so a client that
 -- reports another number is not enlarged again on every check. A size the
@@ -241,17 +250,21 @@ function chat.TextStyle()
     local ok, path, size = Call(window, "GetFont")
     size = ok and tonumber(size)
     if size and size > 0 and size ~= chat.textSize[n] then
+      chat.textBase[n], chat.textSize[n] = size, nil
+    end
+    local want = size and size > 0 and chat.TextWant(n)
+    if want and (not chat.textSize[n] or chat.textWant[n] ~= want) then
       if type(path) ~= "string" or path == "" then
         path = "Fonts\\FRIZQT__.TTF"
       end
       local bound = font and Call(window, "SetFontObject", font)
-      if Call(window, "SetFont", path, size + chat.textBonus) then
+      if Call(window, "SetFont", path, want) then
         local _, _, now = Call(window, "GetFont")
-        chat.textSize[n] = tonumber(now)
+        chat.textSize[n], chat.textWant[n] = tonumber(now), want
         if n == 1 then
           if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
-          UnrealUIDiagDB.mobileChatFont = { before = size, after = now,
-            path = path, bound = bound and true or false }
+          UnrealUIDiagDB.mobileChatFont = { before = chat.textBase[n],
+            after = now, path = path, bound = bound and true or false }
         end
       end
     end
@@ -300,6 +313,20 @@ end
 -- shade still covers the whole screen for touches (the faded HUD must not be
 -- tapped), only its dark paint stops at the chat's right edge.
 chat.halfFraction = 0.476       -- the 56% it first drew, less 15%
+
+-- The full screen chat (and its fold) is a setting, off by default (user
+-- request 2026-12-07): off, the open input leaves the chat at its own place.
+function chat.FullEnabled()
+  return type(UnrealUIMobileDB) == "table" and type(UnrealUIMobileDB.chat) == "table"
+    and UnrealUIMobileDB.chat.full == true
+end
+
+function chat.SetFullEnabled(value)
+  if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
+  if type(UnrealUIMobileDB.chat) ~= "table" then UnrealUIMobileDB.chat = {} end
+  UnrealUIMobileDB.chat.full = value and true or nil
+  if not value then chat.Shrink() end
+end
 
 function chat.IsHalf()
   return type(UnrealUIMobileDB) == "table" and type(UnrealUIMobileDB.chat) == "table"
@@ -413,6 +440,16 @@ function chat.HideSlots()
   local extra = M.hudExtra and M.hudExtra.buttons
   if extra then
     for i, button in pairs(extra) do chat.Fade(button) end
+  end
+  -- Extra spell buttons added in Edit Mode (hudpins.lua).
+  local pins = M.hudPins and M.hudPins.buttons
+  if pins then
+    for i, button in pairs(pins) do chat.Fade(button) end
+  end
+  -- Action bars 3-5 (hudbar.lua).
+  local bars = M.hudBar and M.hudBar.list
+  if bars then
+    for i, button in pairs(bars) do chat.Fade(button) end
   end
 end
 
@@ -979,6 +1016,7 @@ function chat.InputDrop(rect)
 end
 
 function chat.Expand()
+  if not chat.FullEnabled() then return false end
   local frame = Global("ChatFrame1")
   local last = frame and chat.last[frame]
   local rect = last and chat.Rect(frame)
@@ -1079,7 +1117,7 @@ function chat.Check()
   chat.TextStyle()
   chat.Hook()
   chat.StyleMenus()
-  if chat.InputOpen() then
+  if chat.InputOpen() and chat.FullEnabled() then
     if chat.Expand() then
       chat.Record()
       return
@@ -1118,15 +1156,77 @@ function chat.PlaceRow(want)
     chat.Move(menu, rect, want)
   end
   chat.row = rect
-
-  local reply = chat.reply and chat.home and chat.Rect(chat.reply)
-  if reply then
-    local bottom = chat.replyBottom + rect.bottom - chat.home.bottom
-    if math.abs(reply.bottom - bottom) > 0.5 then
-      chat.Move(chat.reply, reply, bottom)
-    end
-  end
+  chat.FollowReply(rect)
   return rect.bottom + rect.height
+end
+
+-- Reply keeps its native distance from the menu button, both ways.
+function chat.FollowReply(row)
+  local reply = chat.reply and chat.home and chat.Rect(chat.reply)
+  if not reply then return end
+  local bottom = chat.replyBottom + row.bottom - chat.home.bottom
+  local left = (chat.replyLeft or reply.left) + row.left - chat.home.left
+  if math.abs(reply.bottom - bottom) > 0.5 or math.abs(reply.left - left) > 0.5 then
+    reply.left = left
+    chat.Move(chat.reply, reply, bottom)
+  end
+end
+
+-- Placed from Edit Mode -----------------------------------------------------
+
+-- The chat on the player's own anchor (mobile/chatlayout.lua): its place and
+-- size, with the button row under its left edge. Not while the input is open:
+-- the client lifts the chat over the keyboard then.
+function chat.PlaceUser(frame)
+  local anchor = chat.layout and chat.layout.Rect()
+  local rect = frame and chat.Rect(frame)
+  if not anchor or not rect or chat.full or chat.InputOpen() then return end
+  if math.abs(rect.left - anchor.left) > 0.5 or math.abs(rect.bottom - anchor.bottom) > 0.5
+      or math.abs(rect.width - anchor.width) > 0.5
+      or math.abs(rect.height - anchor.height) > 0.5 then
+    rect.left, rect.width, rect.height = anchor.left, anchor.width, anchor.height
+    chat.Move(frame, rect, anchor.bottom)
+  end
+  chat.PlaceRowAt(anchor.left, anchor.bottom)
+end
+
+function chat.PlaceRowAt(left, top)
+  local menu = Global("ChatFrameMenuButton")
+  local rect = menu and chat.Rect(menu)
+  if not rect or rect.height <= 0 then return end
+  if not chat.home then
+    chat.home = { left = rect.left, bottom = rect.bottom,
+      width = rect.width, height = rect.height }
+  end
+  local bottom = math.max(top - rect.height, 0)
+  if math.abs(rect.left - left) > 0.5 or math.abs(rect.bottom - bottom) > 0.5 then
+    rect.left = left
+    chat.Move(menu, rect, bottom)
+  end
+  chat.row = rect
+  chat.FollowReply(rect)
+end
+
+-- Edit Mode's Reset: back to the place the chat had before it was moved
+-- (UnrealUIMobileDB.chatAuto, kept by mobile/chatlayout.lua), then the usual
+-- placement over the arc.
+function chat.ResetPlace()
+  local frame = Global("ChatFrame1")
+  local rect = frame and chat.Rect(frame)
+  local auto = type(UnrealUIMobileDB) == "table" and UnrealUIMobileDB.chatAuto
+  if rect and type(auto) == "table" and tonumber(auto.left) and tonumber(auto.bottom)
+      and tonumber(auto.width) and tonumber(auto.height) then
+    rect.left, rect.width, rect.height = auto.left, auto.width, auto.height
+    chat.Move(frame, rect, auto.bottom)
+  end
+  local menu = Global("ChatFrameMenuButton")
+  local row = menu and chat.home and chat.Rect(menu)
+  if row then
+    row.left = chat.home.left
+    chat.Move(menu, row, chat.home.bottom)
+  end
+  chat.Place()
+  chat.Record()
 end
 
 -- The chat windows are in BACKGROUND, where nameplates also draw.
@@ -1176,6 +1276,10 @@ end
 function chat.Place()
   chat.Strata()
   local frame = Global("ChatFrame1")
+  if frame and chat.layout and chat.layout.Placed() then
+    chat.PlaceUser(frame)
+    return
+  end
   local pages = M.pageButtons
   if not frame or not pages or not pages.Top then return end
   local top = pages.Top()
@@ -1202,19 +1306,19 @@ function chat.ReplyRow(frame)
   if not rect or rect.width < 40 or rect.height < 20 or rect.height > 70 then
     return nil
   end
-  local gap = rect.left - (chat.row.left + chat.row.width)
-  if gap < -4 or gap > 30 then return nil end
   local _, name = Call(frame, "GetName")
   if type(name) == "string" and string.find(string.lower(name), "^unreal") then
     return nil
   end
+  -- Right of the row it is in: the native one, or the moved one.
   local centre = rect.bottom + rect.height / 2
-  if math.abs(centre - chat.home.bottom - chat.home.height / 2) < 8 then
-    return "home", rect, name
+  local function Beside(row)
+    local gap = rect.left - (row.left + row.width)
+    return gap >= -4 and gap <= 30
+      and math.abs(centre - row.bottom - row.height / 2) < 8
   end
-  if math.abs(centre - chat.row.bottom - chat.row.height / 2) < 8 then
-    return "row", rect, name
-  end
+  if Beside(chat.home) then return "home", rect, name end
+  if Beside(chat.row) then return "row", rect, name end
   return nil
 end
 
@@ -1242,7 +1346,7 @@ function chat.StepScan()
     local ok, where, rect, name = pcall(chat.ReplyRow, frame)
     if ok and where then
       if where == "home" then
-        chat.reply, chat.replyBottom = frame, rect.bottom
+        chat.reply, chat.replyBottom, chat.replyLeft = frame, rect.bottom, rect.left
       end
       chat.found = true
       chat.list = nil

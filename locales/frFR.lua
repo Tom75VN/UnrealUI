@@ -116,6 +116,7 @@ TRACKEDBARS_CONTENT_ICON = "Icone seule",
 TRACKEDBARS_CONTENT_NAME = "Nom seul",
 MOVER_LABEL_MINIMAP       = "Minicarte",
 MOVER_LABEL_DURABILITY    = "Durabilite de l'armure",
+MOVER_LABEL_FOCUS         = "Focalisation",
 MOVER_LABEL_TOOLTIP       = "Infobulle",
 MOVER_LABEL_PET_BAR       = "Barre du familier",
 MOVER_LABEL_STANCE_BAR    = "Barre de posture",
@@ -1118,7 +1119,5 @@ SUPPORT_POPUP_THANKS      = "MERCI POUR VOTRE SOUTIEN !",
 SUPPORT_POPUP_ALREADY_LIKED = "J'ai deja mis un like",
 SUPPORT_POPUP_WILL_LIKE   = "OK, je mets un like",
 
-GAMEPAD_NOTICE            = "La prise en charge des manettes est encore en developpement.\nElle arrivera dans la prochaine version d'UnrealUI.",
-GAMEPAD_NOTICE_STOP       = "Deconnectez la manette pour arreter ce message.",
 
 })

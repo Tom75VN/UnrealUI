@@ -156,6 +156,117 @@ function round.Color(st, r, g, b)
   for n = 1, round.strips do
     st.strips[n]:SetVertexColor(r, g, b)
   end
+  if st.square then st.square.icon:SetVertexColor(r, g, b) end
+end
+
+-- Desktop style (hudbar.lua, Bar layout's "Modern WoW style", user request
+-- 2026-12-07): a button on a bar is drawn square with desktop's Modern WoW
+-- action-button art (modules/actionbar.lua modernWowAction, the same media
+-- tokens and proportions): the slot plate (the bar's "Slot background"), the
+-- ring ("Slot border"), the hover art as pushed, highlight and checked.
+-- Everything is a region of the button itself: a child frame would not take
+-- the button's alpha on this client (rendering.parent_alpha_not_propagated;
+-- the stance swap and the full screen chat hide buttons by alpha). Layers:
+-- plate BACKGROUND, icon BORDER, cooldown wipe ARTWORK (hudcooldown.lua),
+-- ring OVERLAY.
+round.stockFlash = "Interface\\Buttons\\UI-QuickslotRed"
+
+function round.SquareSpec(name)
+  local bar = M.hudBar
+  if not bar or not bar.ButtonStyle then return nil end
+  return bar.ButtonStyle(name)
+end
+
+-- The icon's inset from the button's edge while square, for the wipe.
+function round.SquareInset(name)
+  local st = round.state[name]
+  local sq = st and st.square
+  if not sq or not sq.on then return nil end
+  return sq.inset
+end
+
+function round.DrawSquare(button, name, st, path, spec)
+  local media = UnrealUI and UnrealUI.media and UnrealUI.media.modernWow
+  if not media then return false end
+  local tex, geo = media.texture, media.actionBar
+  local sq = st.square
+  if not sq then
+    sq = {
+      face = button:CreateTexture(nil, "BACKGROUND"),
+      icon = button:CreateTexture(nil, "BORDER"),
+      ring = button:CreateTexture(nil, "OVERLAY"),
+    }
+    sq.face:SetTexture(tex.actionButton)
+    sq.ring:SetTexture(tex.actionButtonBorder)
+    sq.ring:SetVertexColor(0.9, 0.9, 0.9, 1)
+    sq.icon:SetTexCoord(round.crop0, round.crop1, round.crop0, round.crop1)
+    st.square = sq
+  end
+  if not sq.on then
+    sq.on = true
+    Call(button, "SetPushedTexture", tex.actionButtonHover)
+    Call(button, "SetHighlightTexture", tex.actionButtonHover)
+    Call(button, "SetCheckedTexture", tex.actionButtonHover)
+    Call(Global(name .. "Flash"), "SetTexture", round.stockFlash)
+    Call(Global(name .. "Border"), "SetTexture", tex.actionButtonHover)
+    st.ring:Hide()
+    local n
+    for n = 1, round.strips do st.strips[n]:Hide() end
+  end
+
+  -- Desktop's chrome is 5 units past a 30-unit button; kept in proportion.
+  local ok, size = Call(button, "GetWidth")
+  size = ok and tonumber(size) or nil
+  if size and size > 0 then
+    local grow = size * geo.buttonGrow / 30
+    local chrome = size + grow
+    -- With the plate the icon sits 2 in from a 30-unit edge; without it, out
+    -- to the ring's inner line (modernWowAction.SyncFace).
+    local inset = size * 2 / 30
+    if not spec.slotBackground then
+      inset = math.max(0, chrome * geo.borderOpening - grow / 2)
+    end
+    local key = math.floor(size * 10) .. (spec.slotBackground and "f" or "e")
+    if sq.key ~= key then
+      sq.key, sq.inset = key, inset
+      sq.face:ClearAllPoints()
+      sq.face:SetPoint("CENTER", button, "CENTER", 0, 0)
+      sq.face:SetWidth(chrome)
+      sq.face:SetHeight(chrome)
+      sq.ring:ClearAllPoints()
+      sq.ring:SetPoint("CENTER", button, "CENTER", 0, 0)
+      sq.ring:SetWidth(chrome)
+      sq.ring:SetHeight(chrome)
+      sq.icon:ClearAllPoints()
+      sq.icon:SetPoint("TOPLEFT", button, "TOPLEFT", inset, -inset)
+      sq.icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -inset, inset)
+    end
+  end
+  if spec.slotBackground then sq.face:Show() else sq.face:Hide() end
+  if spec.border then sq.ring:Show() else sq.ring:Hide() end
+  if path then
+    sq.icon:SetTexture(path)
+    sq.icon:Show()
+  else
+    sq.icon:Hide()
+  end
+  return true
+end
+
+-- Back to the round art (Bar layout or its style turned off).
+function round.Unsquare(button, name, st)
+  local sq = st.square
+  if not sq or not sq.on then return end
+  sq.on = false
+  sq.face:Hide()
+  sq.icon:Hide()
+  sq.ring:Hide()
+  Call(button, "SetPushedTexture", round.pushedPath)
+  Call(button, "SetHighlightTexture", round.highlightPath)
+  Call(button, "SetCheckedTexture", round.checkedPath)
+  Call(Global(name .. "Flash"), "SetTexture", round.flashPath)
+  Call(Global(name .. "Border"), "SetTexture", round.checkedPath)
+  st.ring:Show()
 end
 
 -- Mirrors ActionButton_UpdateUsable's icon tint from the action API.
@@ -193,6 +304,13 @@ function round.Refresh(button)
   -- (user request 2026-11-30).
   Call(Global(name .. "HotKey"), "Hide")
   Call(Global(name .. "Rank"), "Hide")
+
+  local square = round.SquareSpec(name)
+  if square and round.DrawSquare(button, name, st, path, square) then
+    round.Usable(button, st)
+    return
+  end
+  round.Unsquare(button, name, st)
 
   local n
   for n = 1, round.strips do
@@ -283,7 +401,7 @@ function round.StyleNative(entry)
   -- carry the icon (a see-through overlay there made it vanish on press).
   local normal, newNormal = round.NativeArt(button, entry, "Normal")
   local pushed, newPushed = round.NativeArt(button, entry, "Pushed")
-  -- Disabled while the player moves it (quickmove.lua): else the icon vanishes.
+  -- A disabled button keeps the icon too: else it vanishes.
   local off, newOff = round.NativeArt(button, entry, "Disabled")
   if newNormal or newPushed or newOff then st.size = nil end
 

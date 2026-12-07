@@ -68,6 +68,10 @@ E.SPEC = {
   TEXT = 30, SMALL = 27, HEADING = 32,
   SWITCH_WIDTH = 124, SWITCH_HEIGHT = 62,
   CHIP_MIN = 120, CHIP_GAP = 10,
+  -- Checks recorded `pair`: two cards a line, this far apart, text this far in.
+  PAIR_GAP = 28, PAIR_INSET = 18,
+  -- Checks recorded `card`: a full-width card, its hint under the name.
+  CARD_PAD = 18, HINT_GAP = 6,
   STEP = 92, TRACK = 14, THUMB = 36,
   LINE_GAP = 8,
 }
@@ -86,19 +90,23 @@ E.COLOR = {
 M.AddStrings("enUS", {
   EDIT_GRID = "Grid", EDIT_MAGNET = "Magnet", EDIT_SETTINGS = "Settings",
   EDIT_TAB_LAYOUT = "Layout", EDIT_TAB_TEXT = "Text", EDIT_TAB_HOTS = "HoTs",
+  EDIT_RESET_POSITION = "Reset position", EDIT_SIZE = "Size",
 })
 M.AddStrings("frFR", {
   EDIT_GRID = "Grille", EDIT_MAGNET = "Aimant", EDIT_SETTINGS = "Reglages",
   EDIT_TAB_LAYOUT = "Disposition", EDIT_TAB_TEXT = "Texte",
   EDIT_TAB_HOTS = "Soins",
+  EDIT_RESET_POSITION = "Reinitialiser la position", EDIT_SIZE = "Taille",
 })
 M.AddStrings("ruRU", {
   EDIT_GRID = "Сетка", EDIT_MAGNET = "Магнит", EDIT_SETTINGS = "Настройки",
   EDIT_TAB_LAYOUT = "Макет", EDIT_TAB_TEXT = "Текст", EDIT_TAB_HOTS = "HoT",
+  EDIT_RESET_POSITION = "Сбросить позицию", EDIT_SIZE = "Размер",
 })
 M.AddStrings("zhCN", {
   EDIT_GRID = "网格", EDIT_MAGNET = "磁吸", EDIT_SETTINGS = "设置",
   EDIT_TAB_LAYOUT = "布局", EDIT_TAB_TEXT = "文字", EDIT_TAB_HOTS = "持续治疗",
+  EDIT_RESET_POSITION = "重置位置", EDIT_SIZE = "尺寸",
 })
 
 -- Helpers -------------------------------------------------------------------------
@@ -226,7 +234,8 @@ function E.Record(spec)
   if E.cache[spec] then return E.cache[spec] end
   local models, section = {}, "layout"
   local names = { "CreateCheckbox", "CreateDropdown", "CreateSlider",
-                  "CreateSettingsLabel", "MoverPanelSection" }
+                  "CreateSettingsLabel", "MoverPanelSection",
+                  "CreateMoverPanelButton" }
   local saved, i = {}, nil
   for i = 1, table.getn(names) do saved[i] = U[names[i]] end
 
@@ -238,7 +247,9 @@ function E.Record(spec)
 
   U.CreateCheckbox = function(parent, o)
     return E.Control(Add({ kind = "check", text = o.text,
-      value = o.value and true or false, onChange = o.onChange }))
+      value = o.value and true or false, onChange = o.onChange,
+      pair = o.pair and true or false, card = o.card and true or false,
+      hint = o.hint }))
   end
   U.CreateDropdown = function(parent, o)
     return E.Control(Add({ kind = "choice", text = o.title, value = o.value,
@@ -260,6 +271,11 @@ function E.Record(spec)
     return label
   end
   U.MoverPanelSection = function(name) section = name end
+  -- Mobile only: exists while a panel is recorded, so a builder checks for it.
+  U.CreateMoverPanelButton = function(parent, o)
+    return E.Control(Add({ kind = "button", text = o.text, onClick = o.onClick,
+      color = E.COLOR.gold, beside = o.beside and true or false }))
+  end
 
   local pad = U.MoverPanelPad()
   local ok, widgets, refresh = pcall(spec.build, E.panel,
@@ -281,18 +297,26 @@ function E.RunRefresh()
   if E.mode == "frame" and record and type(record.refresh) == "function" then
     pcall(record.refresh, E.frameId, E.anchor)
   end
-  if E.scale and E.frameId then E.scale.value = U.GetMoverScale(E.frameId) end
+  if E.scale and E.frameId then E.scale.value = E.scale.read() end
 end
 
--- The scale row desktop adds under a scalable mover's panel.
+-- The scale row desktop adds under a scalable mover's panel. A mover set by
+-- size (spell buttons) shows its width instead of a percent.
 function E.ScaleModel(id)
   if not (U.MoverScalable and U.MoverScalable(id)) then return nil end
   local min, max, step = U.MoverScaleRange()
+  local text, unit = U.L("MOVER_SCALE"), 1
+  local base, sizeMin, sizeMax, sizeStep = U.MoverSizeRange(id)
+  if base then
+    text, unit = M.L("EDIT_SIZE"), base / 100
+    min, max, step = sizeMin, sizeMax, sizeStep
+  end
+  local function Read() return math.floor(U.GetMoverScale(id) * unit + 0.5) end
   return E.Control({ kind = "slider", section = "layout",
-    text = U.L("MOVER_SCALE"), min = min, max = max, step = step,
-    value = U.GetMoverScale(id),
-    onInput = function(value) U.PreviewMoverScale(id, value) end,
-    onChange = function(value) U.SetMoverScale(id, value) end })
+    text = text, min = min, max = max, step = step,
+    value = Read(), read = Read,
+    onInput = function(value) U.PreviewMoverScale(id, value / unit) end,
+    onChange = function(value) U.SetMoverScale(id, value / unit) end })
 end
 
 function E.GlobalModels()
@@ -324,13 +348,27 @@ function E.GlobalModels()
   return models
 end
 
+-- Under the scale row of a mover that asks for it.
+function E.ResetModel(id)
+  if not (U.MoverResettable and U.MoverResettable(id)) then return nil end
+  return { kind = "button", section = "layout",
+    text = M.L("EDIT_RESET_POSITION"),
+    onClick = function()
+      -- The scale slider follows a reset that also reset the scale.
+      if U.ResetMoverPosition(id) then
+        E.RunRefresh()
+        E.Redock()
+      end
+    end }
+end
+
 -- The sections the selected frame has, in tab order.
 function E.Sections()
   local present, list = {}, {}
   local models = E.record and E.record.models or {}
   local i
   for i = 1, table.getn(models) do present[models[i].section] = true end
-  if E.scale then present.layout = true end
+  if E.scale or E.reset then present.layout = true end
   for i = 1, table.getn(E.SECTIONS) do
     if present[E.SECTIONS[i]] then table.insert(list, E.SECTIONS[i]) end
   end
@@ -362,6 +400,7 @@ function E.Models()
     end
   end
   if E.scale and E.section == "layout" then table.insert(list, E.scale) end
+  if E.reset and E.section == "layout" then table.insert(list, E.reset) end
   return list
 end
 
@@ -412,7 +451,32 @@ function E.Lines(models, width)
           spec.TEXT, width - spec.SWITCH_WIDTH - 24))
         pcall(E.measure.SetText, E.measure, "")
       end
-      table.insert(lines, { model = model, kind = model.kind, height = height })
+      -- A button or check recorded `beside` shares the line before it, if that
+      -- line is a single one of its kind: two side by side.
+      local last = lines[table.getn(lines)]
+      -- Checks recorded `pair` go two to a line, each on a card of its own.
+      if model.kind == "check" and model.card then
+        local w = E.CardTextWidth(width)
+        local h = E.Wrap(E.measure, model.text, spec.TEXT, w)
+        if model.hint then
+          h = h + spec.HINT_GAP + E.Wrap(E.measure, model.hint, spec.SMALL, w)
+        end
+        pcall(E.measure.SetText, E.measure, "")
+        table.insert(lines, { model = model, kind = "check", card = true,
+          height = math.max(spec.CHIP, h + 2 * spec.CARD_PAD) })
+      elseif model.kind == "check" and model.pair then
+        if last and last.pair and not last.second then
+          last.second = model
+        else
+          table.insert(lines, { model = model, kind = "check", pair = true,
+            height = spec.CHIP })
+        end
+      elseif model.kind == "button" and model.beside and last and
+         last.kind == "button" and not last.second then
+        last.second = model
+      else
+        table.insert(lines, { model = model, kind = model.kind, height = height })
+      end
     end
   end
   return lines
@@ -428,12 +492,8 @@ function E.Row(n)
   row.title = E.Label(row)
   row.value = E.Label(row)
   row.rule = E.Texture(row, "ARTWORK", E.ART .. "quick-drawer-divider")
-  row.switch = E.Texture(row, "ARTWORK")
-  row.state = E.Label(row)
-  if row.state then
-    pcall(row.state.SetJustifyH, row.state, "CENTER")
-    E.Client.ClearMobileJournalLabelShadow(row.state)
-  end
+  E.Switch(row)
+  row.cards = {}
   row.chips = {}
   row.minus = E.Faced("Row" .. n .. "Minus", row)
   if row.minus then row.minus.uuiAction, row.minus.uuiStep = "step", -1 end
@@ -451,6 +511,8 @@ function E.Row(n)
   end
   row.action = E.Faced("Row" .. n .. "Action", row)
   if row.action then row.action.uuiAction = "button" end
+  row.action2 = E.Faced("Row" .. n .. "Action2", row)
+  if row.action2 then row.action2.uuiAction = "button" end
   -- Hover follows a finger: an advanced anchor row lights its anchors.
   row:SetScript("OnEnter", function()
     local model = row.uuiModel
@@ -462,6 +524,122 @@ function E.Row(n)
   end)
   E.rows[n] = row
   return row
+end
+
+function E.Switch(owner)
+  owner.switch = E.Texture(owner, "ARTWORK")
+  owner.state = E.Label(owner)
+  if owner.state then
+    pcall(owner.state.SetJustifyH, owner.state, "CENTER")
+    E.Client.ClearMobileJournalLabelShadow(owner.state)
+  end
+end
+
+-- A check's text and switch across `width` of `owner` (a row or a card),
+-- `inset` in from both sides.
+function E.DrawCheck(owner, model, width, height, inset, titleColor)
+  local spec = E.SPEC
+  local enabled = model.enabled ~= false
+  inset = inset or 0
+  titleColor = titleColor or (enabled and E.COLOR.title or E.COLOR.off)
+  E.Wrap(owner.title, model.text, spec.TEXT,
+    width - spec.SWITCH_WIDTH - 2 * inset - 12, titleColor)
+  E.Place(owner.title, "LEFT", owner, "LEFT", inset, 0)
+  local on = model.value and true or false
+  pcall(owner.switch.SetTexture, owner.switch,
+    E.ART .. (on and "quick-drawer-toggle-on" or "quick-drawer-toggle-off"))
+  E.Client.SetMapDrawerColor(owner.switch, { 1, 1, 1, enabled and 1 or 0.45 })
+  E.At(owner.switch, owner, width - spec.SWITCH_WIDTH - inset,
+    (height - spec.SWITCH_HEIGHT) / 2, spec.SWITCH_WIDTH, spec.SWITCH_HEIGHT)
+  E.Fit(owner.state, M.L(on and "SET_ON" or "SET_OFF"), spec.SMALL,
+    spec.SWITCH_WIDTH - 20, on and E.COLOR.dark or titleColor)
+  E.Place(owner.state, "CENTER", owner.switch, "CENTER", 0, 1)
+end
+
+-- Card `k` of a line of paired checks: a tile as the choice chips', the
+-- whole card a tap target.
+function E.Card(row, k)
+  if row.cards[k] then return row.cards[k] end
+  local card = E.Button(row:GetName() .. "Card" .. k, row)
+  if not card then return nil end
+  card.uuiAction = "check"
+  card.slices = E.Client.BuildMobileJournalSlices(card, "BORDER", "Row_Normal")
+  card.title = E.Label(card)
+  card.hint = E.Label(card)
+  if card.hint then pcall(card.hint.SetJustifyH, card.hint, "LEFT") end
+  E.Switch(card)
+  row.cards[k] = card
+  return card
+end
+
+function E.CardTextWidth(width)
+  local spec = E.SPEC
+  return width - spec.SWITCH_WIDTH - 2 * spec.PAIR_INSET - 12
+end
+
+-- One card across the line: the name, its hint under it (dim), the switch.
+-- Selected tile and gold name while on, as the paired cards.
+function E.DrawCard(row, line, width)
+  local spec = E.SPEC
+  local model = line.model
+  local other = row.cards[2]
+  if other then
+    other.uuiModel = nil
+    E.Client.HideObject(other)
+  end
+  local card = E.Card(row, 1)
+  if not card then return end
+  local on = model.value and true or false
+  local enabled = model.enabled ~= false
+  local inset = spec.PAIR_INSET
+  card.uuiModel = model
+  E.At(card, row, 0, 0, width, line.height)
+  E.Client.SetMobileJournalSlicesFamily(card.slices,
+    (on and enabled) and "Row_Selected" or "Row_Normal")
+  E.Client.PlaceMobileJournalSlices(card.slices, card, E.S(line.height))
+  E.DrawCheck(card, model, width, line.height, inset,
+    not enabled and E.COLOR.off or (on and E.COLOR.gold or E.COLOR.title))
+  local w = E.CardTextWidth(width)
+  local titleHeight = E.Wrap(card.title, model.text, spec.TEXT, w)
+  local hintHeight = 0
+  if model.hint then
+    hintHeight = spec.HINT_GAP + E.Wrap(card.hint, model.hint, spec.SMALL, w,
+      enabled and E.COLOR.dim or E.COLOR.off)
+  end
+  E.Show(card.hint, model.hint ~= nil)
+  local top = (line.height - titleHeight - hintHeight) / 2
+  E.Place(card.title, "TOPLEFT", card, "TOPLEFT", inset, -top)
+  if model.hint then
+    E.Place(card.hint, "TOPLEFT", card, "TOPLEFT", inset, -(top + titleHeight + spec.HINT_GAP))
+  end
+  E.Client.ShowObject(card)
+end
+
+-- Two cards across the line; an odd one keeps the left column. Selected
+-- tile and gold text while on, as a chosen chip.
+function E.DrawPair(row, line, width)
+  local spec = E.SPEC
+  local each = (width - spec.PAIR_GAP) / 2
+  local k
+  for k = 1, 2 do
+    local model = k == 1 and line.model or line.second
+    local card = model and E.Card(row, k) or row.cards[k]
+    if model and card then
+      local on = model.value and true or false
+      local enabled = model.enabled ~= false
+      card.uuiModel = model
+      E.Show(card.hint, false)
+      E.At(card, row, (k - 1) * (each + spec.PAIR_GAP), 0, each, line.height)
+      E.Client.SetMobileJournalSlicesFamily(card.slices, on and "Row_Selected" or "Row_Normal")
+      E.Client.PlaceMobileJournalSlices(card.slices, card, E.S(line.height))
+      E.DrawCheck(card, model, each, line.height, spec.PAIR_INSET,
+        not enabled and E.COLOR.off or (on and E.COLOR.gold or E.COLOR.title))
+      E.Client.ShowObject(card)
+    elseif card then
+      card.uuiModel = nil
+      E.Client.HideObject(card)
+    end
+  end
 end
 
 function E.Chip(row, n)
@@ -504,7 +682,18 @@ function E.DrawRow(row, line, width)
   local enabled = model.enabled ~= false
   local titleColor = enabled and E.COLOR.title or E.COLOR.off
   row.uuiModel, row.uuiLine = model, line
-  pcall(row.EnableMouse, row, kind == "check")
+  local pair = kind == "check" and (line.pair or line.card)
+  pcall(row.EnableMouse, row, kind == "check" and not pair)
+  if not pair then
+    local k
+    for k = 1, 2 do
+      if row.cards[k] then
+        row.cards[k].uuiModel = nil
+        E.Client.HideObject(row.cards[k])
+      end
+    end
+  end
+  if pair then kind = line.card and "card" or "pair" end
 
   E.Show(row.title, kind == "check" or kind == "heading" or kind == "title")
   E.Show(row.value, kind == "title" and model.kind == "slider")
@@ -515,6 +704,7 @@ function E.DrawRow(row, line, width)
   E.Show(row.plus, kind == "slider")
   E.Show(row.track, kind == "slider")
   E.Show(row.action, kind == "button")
+  E.Show(row.action2, kind == "button" and line.second ~= nil)
   local i = kind == "choice" and line.last - line.first + 2 or 1
   while row.chips[i] do
     E.Client.HideObject(row.chips[i])
@@ -525,19 +715,12 @@ function E.DrawRow(row, line, width)
     E.Fit(row.title, model.text, spec.HEADING, width, E.COLOR.gold)
     E.Place(row.title, "BOTTOMLEFT", row, "BOTTOMLEFT", 0, 18)
     E.At(row.rule, row, 0, line.height - 14, width, 12)
+  elseif kind == "pair" then
+    E.DrawPair(row, line, width)
+  elseif kind == "card" then
+    E.DrawCard(row, line, width)
   elseif kind == "check" then
-    local textWidth = width - spec.SWITCH_WIDTH - 24
-    E.Wrap(row.title, model.text, spec.TEXT, textWidth, titleColor)
-    E.Place(row.title, "LEFT", row, "LEFT", 0, 0)
-    local on = model.value and true or false
-    pcall(row.switch.SetTexture, row.switch,
-      E.ART .. (on and "quick-drawer-toggle-on" or "quick-drawer-toggle-off"))
-    E.Client.SetMapDrawerColor(row.switch, { 1, 1, 1, enabled and 1 or 0.45 })
-    E.At(row.switch, row, width - spec.SWITCH_WIDTH,
-      (line.height - spec.SWITCH_HEIGHT) / 2, spec.SWITCH_WIDTH, spec.SWITCH_HEIGHT)
-    E.Fit(row.state, M.L(on and "SET_ON" or "SET_OFF"), spec.SMALL,
-      spec.SWITCH_WIDTH - 20, on and E.COLOR.dark or titleColor)
-    E.Place(row.state, "CENTER", row.switch, "CENTER", 0, 1)
+    E.DrawCheck(row, model, width, line.height)
   elseif kind == "title" then
     E.Fit(row.title, model.text, spec.TEXT,
       width - (model.kind == "slider" and 160 or 0), titleColor)
@@ -572,11 +755,23 @@ function E.DrawRow(row, line, width)
     end
     if row.track then row.track.uuiModel, row.track.uuiRow = model, row end
     E.DrawSlider(row, model, width)
+  elseif kind == "button" and row.action and line.second and row.action2 then
+    -- Two halves of the line, the smaller text so both labels fit.
+    local each = (width - spec.CHIP_GAP) / 2
+    local pair = { { row.action, model, 0 }, { row.action2, line.second, each + spec.CHIP_GAP } }
+    local n
+    for n = 1, 2 do
+      local button, own = pair[n][1], pair[n][2]
+      button.uuiModel = own
+      E.At(button, row, pair[n][3], 0, each, spec.TOUCH)
+      E.Face(button, "Button_Dark", own.text, spec.SMALL, each, spec.TOUCH,
+        own.color or E.COLOR.danger)
+    end
   elseif kind == "button" and row.action then
     row.action.uuiModel = model
     E.At(row.action, row, width / 6, 0, width * 2 / 3, spec.TOUCH)
     E.Face(row.action, "Button_Dark", model.text, spec.TEXT, width * 2 / 3,
-      spec.TOUCH, E.COLOR.danger)
+      spec.TOUCH, model.color or E.COLOR.danger)
   end
 end
 
@@ -828,7 +1023,7 @@ function E.DrawBar(place)
   local config = U.MoverEditOptions().Config()
   local items = {
     { "grid", M.L("EDIT_GRID"), config.gridShown },
-    { "magnet", M.L("EDIT_MAGNET"), config.magnet },
+    { "magnet", M.L("EDIT_MAGNET"), U.MoverEditOptions().Magnet() },
     { "settings", M.L("EDIT_SETTINGS"), E.mode == "global" },
     { "save", U.L("MOVER_SAVE_EXIT"), false },
   }
@@ -1189,7 +1384,7 @@ function E.OnTap(button)
     elseif tool == "grid" then
       options.SetGrid(not options.Config().gridShown)
     elseif tool == "magnet" then
-      options.SetMagnet(not options.Config().magnet)
+      options.SetMagnet(not options.Magnet())
     elseif tool == "settings" then
       if E.mode == "global" then
         E.mode = nil
@@ -1278,11 +1473,21 @@ function editor.ShowFrame(id, anchor, spec)
   if id ~= E.frameId then E.section = "layout" end
   if id ~= E.frameId or E.mode ~= "frame" then E.manualSide = nil end
   E.frameId, E.anchor, E.mode = id, anchor, "frame"
+  -- Counts selections: a tap on an anchor comes here each time (hudbar.lua).
+  E.shows = (E.shows or 0) + 1
   E.record = spec and E.Record(spec) or nil
   E.scale = E.ScaleModel(id)
+  E.reset = E.ResetModel(id)
   E.RunRefresh()
   E.Redock()
   E.Paint()
+end
+
+-- The mover whose panel is open, and how many selections so far; nil with
+-- no frame panel.
+function editor.Selected()
+  if not E.shown or E.mode ~= "frame" then return nil end
+  return E.frameId, E.shows
 end
 
 function editor.HideFrame()
@@ -1310,4 +1515,14 @@ function editor.Covers(x, y)
   if not E.shown then return false end
   return E.Client.IsCursorOnObject(E.bar, x, y) or
          E.Client.IsCursorOnObject(E.panel, x, y)
+end
+
+-- For HUD code that reads a press from the cursor rather than from its own
+-- frame's clicks (mobile/quickmove.lua, mobile/chatlayout.lua): a finger on
+-- the toolbar or the panel never presses what lies under them.
+function editor.CoversCursor()
+  if not E.shown then return false end
+  local ok, x, y = pcall(GetCursorPosition)
+  if not ok or type(x) ~= "number" or type(y) ~= "number" then return false end
+  return editor.Covers(x, y)
 end

@@ -340,6 +340,34 @@ M.classicWow.targetTarget = {
   name = { x = 166, y = 31 },
 }
 
+-- The mobile settings preview's Classic player and target (modules/
+-- unitframes.lua UF.preview): the same PlayerFrame geometry at full size, and
+-- the target as its mirror on the unflipped atlas cell, as TargetFrame draws.
+M.classicWow.previewPlayer = {
+  texture = "Interface\\TargetingFrame\\UI-TargetingFrame",
+  texCoord = { 1.0, 0.09375, 0, 0.78125 },
+  scale = 1,
+  canvas = { width = 232, height = 100 },
+  portrait = { x = 42, y = 12, width = 64, height = 64 },
+  health = { x = 106, y = 41, width = 119, height = 12 },
+  power = { x = 106, y = 52, width = 119, height = 12 },
+  -- Where the art is drawn, left/right/top/bottom (measured on MuMu
+  -- 2026-12-07: the bar housing ends about 5 units inside the canvas).
+  drawn = { left = 24, right = 227, top = 8, bottom = 80 },
+}
+M.classicWow.previewTarget = {
+  texture = "Interface\\TargetingFrame\\UI-TargetingFrame",
+  eliteTexture = "Interface\\TargetingFrame\\UI-TargetingFrame-Elite",
+  texCoord = { 0.09375, 1.0, 0, 0.78125 },
+  scale = 1,
+  canvas = { width = 232, height = 100 },
+  portrait = { x = 126, y = 12, width = 64, height = 64 },
+  health = { x = 7, y = 41, width = 119, height = 12 },
+  power = { x = 7, y = 52, width = 119, height = 12 },
+  -- The elite dragon reaches the canvas's right edge.
+  drawn = { left = 5, right = 208, eliteRight = 232, top = 8, bottom = 80 },
+}
+
 M.classicWow.page = {
   { file = "questLog_TopLeft",        width = 256, height = 256, point = "TOPLEFT",    x =   0, y = 0 },
   { file = "questLog_TopSwitchOn",    width = 128, height = 256, point = "TOPLEFT",    x = 256, y = 0 },

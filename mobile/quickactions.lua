@@ -1034,9 +1034,28 @@ function qa.PlaceMenu(button)
   button:SetPoint("CENTER", UIParent, "TOPRIGHT", x, y)
 end
 
+-- While the pad is the input in use (bar.active, not just connected; a touch
+-- brings them back; user request 2026-12-06) the Quick Menu button and the
+-- pinned action icons are off: Start opens the drawer (quickpad.lua). Faded,
+-- not hidden: the watch frame below is the menu button's child and its tick
+-- must keep running to bring them back.
+function qa.PadHidden()
+  local bar = M.gamepadBar
+  return bar and bar.active and true or false
+end
+
+function qa.PadHide(st, button)
+  local hide = qa.PadHidden()
+  if hide == (st.padHid and true or false) then return end
+  st.padHid = hide
+  pcall(button.SetAlpha, button, hide and 0 or 1)
+  pcall(button.EnableMouse, button, not hide)
+end
+
 function qa.StyleMenu()
   local button = Global("QuickActionsButton")
   if not button then return end
+  qa.PadHide(qa.menu, button)
   local ok, handler = pcall(button.GetScript, button, "OnClick")
   if ok and handler ~= qa.Toggle then button:SetScript("OnClick", qa.Toggle) end
   -- Styled first: the bezel is matched at the native place.
@@ -1104,6 +1123,7 @@ function qa.StylePinned()
         st = {}
         qa.pinned[i] = st
       end
+      qa.PadHide(st, button)
       pcall(qa.StyleActive, st, button, name)
       local art = qa.icons[SlotKey(i) or ""]
       if art then

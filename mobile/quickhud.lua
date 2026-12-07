@@ -178,7 +178,8 @@ end
 
 function hud.Update()
   local menu = Global("QuickActionsButton")
-  local visible = menu and menu:IsVisible() and true or false
+  -- Off with a controller (user request 2026-12-06).
+  local visible = menu and menu:IsVisible() and not qa.PadHidden() and true or false
   local mv = qa.mover
   local size = hud.Size()
   local index = 0

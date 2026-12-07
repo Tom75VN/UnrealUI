@@ -58,7 +58,7 @@ local bar = {
   bound = false,
   active = false,
   -- B / X / LB+RB+A context (bar.ReadContext, gamepadbinds.lua Wanted).
-  ctx = { esc = false, attack = false, sit = false },
+  ctx = { esc = false, attack = false, sit = false, pet = false, auto = false },
   castUntil = 0,        -- a cast runs until (SPELLCAST_* events)
   channelUntil = 0,
   melee = false,        -- melee auto attack on (PLAYER_ENTER / LEAVE_COMBAT)
@@ -66,6 +66,8 @@ local bar = {
   xIndex = 3,           -- bar.layout index of X
 }
 bar.M.gamepadBar = bar
+-- The glow follows the client's pad cursor only with controller support on.
+if bar.M.padGlow then bar.M.padGlow.Hook() end
 
 -- gamepad.md section 2: centre offsets and sizes of the expanded bar; L3 / R3
 -- sit outside the diamonds (section 12). DL / DR and X / B stand 4-5 further
@@ -205,11 +207,16 @@ bar.fixed = { A = "hud-jump", X = "gossip-interact",
 bar.help = {
   none = { { "Y", key = "GAMEPAD_TARGET_MENU" }, { "B", key = "GAMEPAD_CANCEL" },
     { "LS" }, { "RS" }, { "LB", key = "GAMEPAD_HOLD_PARTY" },
-    { "START", key = "GAMEPAD_MENU" }, { "BACK" } },
+    { "START", key = "GAMEPAD_MENU" }, { "BACK", key = "GAMEPAD_BAGS_MAP" } },
   page = {},
   LB = { { "DU", key = "GAMEPAD_PARTY_ALL" }, { "A", key = "GAMEPAD_SELF" },
     { "X", key = "GAMEPAD_PET" }, { "B", key = "GAMEPAD_TOT" },
-    { "Y", key = "GAMEPAD_RAID_MARK" } },
+    { "Y", key = "GAMEPAD_RAID_MARK" },
+    { "LT", key = "GAMEPAD_PET_BAR", pet = true } },
+  -- LB + LT with a pet: slots 1-3 are the same for every pet.
+  pet = { { "A", key = "GAMEPAD_PET_ATTACK" }, { "DD", key = "GAMEPAD_PET_FOLLOW" },
+    { "X", key = "GAMEPAD_PET_STAY" }, { "RT", key = "GAMEPAD_PET_AUTOCAST" } },
+  petauto = { { "RT", key = "GAMEPAD_PET_AUTOCAST" } },
 }
 bar.commands = {
   TARGETNEARESTENEMY = "GAMEPAD_ENEMY", TARGETNEARESTFRIEND = "GAMEPAD_FRIEND",
@@ -241,7 +248,8 @@ end
 -- at press time: actionpress.lua wraps them.
 bar.queries = { "GetActionTexture", "IsUsableAction", "IsActionInRange",
   "IsCurrentAction", "IsAutoRepeatAction", "IsConsumableAction",
-  "GetActionCount", "GetActionCooldown" }
+  "GetActionCount", "GetActionCooldown", "GetPetActionInfo",
+  "GetPetActionCooldown", "GetPetActionsUsable" }
 bar.api = {}
 
 function bar.Resolve()
@@ -332,10 +340,12 @@ end
 -- in the background one button per frame (bar.Warm). Turning a page hides one
 -- container and shows another: no icon is re-textured in that frame (user
 -- 2026-12-05: LT, RT and RB pages hitched when they appeared). Views: 0 =
--- nothing held, 1-4 = the held pages; -1 (friendly bar) has none.
+-- nothing held, 1-4 = the held pages, 5 = the pet bar (LB + LT); -1 (friendly
+-- bar) has none.
 
 bar.views = {}
-bar.viewCount = 5
+bar.viewCount = 6
+bar.petView = 5
 bar.fixedPath = {}
 
 -- The icon regions of one button inside a view: strips for a round slot, one
@@ -420,6 +430,7 @@ end
 -- The view of what is drawn now.
 function bar.ViewKey()
   if bar.Friendly() then return -1 end
+  if bar.Pet() then return bar.petView end
   return bar.holdPage[bar.shown] or 0
 end
 
@@ -427,11 +438,14 @@ end
 -- Page 1 follows the stance bar (hudextra.lua).
 function bar.ViewSlot(key, index)
   if key == 0 then return bar.M.gamepadBinds.dpad[bar.layout[index].id] end
-  if key == 1 then
-    return bar.M.hudExtra and bar.M.hudExtra.Slot(index) or index
-  end
-  if key < 0 then return nil end
-  return (key - 1) * (tonumber(NUM_ACTIONBUTTONS) or 12) + index
+  -- The pet bar has no action slots: the client's BONUSACTIONBUTTON bindings
+  -- fire its actions (CastPetAction is protected, modules/petbar.lua).
+  if key == bar.petView then return nil end
+  if key < 1 then return nil end
+  -- Same slots as the HUD page `key` (hudextra.lua PageSlot: 10 per page).
+  if bar.M.hudExtra then return bar.M.hudExtra.PageSlot(key, index) end
+  if key == 1 then return index end
+  return (key - 1) * 10 + index
 end
 
 -- Icon tint of a filled slot: r, g, b, out of range.
@@ -447,9 +461,9 @@ function bar.Look(slot)
 end
 
 -- Y with nothing held: whom its target menu is about, in the pad-y- art (user
--- 2026-12-05). A friendly player outside the group gets "invite". An NPC or an
--- enemy player gets the skull in a group (raid markers), else the magnifier:
--- alone, an NPC's menu still offers Set Focus (emulator 2026-12-05).
+-- 2026-12-05). A friendly player outside the group gets "invite"; an NPC or
+-- an enemy player the magnifier, grouped or not, as Forever: the raid marker
+-- shows only while LB is held (bar.PaintMarker; user 2026-12-06).
 function bar.TargetKind()
   local _, exists = Api("UnitExists", "target")
   if not Truthy(exists) or bar.Cursor() then return "none" end
@@ -462,9 +476,6 @@ function bar.TargetKind()
     if Truthy(party) or Truthy(raid) then return "group" end
     if bar.Both("UnitCanCooperate", "player", "target") then return "invite" end
   end
-  local _, mate = Api("UnitExists", "party1")
-  local _, member = Api("UnitInRaid", "player")
-  if Truthy(mate) or Truthy(member) then return "mark" end
   return "inspect"
 end
 
@@ -475,43 +486,19 @@ function bar.Both(name, a, b)
   return ok and Truthy(value)
 end
 
--- Returns Y's texture, whether to dim it, whether the skull goes on it.
+-- Returns Y's texture.
+-- No target: grey art of its own, drawn untinted, as X's disabled gear (a
+-- tint darkened the disc too; user 2026-12-06).
 bar.targetPath = {}
 function bar.TargetIcon()
   local kind = bar.TargetKind()
-  local name = kind == "none" and "pad-y-inspect"
-    or kind == "mark" and "hud-menu-disc" or "pad-y-" .. kind
+  local name = kind == "none" and "pad-y-inspect-off" or "pad-y-" .. kind
   local path = bar.targetPath[name]
   if not path then
     path = bar.TEXTURES .. name
     bar.targetPath[name] = path
   end
-  return path, kind == "none", kind == "mark"
-end
-
--- The client's skull marker on Y's plain disc.
-bar.skullShare = 0.5
-function bar.PaintSkull(view, set, button, shown)
-  local skull = set.skull
-  if not skull then
-    if not shown then return end
-    local size = button.spec.size * bar.skullShare * bar.scale
-    local tex = view:CreateTexture(nil, "OVERLAY")
-    tex:SetTexture(bar.raidIcons)
-    tex:SetTexCoord(0.75, 1, 0.25, 0.5)
-    tex:SetWidth(size)
-    tex:SetHeight(size)
-    tex:SetPoint("TOPLEFT", button, "CENTER", -size / 2, size / 2)
-    tex.uuiRect = { -size / 2, size / 2, size, size }
-    skull = { regions = { tex } }
-    set.skull = skull
-  end
-  if shown then
-    skull.regions[1]:Show()
-    bar.Fit(skull, button)
-  else
-    skull.regions[1]:Hide()
-  end
+  return path
 end
 
 -- Paints button `index` in view `key` (making its icons the first time):
@@ -525,10 +512,12 @@ function bar.Paint(key, index)
   end
   bar.Fit(set, bar.buttons[index])
   local slot = bar.ViewSlot(key, index)
-  local path, idle, native, skull
+  local path, idle, native
   if slot then
     local _, texture = Query("GetActionTexture", slot)
     if type(texture) == "string" then path = texture end
+  elseif key == bar.petView then
+    path = bar.PetIcon(index)
   elseif key == 0 then
     local id = bar.layout[index].id
     if id == "X" and bar.ctx.attack then
@@ -536,7 +525,7 @@ function bar.Paint(key, index)
     elseif id == "X" then
       path, idle, native = bar.InteractIcon()
     elseif id == "Y" then
-      path, idle, skull = bar.TargetIcon()
+      path = bar.TargetIcon()
     elseif bar.fixed[id] then
       path = bar.fixedPath[id]
       if not path then
@@ -550,11 +539,13 @@ function bar.Paint(key, index)
     drawn = bar.PaintNative(view, set, bar.buttons[index], native and path or nil)
   end
   bar.SetIcon(set, not drawn and path or nil)
-  if key == 0 and bar.layout[index].id == "Y" then
-    bar.PaintSkull(view, set, bar.buttons[index], skull)
-  end
   local r, g, b, far = 1, 1, 1, false
   if slot and path then r, g, b, far = bar.Look(slot) end
+  if key == bar.petView and path then
+    -- Grey: the pet cannot be commanded, or (toggling autocast) cannot autocast.
+    local info = bar.ctx.auto and bar.PetInfo(index)
+    if not bar.PetUsable() or (info and not info.allowed) then r, g, b = 0.4, 0.4, 0.4 end
+  end
   if idle then r, g, b = 0.45, 0.45, 0.45 end
   if key == 0 and index == bar.xIndex and bar.flashOn then r, g, b = 1, 0.35, 0.35 end
   bar.Tint(set, r, g, b)
@@ -852,7 +843,6 @@ function bar.SetDown(button, down)
   local view = bar.viewKey and bar.views[bar.viewKey]
   local set = view and view.sets[button.uuiIndex]
   if set then bar.Fit(set, button) end
-  if set and set.skull then bar.Fit(set.skull, button) end
   bar.FollowBurst(button)
 end
 
@@ -877,10 +867,15 @@ function bar.FollowBurst(button)
     button.uuiDown and -2 * bar.scale or 0)
 end
 
-function bar.Cooldown(button, slot)
+function bar.Cooldown(button, slot, pet)
   local text = ""
-  if slot then
-    local _, start, duration, enable = Query("GetActionCooldown", slot)
+  if slot or pet then
+    local _, start, duration, enable
+    if pet then
+      _, start, duration, enable = Query("GetPetActionCooldown", pet)
+    else
+      _, start, duration, enable = Query("GetActionCooldown", slot)
+    end
     start, duration = tonumber(start), tonumber(duration)
     -- The cooldown model draws nothing here; the global cooldown is not shown.
     if start and duration and duration > 1.5 and enable ~= 0 then
@@ -936,6 +931,13 @@ function bar.Refresh(index)
   end
   -- Forever checks X while the melee auto attack runs.
   if key == 0 and index == bar.xIndex then current = bar.melee and true or false end
+  -- Pet bar: the stance in force and the spells on autocast are checked.
+  local petCooldown
+  if key == bar.petView and path then
+    local info = bar.PetInfo(index)
+    current = info and (info.active or info.auto) and true or false
+    petCooldown = index
+  end
   if outOfRange ~= button.uuiOutOfRange then
     button.uuiOutOfRange = outOfRange
     button.glyph:SetVertexColor(1, outOfRange and 0.2 or 1, outOfRange and 0.2 or 1)
@@ -948,7 +950,7 @@ function bar.Refresh(index)
     button.uuiCountText = count
     button.count:SetText(count)
   end
-  bar.Cooldown(button, path and slot or nil)
+  bar.Cooldown(button, path and slot or nil, petCooldown)
   bar.PaintFriendly(button, friendly and bar.friendly[button.spec.id])
 end
 
@@ -1096,6 +1098,71 @@ function bar.NextMarker()
   bar.dirty = true
 end
 
+-- Pet bar (LB + LT) -----------------------------------------------------------------
+--
+-- With a pet that has actions, holding LB and LT shows its ten actions in the
+-- page's slot order (A, D-pad Down, X, Y, B, D-pad Left / Up / Right, L3, R3
+-- = pet actions 1-10: attack, follow, stay, four spells, aggressive,
+-- defensive, passive). The actions run from the client's BONUSACTIONBUTTON
+-- bindings on the LB + LT layer (gamepadbinds.lua); this only draws them.
+
+-- The pet's action `index`: { path, active, auto }, or nil for an empty slot.
+-- GetPetActionInfo: name, subtext, texture, isToken, isActive, autoCastAllowed,
+-- autoCastEnabled. A token's texture is the name of a global string.
+function bar.PetInfo(index)
+  local ok, name, _, texture, token, active, allowed, auto = Query("GetPetActionInfo", index)
+  if not ok or not name then return nil end
+  if token and type(texture) == "string" then texture = U.G(texture) or texture end
+  if type(texture) ~= "string" then texture = nil end
+  return { path = texture, active = Truthy(active), auto = Truthy(auto),
+    allowed = Truthy(allowed) }
+end
+
+function bar.PetIcon(index)
+  local info = bar.PetInfo(index)
+  return info and info.path or nil
+end
+
+-- The pet can be commanded (not mind controlled, not out of reach).
+function bar.PetUsable()
+  local ok, usable = Query("GetPetActionsUsable")
+  return not ok or Truthy(usable)
+end
+
+-- Whether the pet has any action: read with the context, not every frame.
+function bar.HasPet()
+  local n
+  for n = 1, 10 do
+    if bar.PetInfo(n) then return true end
+  end
+  return false
+end
+
+-- LB + LT held with a pet: its bar is drawn.
+function bar.Pet()
+  if not bar.lb or not bar.ctx.pet then return false end
+  return bar.shown == "LT" or (bar.shown == "LT+RT" and bar.ctx.auto) and true or false
+end
+
+-- Autocast toggle (LB + LT + RT, then a slot button): only for the actions
+-- that allow it. TogglePetAutocast stays available to addons
+-- (modules/petbarcustom.lua).
+function bar.ToggleAutocast(id)
+  local binds = bar.M.gamepadBinds
+  local n
+  for n = 1, table.getn(binds.slots) do
+    if binds.slots[n] == id then
+      local info = bar.PetInfo(n)
+      if info and info.allowed then
+        local fn = U.G("TogglePetAutocast")
+        if type(fn) == "function" then pcall(fn, n) end
+        bar.dirty = true
+      end
+      return
+    end
+  end
+end
+
 -- Held pages -----------------------------------------------------------------------
 
 function bar.Select(page)
@@ -1136,6 +1203,12 @@ end
 -- The held page's hold, or "". RT and RB are seen through the button events;
 -- LT and LB are the client's modifiers.
 function bar.Hold()
+  -- A menu is open (Quick Menu, dialogue, unit menu): its LB / RB / LT / RT
+  -- belong to it, so the HUD pages and the friendly bar stay still.
+  if bar.ctx.menu then
+    bar.lb = false
+    return ""
+  end
   local found = bar.Modifiers()
   bar.lb = (bar.down.LB or string.find(found, "LB", 1, true)) and true or false
   local lt = bar.down.LT or string.find(found, "LT", 1, true)
@@ -1175,6 +1248,8 @@ function bar.Turn(full)
   -- The help line reads what it wants, not these writes (bar.HelpCommand).
   -- LB + RB is Forever's HUD modifier: A sits or stands.
   bar.ctx.sit = bar.lb and apply == "RB" or false
+  -- LB + LT + RT with a pet: its buttons toggle autocast (bar.ToggleAutocast).
+  bar.ctx.auto = bar.lb and apply == "LT+RT" and bar.ctx.pet and true or false
   if GetTime() >= bar.readyAt then
     bar.M.gamepadBinds.Sync(bar.bound, apply, bar.ctx)
   end
@@ -1235,8 +1310,14 @@ end
 function bar.ReadContext()
   local ctx = bar.ctx
   if not bar.bound then
-    ctx.esc, ctx.attack = false, false
+    ctx.esc, ctx.attack, ctx.menu, ctx.pet, ctx.auto = false, false, false, false, false
     return
+  end
+  -- The pet bar (LB + LT): its layer and the LB help line follow the pet.
+  local pet = bar.HasPet()
+  if pet ~= ctx.pet then
+    ctx.pet = pet
+    bar.helpDirty = true
   end
   local now = GetTime()
   local _, targeting = Api("SpellIsTargeting")
@@ -1245,6 +1326,13 @@ function bar.ReadContext()
     or bar.WindowOpen()
   ctx.esc = why and true or false
   bar.escWhy = why
+  -- The Quick Menu is open: its buttons are the pad's (quickpad.lua).
+  -- An NPC dialogue is the same (dialogpad.lua), and the unit menu
+  -- (gamepadmenu.lua): no press reaches the action bar while one is open.
+  local qa, dialogs, unitMenu = bar.M.quickActions, bar.M.dialogPad, bar.M.gamepadMenu
+  local merchant = bar.M.merchantPad
+  ctx.menu = (qa and qa.IsOpen()) or (dialogs and dialogs.Active() ~= nil)
+    or (merchant and merchant.Active()) or (unitMenu and unitMenu.open) or false
   local attack = bar.CanAttack()
   if attack ~= ctx.attack then
     ctx.attack = attack
@@ -1317,7 +1405,7 @@ function bar.PressSlot(id)
   local n
   for n = 1, table.getn(binds.slots) do
     if binds.slots[n] == id then
-      return (bar.holdPage[apply] - 1) * (tonumber(NUM_ACTIONBUTTONS) or 12) + n
+      return bar.ViewSlot(bar.holdPage[apply], n)
     end
   end
   return nil
@@ -1375,6 +1463,41 @@ function bar.TargetMenu()
   end
 end
 
+-- Back (unbound, gamepadbinds.lua): a tap opens the bags, a hold of
+-- `bar.backHold` seconds the world map (user 2026-12-06). Both run as the
+-- Quick Menu's own entries (quickmicrobar.lua), so they toggle the same window.
+bar.backHold = 0.5
+
+function bar.OpenMicro(label)
+  local qa = bar.M.quickActions
+  local micro = qa and qa.micro
+  if not micro or not micro.list then return end
+  local n
+  for n = 1, table.getn(micro.list) do
+    local entry = micro.list[n]
+    if entry.label == label then
+      if micro.Available(entry) then pcall(micro.Open, entry) end
+      return
+    end
+  end
+end
+
+function bar.Back(down)
+  if down then
+    bar.backAt, bar.backLong = GetTime(), nil
+  elseif bar.backAt then
+    if not bar.backLong then bar.OpenMicro("BAGS") end
+    bar.backAt, bar.backLong = nil, nil
+  end
+end
+
+-- Once a frame while Back is down: the map as soon as the hold is long enough.
+function bar.BackHeld(now)
+  if bar.backLong or now - bar.backAt < bar.backHold then return end
+  bar.backLong = true
+  bar.OpenMicro("WORLD_MAP")
+end
+
 -- A pad button went down or up (GAMEPAD_BUTTON_PRESSED / RELEASED).
 function bar.Press(id, down)
   if not bar.bound or type(id) ~= "string" then return end
@@ -1382,6 +1505,17 @@ function bar.Press(id, down)
   bar.defer = nil
   if down and id ~= "RB" then bar.tapping = nil end
   if id == "B" then bar.DiagB(down and "down" or "up") end
+  -- The Quick Menu takes every press but Start while open (quickpad.lua);
+  -- a held button's release still counts, so it never stays down.
+  local pad, dialogs, unitMenu = bar.M.quickPad, bar.M.dialogPad, bar.M.gamepadMenu
+  local merchant = bar.M.merchantPad
+  if (pad and pad.Handle(id, down)) or (dialogs and dialogs.Handle(id, down))
+    or (merchant and merchant.Handle(id, down))
+    or (unitMenu and unitMenu.Handle(id, down)) then
+    if bar.holdButtons[id] and not down then bar.down[id] = nil end
+    bar.tapping, bar.backAt = nil, nil
+    return
+  end
   local tap
   if bar.holdButtons[id] then
     if id == "RB" then
@@ -1395,12 +1529,20 @@ function bar.Press(id, down)
     -- the frame LT went down would fire both the LT layer and the slot below.
     bar.Turn()
   end
-  if id == "START" then
+  if id == "BACK" then
+    bar.Back(down)
+  elseif id == "START" then
     -- Start is unbound (gamepadbinds.lua): the quick menu, not the Game Menu.
-    if down and bar.M.quickActions then bar.M.quickActions.Toggle() end
+    if down and bar.M.quickActions then
+      bar.M.quickActions.Toggle()
+      -- Its bindings at once (ctx.menu), not at the next refresh.
+      bar.Turn(true)
+    end
   elseif down and not bar.holdButtons[id] and not bar.Cursor() then
     local slot = bar.PressSlot(id)
-    if slot then
+    if bar.ctx.auto then
+      bar.ToggleAutocast(id)
+    elseif slot then
       Api("UseAction", slot)
     elseif id == "Y" and bar.applied == "" then
       -- LB + Y: the raid marker, else the target menu (both on release).
@@ -1484,7 +1626,7 @@ function bar.BuildTabs()
 end
 
 function bar.PaintTabs()
-  local page = bar.holdPage[bar.shown]
+  local page = not bar.Pet() and bar.holdPage[bar.shown] or nil
   local n
   for n = 1, table.getn(bar.tabs) do
     local tab = bar.tabs[n]
@@ -1565,6 +1707,7 @@ end
 bar.helpBoxes = {}
 
 function bar.HelpHeld()
+  if bar.Pet() then return bar.ctx.auto and "petauto" or "pet" end
   return bar.shown ~= "" and "page" or bar.lb and "LB" or "none"
 end
 
@@ -1640,7 +1783,9 @@ function bar.LayHelp(held, box)
   for n = 1, table.getn(list) do
     local item = list[n]
     local text
-    if item.key then
+    if item.pet and not bar.ctx.pet then
+      text = nil
+    elseif item.key then
       text = bar.M.L(item.key)
     else
       text = bar.CommandText(bar.HelpCommand(item))
@@ -1991,6 +2136,13 @@ end)
 U.RegisterEvent("RAID_TARGET_UPDATE", function()
   if bar.bound then bar.dirty = true end
 end)
+-- A pet came or went, or its bar changed (the periodic refresh also reads it).
+U.RegisterEvent("UNIT_PET", function()
+  if bar.bound then bar.dirty = true end
+end)
+U.RegisterEvent("PET_BAR_UPDATE", function()
+  if bar.bound then bar.dirty = true end
+end)
 
 bar.driver = CreateFrame("Frame", nil, UIParent)
 bar.elapsed = 0
@@ -2035,6 +2187,7 @@ bar.driver:SetScript("OnUpdate", function()
   if bar.active or deferred then bar.Turn() end
   if bar.bound then bar.Settle() end
   if bar.flashing then bar.Unflash(now) end
+  if bar.backAt then bar.BackHeld(now) end
   -- Every frame, so a stick the client shows late does not linger.
   if bar.keyHeld then bar.HoldStick(true) end
   if bar.melee or bar.flashOn then bar.AttackFlash(now) end

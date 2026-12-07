@@ -77,6 +77,9 @@ SB.SPEC = {
   ICON = 112, ICON_X = 30, ICON_Y = 30,
   NAME_SIZE = 46, RANK_SIZE = 28, STAT_SIZE = 26, STAT_LINE = 34, BODY_SIZE = 28,
   BODY_MIN_SIZE = 22, STAT_GAP = 22,
+  -- Description view: gap to the card's end, slack under the last line, and
+  -- the thumb right of it while it scrolls.
+  BODY_BOTTOM = 8, BODY_PAD = 4, BODY_THUMB = 5, BODY_THUMB_GAP = 8, BODY_THUMB_MIN = 24,
   STAT_ICON = 30, STAT_ICON_GAP = 12, STAT_MAX = 4, STAT_NAME_MIN = 200,
   -- Separator: height (design units) its art's line is drawn at, for its
   -- width; extra height above and below the stat rows.
@@ -86,6 +89,8 @@ SB.SPEC = {
   ASSIGN_RULE_Y = 68, PAGE_Y = 98, PAGE_LABEL_SIZE = 27, PAGE_BUTTON = 54,
   PAGE_GAP = 12, PAGE_SIZE = 26, PAGE_DIGIT_Y = -1, SLOT_Y = 176, SLOT_SIZE = 27, HINT_SIZE = 24,
   ARC_PAD = 14,
+  -- Free mode's Edit Mode button, in the arc's place.
+  EDIT_WIDTH = 330, EDIT_HEIGHT = 72, EDIT_SIZE = 28,
   ACTION_HEIGHT = 86, ACTION_BOTTOM = 20, ACTION_GAP = 30, ACTION_INSET = 20,
   -- The divider's centre sits ACTION_RULE_GAP above Assign and Clear Slot;
   -- the assign section ends ASSIGN_GAP / 2 above it.
@@ -114,12 +119,21 @@ function SB.ArcSize(n)
   return arc.medium_slots[n] and arc.medium or arc.small
 end
 
-function SB.ArcBounds()
-  local arc = SB.ARC
+-- Each slot's centre x, y and width, y up, on the fan.
+function SB.SlotPlaces()
+  local list, n = {}, nil
+  for n = 1, 10 do
+    local offset = SB.ARC.offsets[n]
+    list[n] = { offset[1], offset[2], SB.ArcSize(n) }
+  end
+  return list
+end
+
+function SB.ArcBounds(places)
   local left, right, bottom, top
   local n
   for n = 1, 10 do
-    local offset, half = arc.offsets[n], SB.ArcSize(n) / 2
+    local offset, half = places[n], places[n][3] / 2
     if not left or offset[1] - half < left then left = offset[1] - half end
     if not right or offset[1] + half > right then right = offset[1] + half end
     if not bottom or offset[2] - half < bottom then bottom = offset[2] - half end
@@ -591,9 +605,13 @@ function SB.ReadDetail(spell)
   return detail
 end
 
--- Action slot of the HUD arc's button `slot` on bar page `page`.
+-- Action slot of the HUD arc's button `slot` on bar page `page`. Page 1
+-- follows the stance bar like the HUD (hudextra.lua), so a spell placed
+-- there shows on the HUD in a stance or form too. Pages 2-4 hold 10 slots
+-- each, as the HUD reads them (hudextra.lua PageSlot).
 function SB.ActionSlot(page, slot)
-  return (page - 1) * 12 + slot
+  if M.hudExtra then return M.hudExtra.PageSlot(page, slot) end
+  return (page - 1) * 10 + slot
 end
 
 function SB.ActionIcon(action)
@@ -836,7 +854,15 @@ function SB:Build()
   self.detailRuleRight = art(self.cardText, "ARTWORK", "Description_Divider")
   if self.detailRule then pcall(self.detailRule.SetTexCoord, self.detailRule, 1, 0.5, 0, 1) end
   if self.detailRuleRight then pcall(self.detailRuleRight.SetTexCoord, self.detailRuleRight, 0.5, 1, 0, 1) end
-  self.detailBody = Label(self.cardText)
+  -- The description is clipped to the card and finger scrolls (scroll.lua).
+  self.bodyPage = UnrealUIMobile.scroll.NewList({
+    owner = self.cardText,
+    scale = function() return SB.s or 1 end,
+    moved = function() SB:DrawBodyThumb() end,
+  })
+  self.detailBody = Label(self.bodyPage.body)
+  self.bodyThumb = Texture(self.cardText, "OVERLAY", "Interface\\Buttons\\WHITE8X8")
+  Paint(self.bodyThumb, { 0.75, 0.6, 0.3, 0.7 })
   self.emptyDetail = Label(self.cardText)
 
   -- Assign to Action Bar.
@@ -905,6 +931,8 @@ function SB:Build()
   self.assignButton = self:FacedButton("AssignButton", right, "Button_Gold", "assign")
   if self.assignButton then Client.ClearMobileJournalLabelShadow(self.assignButton.label) end
   self.clearButton = self:FacedButton("ClearButton", right, "Button_Dark", "clear")
+  -- Free mode: Open (or Back to) Edit Mode in the arc's place.
+  self.editButton = self:FacedButton("EditButton", assign, "Button_Dark", "edit")
   return true
 end
 
@@ -1056,7 +1084,8 @@ function SB:LayoutRight(spec, journal)
   At(self.assignTitle, spec.ASSIGN_X, spec.ASSIGN_TITLE_Y, nil, nil, self.assign)
 
   -- The arc fills the section's height at its right.
-  local bounds = SB.ArcBounds()
+  local places = SB.SlotPlaces()
+  local bounds = SB.ArcBounds(places)
   local arcWidth, arcHeight = bounds[2] - bounds[1], bounds[4] - bounds[3]
   local room = assignHeight - spec.ARC_PAD * 2
   local k = room / arcHeight
@@ -1066,6 +1095,7 @@ function SB:LayoutRight(spec, journal)
   local arcLeft = innerWidth - spec.ARC_PAD - arcWidth * k
   local arcTop = (assignHeight - arcHeight * k) / 2
   At(self.arcPanel, arcLeft, arcTop, arcWidth * k, arcHeight * k, self.assign)
+  self.arcRect = { arcLeft, arcTop, arcWidth * k, arcHeight * k }
   self.leftColumn = arcLeft - spec.ASSIGN_X - 10
   At(self.assignRule, spec.ASSIGN_X, spec.ASSIGN_RULE_Y, self.leftColumn, spec.DETAIL_RULE, self.assign)
 
@@ -1088,7 +1118,6 @@ function SB:LayoutRight(spec, journal)
   At(self.hintText, spec.ASSIGN_X, spec.SLOT_Y + 42, nil, nil, self.assign)
 
   -- Slots, design y grows down.
-  local arc = SB.ARC
   local function Place(object, offset, size)
     local cx = (offset[1] - bounds[1]) * k
     local cy = (bounds[4] - offset[2]) * k
@@ -1097,8 +1126,8 @@ function SB:LayoutRight(spec, journal)
   for n = 1, 10 do
     local button = self.slots[n]
     if button then
-      local size = SB.ArcSize(n)
-      Place(button, arc.offsets[n], size)
+      local size = places[n][3]
+      Place(button, places[n], size)
       self:LayRound(button, size * k)
     end
   end
@@ -1634,6 +1663,18 @@ function SB:DrawStats(stats, textX, limit, spell, rank)
   return top + count * spec.STAT_LINE
 end
 
+-- None while the whole description fits.
+function SB:DrawBodyThumb()
+  local page, thumb = self.bodyPage, self.bodyThumb
+  if not page or not thumb then return end
+  Show(thumb, page.max > 0)
+  if page.max <= 0 then return end
+  local spec = SB.SPEC
+  local length = math.max(spec.BODY_THUMB_MIN, page.view * page.view / page.content)
+  At(thumb, self.bodyThumbX, self.bodyTop + (page.view - length) * page.offset / page.max,
+    spec.BODY_THUMB, length, self.cardText)
+end
+
 function SB:DrawCard(spell)
   local spec = SB.SPEC
   local framed = self.detailIcon
@@ -1641,6 +1682,8 @@ function SB:DrawCard(spell)
   local n
   for n = 1, table.getn(parts) do Show(parts[n], spell ~= nil) end
   if not spell then
+    Client.HideObject(self.bodyPage.frame)
+    Client.HideObject(self.bodyThumb)
     self:DrawStats(nil)
     Fit(self.emptyDetail, L("MOBILE_SPELLBOOK_NO_SELECTION"), spec.EMPTY_SIZE, self.innerWidth - 40, Color("muted"))
     Client.ShowObject(self.emptyDetail)
@@ -1663,16 +1706,18 @@ function SB:DrawCard(spell)
   local statBottom = self:DrawStats(detail.stats, textX, limit, spell, rank)
 
   -- Description under the icon and stats, behind the quest journal's
-  -- divider, smaller when it would overflow.
+  -- divider, smaller when it would overflow, scrolling when it still does.
   local width = self.innerWidth - spec.ICON_X * 2
   local ruleTop = math.max(spec.ICON_Y + spec.ICON, statBottom) + spec.DETAIL_RULE_GAP
   local top = ruleTop + spec.DETAIL_RULE + spec.DETAIL_RULE_GAP
   At(self.detailRule, spec.ICON_X, ruleTop, width / 2, spec.DETAIL_RULE, self.cardText)
   At(self.detailRuleRight, spec.ICON_X + width / 2, ruleTop, width / 2, spec.DETAIL_RULE, self.cardText)
-  At(self.detailBody, spec.ICON_X, top, nil, nil, self.cardText)
   local size = spec.BODY_SIZE
-  local room = spec.CARD_HEIGHT - top - 16
+  local room = spec.CARD_HEIGHT - top - spec.BODY_BOTTOM
   local text = detail.text or ""
+  self.bodyTop, self.bodyThumbX = top, spec.ICON_X + width + spec.BODY_THUMB_GAP
+  self.bodyPage:Lay(spec.ICON_X, top, width, room)
+  At(self.detailBody, 0, 0, nil, nil, self.bodyPage.body)
   local height = Wrap(self.detailBody, text, size, width, Color("cream"))
   while height > room and size > spec.BODY_MIN_SIZE do
     size = size - 2
@@ -1681,16 +1726,64 @@ function SB:DrawCard(spell)
   Show(self.detailBody, text ~= "")
   Show(self.detailRule, text ~= "")
   Show(self.detailRuleRight, text ~= "")
+  Show(self.bodyPage.frame, text ~= "")
+  -- Another spell starts at the top; a redraw of the same one keeps its place.
+  local key = spell.index .. ":" .. spell.name
+  if key ~= self.bodyKey then
+    self.bodyKey = key
+    self.bodyPage:Reset()
+  end
+  self.bodyPage:Set({}, 1, text ~= "" and height + spec.BODY_PAD or 0)
+  self:DrawBodyThumb()
+end
+
+-- Free mode is Edit Mode's (mobile/hudarc.lua).
+function SB.FreeMode()
+  local hud = M.hudArc
+  return hud and type(hud.Free) == "function" and hud.Free() and true or false
+end
+
+-- Centred in the arc's place: Open Edit Mode, or Back to Edit Mode while a
+-- slot picked there is being filled.
+function SB:DrawEditButton(free)
+  local button, rect = self.editButton, self.arcRect
+  if not button then return end
+  Show(button, free and rect ~= nil)
+  if not free or not rect then return end
+  local spec = SB.SPEC
+  local width = math.min(spec.EDIT_WIDTH, rect[3])
+  At(button, rect[1] + (rect[3] - width) / 2, rect[2] + (rect[4] - spec.EDIT_HEIGHT) / 2,
+    width, spec.EDIT_HEIGHT, self.assign)
+  Client.PlaceMobileJournalSlices(button.slices, button, S(spec.EDIT_HEIGHT))
+  Fit(button.label, L(self.pick and "MOBILE_SPELLBOOK_BACK_EDIT" or "MOBILE_SPELLBOOK_OPEN_EDIT"),
+    spec.EDIT_SIZE, width - 40, Color("cream"))
+  Pin(button.label, "CENTER", button, "CENTER", 0, 2)
 end
 
 function SB:DrawAssign(spell)
   local spec = SB.SPEC
   Fit(self.assignTitle, L("MOBILE_SPELLBOOK_ASSIGN_TITLE"), spec.ASSIGN_TITLE_SIZE, self.leftColumn, Color("heading"))
   Fit(self.pageText, L("MOBILE_SPELLBOOK_SPELL_PAGE"), spec.PAGE_LABEL_SIZE, 240, Color("cream"))
+  -- Free mode: no arc; a slot is chosen from Edit Mode, which opens the book
+  -- for that slot or extra button (self.pick). Without one, only the way
+  -- there is shown. An extra button (hudpins.lua) has one action slot of its
+  -- own: no page to pick, and it is picked with the fan too.
+  local free = SB.FreeMode()
+  local pick = self.pick
+  if pick and pick.slot and not free then self.pick, pick = nil, nil end
+  local noArc = free or pick ~= nil
+  local browse = free and not pick
+  local fixed = pick and pick.action
+  if pick and pick.slot then self.slot = pick.slot end
+  Show(self.pageText, not browse and not fixed)
+  Show(self.slotText, not browse)
+  Show(self.assignButton, not browse)
+  Show(self.clearButton, not browse)
   local n
   for n = 1, SB.PAGES do
     local button = self.pageButtons[n]
     if button then
+      Show(button, not browse and not fixed)
       local selected = self.actionPage == n
       pcall(button.art.SetTexture, button.art, selected and SB.ART.pageSelected or SB.ART.page)
       Fit(button.label, tostring(n), spec.PAGE_SIZE, spec.PAGE_BUTTON, SB.PAGE_DIGIT)
@@ -1702,7 +1795,7 @@ function SB:DrawAssign(spell)
   for n = 1, 10 do
     local button = self.slots[n]
     if button then
-      if n <= last then
+      if n <= last and not noArc then
         self:SetRoundIcon(button, SB.ActionIcon(SB.ActionSlot(self.actionPage, n)))
         Client.ShowObject(button)
       else
@@ -1710,17 +1803,36 @@ function SB:DrawAssign(spell)
       end
     end
   end
-  self:PlaceBrackets()
-  local action = SB.ActionSlot(self.actionPage, self.slot)
+  Show(self.arcPanel, not noArc)
+  if noArc then
+    if self.brackets then Client.HideObject(self.brackets) end
+    self.bracketKey = nil
+  else
+    self:PlaceBrackets()
+  end
+  self:DrawEditButton(noArc)
+  local hint = "MOBILE_SPELLBOOK_HINT"
+  if browse then hint = "MOBILE_SPELLBOOK_FREE_HINT"
+  elseif pick then hint = "MOBILE_SPELLBOOK_PICK_HINT" end
+  -- With no page row, the slot line and hint move up into its place.
+  local slotY = fixed and spec.PAGE_Y or spec.SLOT_Y
+  At(self.slotText, spec.ASSIGN_X, slotY, nil, nil, self.assign)
+  At(self.hintText, spec.ASSIGN_X, browse and spec.PAGE_Y or slotY + 42, nil, nil, self.assign)
+  Wrap(self.hintText, L(hint), spec.HINT_SIZE, self.leftColumn, Color("muted"))
+  if browse then return end
+  local action = self:CurrentAction()
   local slotLine
-  if SB.ActionIcon(action) == nil then
+  if fixed then
+    local name = SB.ActionIcon(action) and SB.ActionName(action)
+    slotLine = name and L("MOBILE_SPELLBOOK_NAMED_FILLED", pick.label or "", name)
+      or L("MOBILE_SPELLBOOK_NAMED_EMPTY", pick.label or "")
+  elseif SB.ActionIcon(action) == nil then
     slotLine = L("MOBILE_SPELLBOOK_SLOT_EMPTY", self.slot)
   else
     local name = SB.ActionName(action)
     slotLine = name and L("MOBILE_SPELLBOOK_SLOT_FILLED", self.slot, name) or L("MOBILE_SPELLBOOK_SLOT", self.slot)
   end
   Fit(self.slotText, slotLine, spec.SLOT_SIZE, self.leftColumn, Color("cream"))
-  Wrap(self.hintText, L("MOBILE_SPELLBOOK_HINT"), spec.HINT_SIZE, self.leftColumn, Color("muted"))
 
   local canAssign = spell ~= nil and not spell.passive
   -- A disabled gold button keeps the dark text; only the face dims (user request).
@@ -1771,11 +1883,18 @@ local function Cycle(list, value)
   return list[1]
 end
 
+-- The action slot Assign and Clear Slot work on: an extra button's own
+-- (hudpins.lua), else the selected slot on the selected page.
+function SB:CurrentAction()
+  if self.pick and self.pick.action then return self.pick.action end
+  return SB.ActionSlot(self.actionPage, self.slot)
+end
+
 -- PlaceAction puts the slot's old action on the cursor; ClearCursor drops it.
 function SB:Assign()
   local spell = self.selected
   if not spell or spell.passive then return end
-  local action = SB.ActionSlot(self.actionPage, self.slot)
+  local action = self:CurrentAction()
   Call("ClearCursor")
   Call("PickupSpell", spell.index, SB.BookType())
   Call("PlaceAction", action)
@@ -1784,7 +1903,7 @@ function SB:Assign()
 end
 
 function SB:ClearSlot()
-  local action = SB.ActionSlot(self.actionPage, self.slot)
+  local action = self:CurrentAction()
   if not SB.ActionIcon(action) then return end
   Call("ClearCursor")
   Call("PickupAction", action)
@@ -1824,6 +1943,15 @@ function SB:OnTap(button)
     self.slot = subject
   elseif action == "assign" then
     self:Assign()
+    -- A slot picked in Edit Mode is done: back there.
+    if self.pick then
+      self:Close()
+      return
+    end
+  elseif action == "edit" then
+    self:Close()
+    SB.OpenEditMode()
+    return
   elseif action == "clear" then
     self:ClearSlot()
   end
@@ -1867,6 +1995,41 @@ function SB:Close()
   if self.searchBox then Client.ResetMobileJournalSearch(self.searchBox) end
   self.searchText = ""
   Client.HideObject(self.root)
+  -- Opened from Edit Mode for one button: closing goes back there, that
+  -- button's anchor selected again.
+  local back = self.pick
+  self.pick = nil
+  if back then SB.OpenEditMode(back.mover) end
+end
+
+function SB.OpenEditMode(mover)
+  local U = UnrealUI
+  if not U then return end
+  if type(U.IsUnlocked) == "function" and not U.IsUnlocked() and
+     type(U.UnlockUI) == "function" then
+    pcall(U.UnlockUI)
+  end
+  if mover and type(U.SelectMover) == "function" then pcall(U.SelectMover, mover) end
+end
+
+-- From Edit Mode (hudarc.lua arc.Pick): the book for one button, as
+-- { slot = HUD slot 1-10, mover } or { action = action slot, label, mover }
+-- (an extra button, hudpins.lua). Assign or closing returns to Edit Mode.
+function SB:Pick(spec)
+  if type(spec) ~= "table" then return false end
+  local slot, action = tonumber(spec.slot), tonumber(spec.action)
+  if not action and (not slot or slot < 1 or slot > 10) then return false end
+  self.pick = { slot = not action and slot or nil, action = action,
+    label = spec.label, mover = spec.mover }
+  if slot and not action then self.slot = slot end
+  if self.shown then
+    self.dirty = true
+    pcall(self.Refresh, self)
+    return true
+  end
+  if self:Open() then return true end
+  self.pick = nil
+  return false
 end
 
 -- True when the fullscreen book handled it; false leaves the native one.
@@ -1908,7 +2071,8 @@ SB.ticker:SetScript("OnUpdate", function()
   local now = Client.Now() or 0
   if SB.built and SB.tileHeight then
     local touchOk = pcall(SB.list.Step, SB.list)
-    if not touchOk then SB.errors = (SB.errors or 0) + 1 end
+    local bodyOk = pcall(SB.bodyPage.Step, SB.bodyPage)
+    if not touchOk or not bodyOk then SB.errors = (SB.errors or 0) + 1 end
   end
   if now - (SB.ticker.last or 0) < REFRESH_INTERVAL then return end
   SB.ticker.last = now

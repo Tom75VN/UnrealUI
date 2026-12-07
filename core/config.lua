@@ -778,6 +778,11 @@ function U.SavePinnedPosition(id, point, relativePoint, x, y)
   return true
 end
 
+function U.ClearPosition(id)
+  if not U.db or type(id) ~= "string" then return end
+  U.db.positions[PositionKey(id)] = nil
+end
+
 -- On mobile an unmoved mover answers with the starting HUD's place, if any.
 function U.GetPosition(id)
   if not U.db or type(id) ~= "string" then return nil end

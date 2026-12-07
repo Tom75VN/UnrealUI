@@ -94,7 +94,7 @@ end
 
 -- Turns the covers on or off with tap mode.
 function pages.SyncCovers()
-  local tap = pages.TapMode() and true or false
+  local tap = pages.TapMode() and not pages.editing and true or false
   if tap == pages.coversOn then return end
   pages.coversOn = tap
   local name, st
@@ -105,6 +105,19 @@ function pages.SyncCovers()
       st.cover:EnableMouse(tap)
       if tap then st.cover:Show() else st.cover:Hide() end
     end
+  end
+end
+
+-- In Edit Mode a finger here drags the stick's anchor (movestick.lua).
+pages.editing = false
+function pages.EditMouse()
+  local stick = M.moveStick
+  local editing = stick and stick.Editing and stick.Editing() or false
+  if editing == pages.editing or Locked() then return end
+  pages.editing = editing
+  local n
+  for n = 1, table.getn(pages.names) do
+    Call(Global(pages.names[n]), "EnableMouse", not editing)
   end
 end
 
@@ -171,6 +184,11 @@ function pages.Style(name, reassert)
   end
 end
 
+function pages.Off()
+  local arc = M.hudArc
+  return arc and arc.PagesOff and arc.PagesOff() and true or false
+end
+
 -- Scales button `n` (1-3 = pages 2-4) to its size and centres it on the arc,
 -- in UIParent units converted to its own (SetPoint offsets are in the
 -- anchored frame's units). Skipped until the stick exists, and in combat.
@@ -200,8 +218,9 @@ function pages.Place(n)
   local r = eff / uiEff
   local ox = (sx + radius * math.cos(rad)) / r
   local oy = (sy + radius * math.sin(rad)) / r
-  -- With a controller the gamepad bar has its own page numbers.
-  if M.gamepadBar and M.gamepadBar.active then ox = ox - 4000 / r end
+  -- With a controller the gamepad bar has its own page numbers. Free mode's
+  -- "Page buttons" off (hudarc.lua) sends them away the same way.
+  if (M.gamepadBar and M.gamepadBar.active) or pages.Off() then ox = ox - 4000 / r end
   local ok, point, rel, relPoint, px, py = Call(button, "GetPoint", 1)
   if ok and point == "CENTER" and rel == UIParent and relPoint == "BOTTOMLEFT"
     and math.abs((px or 0) - ox) < 0.5 and math.abs((py or 0) - oy) < 0.5 then
@@ -211,23 +230,34 @@ function pages.Place(n)
   Call(button, "SetPoint", "CENTER", UIParent, "BOTTOMLEFT", ox, oy)
 end
 
+-- The arc from the stick's centre: its right, bottom and top edges.
+function pages.Reach(sw, outer)
+  local size = sw * pages.sizeShare
+  local radius = outer / 2 + sw * pages.gapShare + size / 2
+  local right, bottom, top
+  local n
+  for n = 1, table.getn(pages.angles) do
+    local rad = math.rad(pages.angles[n])
+    local x = radius * math.cos(rad) + size / 2
+    local y = radius * math.sin(rad)
+    if not right or x > right then right = x end
+    if not bottom or y - size / 2 < bottom then bottom = y - size / 2 end
+    if not top or y + size / 2 > top then top = y + size / 2 end
+  end
+  return right, bottom, top
+end
+
 -- Shared with mobile/chat.lua: the highest top edge of the arc's buttons in
--- UIParent units, from the same stick geometry Place uses, or nil before the
--- stick exists.
+-- UIParent units, or nil before the stick exists. Taken from the stick's
+-- default height and size: the chat is only ever raised (chat.lua), so it must
+-- not follow a stick moved or scaled in Edit Mode.
 function pages.Top()
   local stick = M.moveStick
   if not stick or not stick.Geometry then return nil end
   local _, sy, sw, outer = stick.Geometry()
   if not sy or not sw or sw <= 0 then return nil end
-  local size = sw * pages.sizeShare
-  local radius = outer / 2 + sw * pages.gapShare + size / 2
-  local top
-  local n
-  for n = 1, table.getn(pages.angles) do
-    local y = sy + radius * math.sin(math.rad(pages.angles[n])) + size / 2
-    if not top or y > top then top = y end
-  end
-  return top
+  local _, _, top = pages.Reach(sw, outer)
+  return (stick.homeY or sy) + top / (stick.factor or 1)
 end
 
 local driver = CreateFrame("Frame", nil, UIParent)
@@ -258,12 +288,13 @@ driver:SetScript("OnUpdate", function()
   lastTick = now
   local reassert = elapsed >= pages.period
   if reassert then elapsed = 0 end
-  local place = reassert or now < pages.settleUntil
+  pages.EditMouse()
+  local place = reassert or pages.editing or now < pages.settleUntil
   pages.FirstButton()
   if pages.first then
     local _, visible = Call(Global("ActionBarPageButton2"), "IsVisible")
     if pages.TapMode() and visible and visible ~= 0
-      and not (M.gamepadBar and M.gamepadBar.active) then
+      and not (M.gamepadBar and M.gamepadBar.active) and not pages.Off() then
       pages.first:Show()
     else
       pages.first:Hide()

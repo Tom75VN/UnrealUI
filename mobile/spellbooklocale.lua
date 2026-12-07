@@ -23,6 +23,12 @@ UnrealUIMobile.AddStrings("enUS", {
   MOBILE_SPELLBOOK_HINT = "Tap a slot, then Assign.",
   MOBILE_SPELLBOOK_ASSIGN = "Assign",
   MOBILE_SPELLBOOK_CLEAR = "Clear Slot",
+  MOBILE_SPELLBOOK_FREE_HINT = "Free mode is on. To set a button's spell, open Edit Mode, tap the button, then Choose spell.",
+  MOBILE_SPELLBOOK_PICK_HINT = "Tap a spell, then Assign.",
+  MOBILE_SPELLBOOK_OPEN_EDIT = "Open Edit Mode",
+  MOBILE_SPELLBOOK_BACK_EDIT = "Back to Edit Mode",
+  MOBILE_SPELLBOOK_NAMED_EMPTY = "%s: empty",
+  MOBILE_SPELLBOOK_NAMED_FILLED = "%s: %s",
 })
 
 UnrealUIMobile.AddStrings("frFR", {
@@ -44,6 +50,12 @@ UnrealUIMobile.AddStrings("frFR", {
   MOBILE_SPELLBOOK_HINT = "Touchez un emplacement, puis Placer.",
   MOBILE_SPELLBOOK_ASSIGN = "Placer",
   MOBILE_SPELLBOOK_CLEAR = "Vider",
+  MOBILE_SPELLBOOK_FREE_HINT = "Mode libre actif. Pour choisir le sort d'un bouton, ouvrez le Mode edition, touchez le bouton, puis Choisir un sort.",
+  MOBILE_SPELLBOOK_PICK_HINT = "Touchez un sort, puis Placer.",
+  MOBILE_SPELLBOOK_OPEN_EDIT = "Ouvrir le Mode edition",
+  MOBILE_SPELLBOOK_BACK_EDIT = "Retour au Mode edition",
+  MOBILE_SPELLBOOK_NAMED_EMPTY = "%s : vide",
+  MOBILE_SPELLBOOK_NAMED_FILLED = "%s : %s",
 })
 
 UnrealUIMobile.AddStrings("ruRU", {
@@ -65,6 +77,12 @@ UnrealUIMobile.AddStrings("ruRU", {
   MOBILE_SPELLBOOK_HINT = "Выберите ячейку и нажмите «Назначить».",
   MOBILE_SPELLBOOK_ASSIGN = "Назначить",
   MOBILE_SPELLBOOK_CLEAR = "Очистить",
+  MOBILE_SPELLBOOK_FREE_HINT = "Включён свободный режим. Чтобы задать заклинание кнопки, откройте режим редактирования, нажмите кнопку, затем «Выбрать заклинание».",
+  MOBILE_SPELLBOOK_PICK_HINT = "Выберите заклинание и нажмите «Назначить».",
+  MOBILE_SPELLBOOK_OPEN_EDIT = "Режим редактирования",
+  MOBILE_SPELLBOOK_BACK_EDIT = "Назад к редактированию",
+  MOBILE_SPELLBOOK_NAMED_EMPTY = "%s: пусто",
+  MOBILE_SPELLBOOK_NAMED_FILLED = "%s: %s",
 })
 
 UnrealUIMobile.AddStrings("zhCN", {
@@ -86,4 +104,10 @@ UnrealUIMobile.AddStrings("zhCN", {
   MOBILE_SPELLBOOK_HINT = "点选栏位，然后点放置。",
   MOBILE_SPELLBOOK_ASSIGN = "放置",
   MOBILE_SPELLBOOK_CLEAR = "清空栏位",
+  MOBILE_SPELLBOOK_FREE_HINT = "自由模式已开启。要设置按钮的技能，请打开编辑模式，点选该按钮，然后点选择技能。",
+  MOBILE_SPELLBOOK_PICK_HINT = "点选技能，然后点放置。",
+  MOBILE_SPELLBOOK_OPEN_EDIT = "打开编辑模式",
+  MOBILE_SPELLBOOK_BACK_EDIT = "返回编辑模式",
+  MOBILE_SPELLBOOK_NAMED_EMPTY = "%s：空",
+  MOBILE_SPELLBOOK_NAMED_FILLED = "%s：%s",
 })

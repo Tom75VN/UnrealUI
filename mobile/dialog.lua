@@ -24,6 +24,7 @@ if not bw or not mc or not dt then return end
 local D = {}
 M.dialog = D
 
+D.all = {}
 D.width = 660
 D.top, D.bottom = 88, 92            -- header above the page, footer below it
 D.minView = 180
@@ -49,8 +50,11 @@ local meta = { __index = P }
 -- `spec`: name (the window's global), root (the client's window), close (ends
 -- the interaction), render(dialog), onHide (optional).
 function D.New(spec)
-  return setmetatable({ spec = spec, offset = 0, content = 0, viewHeight = D.minView,
+  local dialog = setmetatable({ spec = spec, offset = 0, content = 0, viewHeight = D.minView,
                         probes = {}, labels = {}, rows = {}, tiles = {}, money = {} }, meta)
+  -- dialogpad.lua walks these with a controller.
+  table.insert(D.all, dialog)
+  return dialog
 end
 
 -- A gold line with a diamond at its middle, as two textures on `owner`.
@@ -252,6 +256,8 @@ function P:Row(entry)
   local pitch = D.rowSize + 4
   local height = math.max(D.rowHeight, table.getn(lines) * pitch + 28)
   row:SetHeight(height * k)
+  -- Where it sits in the page, for the controller's focus (dialogpad.lua).
+  row.padY, row.padH, row.padText = self.y, height, entry.text
   row.separator:SetHeight((height - 18) * k)
   local spec = bw.slices.Row_Normal
   local ratio = D.rowHeight * k / spec[3]
@@ -306,6 +312,8 @@ function P:Tiles(entries)
       self.tiles[self.used.tiles] = tile
     end
     tile.run = entry.run
+    tile.padY = self.y + math.floor((i - 1) / 2) * (D.tileHeight + D.tileGap)
+    tile.padH, tile.padText = D.tileHeight, entry.name
     tile.icon:SetTexture(entry.texture)
     tile.icon:SetVertexColor(1, entry.usable == false and 0.3 or 1,
                              entry.usable == false and 0.3 or 1)

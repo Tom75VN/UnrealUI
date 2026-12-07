@@ -117,6 +117,7 @@ TRACKEDBARS_CONTENT_ICON = "仅图标",
 TRACKEDBARS_CONTENT_NAME = "仅名称",
 MOVER_LABEL_MINIMAP       = "小地图",
 MOVER_LABEL_DURABILITY    = "护甲耐久度",
+MOVER_LABEL_FOCUS         = "焦点",
 MOVER_LABEL_TOOLTIP       = "鼠标提示",
 MOVER_LABEL_PET_BAR       = "宠物动作条",
 MOVER_LABEL_STANCE_BAR    = "姿态条",
@@ -1116,8 +1117,6 @@ SUPPORT_POPUP_THANKS      = "感谢您的支持！",
 SUPPORT_POPUP_ALREADY_LIKED = "我已经点赞了",
 SUPPORT_POPUP_WILL_LIKE   = "好的，我会去点赞",
 
-GAMEPAD_NOTICE            = "手柄支持仍在开发中。\n将在 UnrealUI 的下一个版本中推出。",
-GAMEPAD_NOTICE_STOP       = "断开手柄即可停止此提示。",
 
 })
 

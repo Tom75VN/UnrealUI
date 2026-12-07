@@ -67,7 +67,13 @@ local GM = {
   covered = { "GamepadCursorHighlight", "GamepadCursorHighlightHint",
     "GamepadLegendFrame" },
   rows = {},
-  sizes = {},
+  -- The submenu's panel, beside the main one.
+  subRows = {},
+  subTicks = {},
+  subWidth = 560, subPitch = 96, subPad = 34, subGap = 16,
+  sizes = { {}, {} },
+  risky = { RESET_INSTANCES = true, LEAVE = true, UNINVITE = true,
+    PET_ABANDON = true, PET_DISMISS = true },
 }
 UnrealUIMobile.gamepadMenu = GM
 
@@ -102,29 +108,69 @@ end
 
 -- The client's menu -------------------------------------------------------
 
-function GM.Button(n)
-  return GM.U.G("DropDownList1Button" .. n)
+function GM.Button(n, level)
+  return GM.U.G("DropDownList" .. (level or 1) .. "Button" .. n)
 end
 
 -- The rows the client shows: n, text, value, enabled, arrow, title.
-function GM.Read()
+function GM.Read(level)
+  level = level or 1
   local rows = {}
   local n
   for n = 1, 32 do
-    local button = GM.Button(n)
+    local name = "DropDownList" .. level .. "Button" .. n
+    local button = GM.U.G(name)
     if button and GM.Shown(button) then
       local text = GM.Get(button, "GetText")
       if type(text) ~= "string" or text == "" then
-        text = GM.Get(GM.U.G("DropDownList1Button" .. n .. "NormalText"), "GetText")
+        text = GM.Get(GM.U.G(name .. "NormalText"), "GetText")
       end
       local enabled = GM.True(GM.Get(button, "IsEnabled"))
       table.insert(rows, { n = n, text = text or "", value = button.value,
-        enabled = enabled, title = n == 1 and not enabled,
-        checked = GM.Shown(GM.U.G("DropDownList1Button" .. n .. "Check")),
-        arrow = GM.Shown(GM.U.G("DropDownList1Button" .. n .. "ExpandArrow")) })
+        enabled = enabled, title = level == 1 and n == 1 and not enabled,
+        checked = GM.Shown(GM.U.G(name .. "Check"))
+          or (level == 2 and GM.subTicks[n] or false),
+        arrow = GM.Shown(GM.U.G(name .. "ExpandArrow")) })
     end
   end
   return rows
+end
+
+-- The client's cursor lands on a submenu's ticked row (Uncommon), pulling the
+-- cursor out of the panel's row, unlike the other submenus. The tick is
+-- remembered for the drawing and taken off the client's row.
+function GM.HideTicks()
+  local n
+  for n = 1, 32 do
+    local name = "DropDownList2Button" .. n
+    local button = GM.U.G(name)
+    if button and GM.Shown(button) then
+      local check = GM.U.G(name .. "Check")
+      if GM.Shown(check) or button.checked then GM.subTicks[n] = true end
+      GM.Get(check, "Hide")
+      pcall(function() button.checked = nil end)
+    end
+  end
+end
+
+-- The submenu's rows; its Cancel is hidden unless it is the only one.
+function GM.SubActions()
+  GM.HideTicks()
+  local rows = GM.Read(2)
+  local actions, cancel = {}, nil
+  local n
+  for n = 1, table.getn(rows) do
+    if rows[n].value == "CANCEL" then cancel = rows[n]
+    else table.insert(actions, rows[n]) end
+  end
+  if cancel then
+    if table.getn(actions) > 0 then
+      GM.Get(GM.Button(cancel.n, 2), "Hide")
+    else
+      table.insert(actions, cancel)
+    end
+  end
+  return actions
 end
 
 -- Hides the title and Cancel, so the cursor walks the actions only; returns
@@ -154,10 +200,10 @@ function GM.Actions()
 end
 
 -- The menu row the pad cursor is on.
-function GM.Selected()
+function GM.Selected(level)
   local name = GM.node and GM.Get(GM.node, "GetName")
   if type(name) ~= "string" then return nil end
-  local _, _, n = string.find(name, "^DropDownList1Button(%d+)")
+  local _, _, n = string.find(name, "^DropDownList" .. (level or 1) .. "Button(%d+)")
   return tonumber(n)
 end
 
@@ -287,14 +333,20 @@ function GM.Build()
   GM.topLine = GM.Texture(panel, "ARTWORK", "quick-drawer-line")
   GM.footLine = GM.Texture(panel, "ARTWORK", "quick-drawer-line")
   GM.footGlyphs, GM.footTexts = {}, {}
+  -- The submenu's panel: the same art, no header or footer.
+  local sub = GM.Overlay("Frame", "TOOLTIP", 20)
+  sub:EnableMouse(false)
+  GM.subPanel = sub
+  GM.subBack = GM.Slices(sub, "BACKGROUND", "quick-drawer-list-panel", 512, 1024,
+    { 0, 96, 416, 512 }, { 0, 96, 928, 1024 })
   return true
 end
 
-function GM.CreateRow()
-  local frame = CreateFrame("Frame", nil, GM.panel)
-  frame:SetFrameLevel(GM.panel:GetFrameLevel() + 2)
+function GM.CreateRow(parent)
+  local frame = CreateFrame("Frame", nil, parent)
+  frame:SetFrameLevel(parent:GetFrameLevel() + 2)
   frame:EnableMouse(false)
-  frame.uuiParent = GM.panel
+  frame.uuiParent = parent
   local row = { frame = frame }
   row.bed = GM.Slices(frame, "BACKGROUND", "quick-drawer-list-selected",
     512, 128, { 0, 28, 484, 512 }, { 0, 28, 92, 120 })
@@ -390,9 +442,11 @@ function GM.Fill(actions)
   local room = GM.screen - 2 * GM.margin - GM.head - GM.foot - GM.rim
   local pitch = math.min(GM.pitch, room / math.max(1, count))
   local scale = pitch / GM.pitch
+  GM.rowPitch = pitch
   local H = GM.head + pitch * count + GM.foot + GM.rim
   local y = math.max(GM.margin,
     math.min((GM.screen - H) / 2 - 60, GM.low - H))
+  GM.y = y
   GM.panel:ClearAllPoints()
   GM.panel:SetWidth(W * GM.k)
   GM.panel:SetHeight(H * GM.k)
@@ -404,7 +458,7 @@ function GM.Fill(actions)
   for n = 1, count do
     local row = GM.rows[n]
     if not row then
-      row = GM.CreateRow()
+      row = GM.CreateRow(GM.panel)
       GM.rows[n] = row
     end
     row.entry = actions[n]
@@ -428,24 +482,70 @@ function GM.Fill(actions)
   local foot = GM.head + 12 + pitch * count + 8
   GM.Place(GM.footLine, 40, foot, W - 80, 8)
   GM.footY = foot + 56
-  GM.Lay(actions, H, pitch)
+  GM.Lay(1, GM.panel, actions, W, H, pitch, GM.head + 12, 22)
 end
 
-function GM.Paint()
-  local chosen = GM.Selected()
+-- The submenu beside the panel, level with the row it comes from.
+function GM.FillSub(actions, parentRow)
+  local count = table.getn(actions)
+  local W = GM.subWidth
+  local room = GM.screen - 2 * GM.margin - 2 * GM.subPad
+  local pitch = math.min(GM.subPitch, room / math.max(1, count))
+  local scale = pitch / GM.subPitch
+  local H = 2 * GM.subPad + pitch * count
+  local top = GM.y + GM.head + 12 + (parentRow - 1) * (GM.rowPitch or GM.pitch)
+  local y = math.max(GM.margin, math.min(top - GM.subPad, GM.screen - GM.margin - H))
+  GM.subPanel:ClearAllPoints()
+  GM.subPanel:SetWidth(W * GM.k)
+  GM.subPanel:SetHeight(H * GM.k)
+  GM.subPanel:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT",
+    -(GM.right + GM.width + GM.subGap) * GM.k, -y * GM.k)
+  GM.PlaceSlices(GM.subBack, 0, 0, W, H, 72)
   local n
-  for n = 1, table.getn(GM.rows) do
-    local row = GM.rows[n]
+  for n = 1, count do
+    local row = GM.subRows[n]
+    if not row then
+      row = GM.CreateRow(GM.subPanel)
+      GM.subRows[n] = row
+    end
+    row.entry = actions[n]
+    GM.Place(row.frame, 22, GM.subPad + (n - 1) * pitch, W - 44, pitch)
+    GM.PlaceSlices(row.bed, 0, -3, W - 44, pitch + 6, 31)
+    GM.SetIcon(row, row.entry, 60, pitch / 2, scale)
+    GM.Write(row.label, row.entry.text, 46 * scale,
+      row.entry.enabled and GM.white or GM.grey, W - 250)
+    GM.PlaceText(row.label, "LEFT", 112, pitch / 2)
+    GM.Place(row.glyph, W - 126, (pitch - GM.glyphSize * scale) / 2,
+      GM.glyphSize * scale, GM.glyphSize * scale)
+    row.selected = nil
+    GM.ShowSlices(row.bed, false)
+    row.glyph:Hide()
+    row.frame:Show()
+  end
+  for n = count + 1, table.getn(GM.subRows) do
+    GM.subRows[n].entry = nil
+    GM.subRows[n].frame:Hide()
+  end
+  GM.Lay(2, GM.subPanel, actions, W, H, pitch, GM.subPad, 22)
+end
+
+-- Frames `rows` show `chosen`; `entered` puts the A hint on it, `dim` frames
+-- the row without it (the parent of the open submenu).
+function GM.PaintRows(rows, chosen, entered)
+  local n
+  for n = 1, table.getn(rows) do
+    local row = rows[n]
     if row.entry then
       local selected = row.entry.n == chosen
-      if selected ~= row.selected then
-        row.selected = selected
+      local state = selected and (entered and 2 or 1) or 0
+      if state ~= row.selected then
+        row.selected = state
         GM.ShowSlices(row.bed, selected)
         local color = selected and GM.gold
           or row.entry.enabled and GM.white or GM.grey
         row.label:SetTextColor(color[1], color[2], color[3])
         local bar = GM.M.gamepadBar
-        if selected and bar then
+        if state == 2 and bar then
           bar.Glyph(row.glyph, "A")
           row.glyph:Show()
         else
@@ -454,6 +554,15 @@ function GM.Paint()
       end
     end
   end
+end
+
+-- The panel's row is the cursor's; while the cursor is in the submenu, the row
+-- the submenu comes from stays framed.
+function GM.Paint()
+  local inside = GM.Selected(1)
+  local sub = GM.subShown and GM.Selected(2)
+  GM.PaintRows(GM.rows, inside or (GM.subShown and GM.last) or nil, inside)
+  if GM.subShown then GM.PaintRows(GM.subRows, sub, sub) end
 end
 
 -- The client's menu and cursor art ------------------------------------------
@@ -467,52 +576,89 @@ end
 
 -- The client's list and rows, under the panel's. It places them again on each
 -- open, but keeps a changed size, so that is given back on close.
-function GM.Lay(actions, height, pitch)
-  local list = GM.U.G("DropDownList1")
+function GM.Lay(level, panel, actions, width, height, pitch, top, side)
+  local list = GM.U.G("DropDownList" .. level)
   if not list then return end
   local function Put(frame, x, y, w, h)
     local own = tonumber(GM.Get(frame, "GetEffectiveScale"))
     local ratio = own and own > 0
-      and (tonumber(GM.Get(GM.panel, "GetEffectiveScale")) or own) / own or 1
+      and (tonumber(GM.Get(panel, "GetEffectiveScale")) or own) / own or 1
     local k = GM.k * ratio
     pcall(function()
       frame:ClearAllPoints()
-      frame:SetPoint("TOPLEFT", GM.panel, "TOPLEFT", x * k, -y * k)
+      frame:SetPoint("TOPLEFT", panel, "TOPLEFT", x * k, -y * k)
       frame:SetWidth(w * k)
       frame:SetHeight(h * k)
     end)
   end
-  Put(list, 0, 0, GM.width, height)
+  Put(list, 0, 0, width, height)
   local n
   for n = 1, table.getn(actions) do
-    local button = GM.Button(actions[n].n)
+    local button = GM.Button(actions[n].n, level)
     if button then
-      if not GM.sizes[actions[n].n] then
-        GM.sizes[actions[n].n] = { GM.Get(button, "GetWidth"), GM.Get(button, "GetHeight") }
+      if not GM.sizes[level][actions[n].n] then
+        GM.sizes[level][actions[n].n] = { GM.Get(button, "GetWidth"),
+          GM.Get(button, "GetHeight") }
       end
-      Put(button, 22, GM.head + 12 + (n - 1) * pitch, GM.width - 44, pitch)
+      Put(button, side, top + (n - 1) * pitch, width - 2 * side, pitch)
     end
   end
 end
 
-function GM.GiveBack()
+function GM.GiveBack(level)
   local n, size
-  for n, size in pairs(GM.sizes) do
-    local button = GM.Button(n)
+  for n, size in pairs(GM.sizes[level]) do
+    local button = GM.Button(n, level)
     if size[1] then GM.Get(button, "SetWidth", size[1]) end
     if size[2] then GM.Get(button, "SetHeight", size[2]) end
   end
-  GM.sizes = {}
+  GM.sizes[level] = {}
 end
 
--- A submenu stays the client's, left of the panel.
-function GM.Submenu()
+-- The row of the panel the open submenu comes from: the client keeps that
+-- row's value as the submenu's.
+function GM.Parent(actions)
+  local value = GM.U.G("UIDROPDOWNMENU_MENU_VALUE")
+  local n
+  for n = 1, table.getn(actions) do
+    if actions[n].arrow and value ~= nil and actions[n].value == value then
+      return actions[n].n, n
+    end
+  end
+  for n = 1, table.getn(actions) do
+    if actions[n].n == GM.last then return actions[n].n, n end
+  end
+  return nil
+end
+
+-- The client's submenu stays the click path under its own panel.
+function GM.Submenu(actions)
   local list = GM.U.G("DropDownList2")
-  if not list or not GM.Shown(list) then return end
-  pcall(function()
-    list:ClearAllPoints()
-    list:SetPoint("TOPRIGHT", GM.panel, "TOPLEFT", -8, 0)
-  end)
+  if not list or not GM.Shown(list) then
+    GM.subTicks = {}
+    if GM.subShown then
+      GM.subShown = nil
+      GM.subPanel:Hide()
+      GM.GiveBack(2)
+    end
+    return false
+  end
+  local parent, index = GM.Parent(actions)
+  if parent then GM.last = parent end
+  local sub = GM.SubActions()
+  local sign = tostring(parent)
+  local n
+  for n = 1, table.getn(sub) do
+    sign = sign .. "|" .. sub[n].n .. sub[n].text .. tostring(sub[n].enabled)
+      .. tostring(sub[n].checked)
+  end
+  if not GM.subShown or sign ~= GM.subSign then
+    GM.subSign = sign
+    GM.FillSub(sub, index or 1)
+  end
+  GM.subShown = true
+  GM.subPanel:Show()
+  return true
 end
 
 -- Driver ----------------------------------------------------------------------
@@ -522,7 +668,8 @@ function GM.Sync()
     GM.Close()
     return
   end
-  local actions = GM.Actions()
+  local actions = GM.skip and GM.actions or GM.Actions()
+  GM.actions = actions
   local sign = tostring(GM.unit) .. tostring(GM.Api("UnitName", GM.unit))
   local n
   for n = 1, table.getn(actions) do
@@ -541,9 +688,52 @@ function GM.Sync()
     GM.footAt = legend and legend.entries or true
     GM.Footer(GM.footY)
   end
+  local row = GM.Selected()
+  if row then GM.last = row end
+  GM.Start(actions)
+  GM.Submenu(actions)
   GM.Paint()
   GM.Cover(true)
-  GM.Submenu()
+end
+
+-- The cursor lands on the first row that is enabled, opens no submenu and
+-- destroys nothing (user request 2026-12-05, after a blind A A confirmed
+-- "Reset all instances"). The client's cursor skips hidden buttons and
+-- SetGamepadCursorFrame does not pick a row, so the rows above that one are
+-- hidden until the cursor has landed.
+function GM.Start(actions)
+  if GM.started then return end
+  if GM.skip then
+    GM.skip = GM.skip + 1
+    if GM.node or GM.skip > 20 then GM.Unhide() end
+    return
+  end
+  local pick
+  local n
+  for n = 1, table.getn(actions) do
+    local row = actions[n]
+    if not pick and row.enabled and not row.arrow and not GM.risky[row.value] then
+      pick = n
+    end
+  end
+  if GM.node or not pick or pick == 1 then
+    GM.started = true
+    return
+  end
+  GM.hidden = {}
+  for n = 1, pick - 1 do
+    GM.Get(GM.Button(actions[n].n), "Hide")
+    table.insert(GM.hidden, actions[n].n)
+  end
+  GM.skip = 0
+end
+
+function GM.Unhide()
+  local n
+  for n = 1, table.getn(GM.hidden or {}) do
+    GM.Get(GM.Button(GM.hidden[n]), "Show")
+  end
+  GM.hidden, GM.skip, GM.started = nil, nil, true
 end
 
 function GM.Open(unit)
@@ -551,26 +741,61 @@ function GM.Open(unit)
   local qa = GM.M.quickActions
   GM.k = qa.ScreenHeight() / GM.screen
   GM.unit = unit
-  GM.sign, GM.footAt = nil, nil
+  GM.sign, GM.footAt, GM.started, GM.last = nil, nil, nil, nil
+  GM.skip, GM.hidden, GM.node = nil, nil, nil
+  GM.subShown, GM.subSign = nil, nil
   GM.open = true
   GM.Sync()
   if not GM.open then return end
   GM.dim:Show()
   GM.panel:Show()
+  GM.Rebind()
 end
 
 function GM.Close()
   if not GM.open then return end
   GM.open = nil
+  if GM.hidden then GM.Unhide() end
   GM.dim:Hide()
   GM.panel:Hide()
   GM.Cover(false)
-  GM.GiveBack()
+  GM.subShown = nil
+  GM.subPanel:Hide()
+  GM.GiveBack(1)
+  GM.GiveBack(2)
+  GM.Rebind()
+end
+
+-- The pad bar's bindings follow the menu at once (ctx.menu), not at the next
+-- refresh: while it is open no button reaches the action bar.
+function GM.Rebind()
+  local bar = GM.M.gamepadBar
+  if bar and bar.Turn then bar.Turn(true) end
+end
+
+-- Called by gamepadbar.lua for each button while the menu is open; true when
+-- the press is the menu's (all but Start). Every bar binding is off then
+-- (ctx.menu, as the Quick Menu): the client's pad cursor moves and presses the
+-- rows itself, A no longer jumps, the D-pad fires no slot. B closes the menu.
+function GM.Handle(id, down)
+  if id == "START" or not GM.open then return false end
+  if down and id == "B" then GM.CloseNative() end
+  return true
 end
 
 -- After any dropdown toggle; level 2 and up are submenus of the open one.
 function GM.Toggled(level, value, owner)
-  if level and level ~= 1 then return end
+  if level and level ~= 1 then
+    if level == 2 and GM.open then
+      GM.subTicks = {}
+      GM.HideTicks()
+      -- Placed now, in the call that opens it: left to the next tick, the
+      -- client's list showed at its own place (right) for a moment first.
+      local ok, why = pcall(GM.Sync)
+      if not ok then GM.U.Debug("gamepad menu: " .. tostring(why)) end
+    end
+    return
+  end
   local name = type(owner) == "string" and owner or GM.Get(owner, "GetName")
   local unit = name and GM.owners[name]
   local bar = GM.M.gamepadBar
@@ -581,13 +806,17 @@ function GM.Toggled(level, value, owner)
   end
 end
 
--- The global `name` answers `answer` for this menu. The client passes the
--- window's name, not the frame (emulator trace 2026-12-05).
+-- The global `name` answers `answer` for this menu and its submenu, so a
+-- submenu's ticked row (Uncommon) does not pull the cursor in, as the others
+-- do not. The client passes the window's name, not the frame (emulator trace
+-- 2026-12-05).
 function GM.Mute(name, answer)
   local original = GM.U.G(name)
   if type(original) ~= "function" then return end
   GM.U.SetG(name, function(window, ...)
-    if GM.open and window == "DropDownList1" then return answer end
+    if GM.open and (window == "DropDownList1" or window == "DropDownList2") then
+      return answer
+    end
     return original(window, ...)
   end)
 end

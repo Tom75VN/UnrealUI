@@ -87,7 +87,8 @@ end
 -- It is the default only: a place the player set in edit mode (stored apart
 -- from desktop ones, core/config.lua PositionKey) wins, and core/mover.lua
 -- then applies it.
-uf.PLACED = { player = true, target = true, pet = true, party = true }
+uf.PLACED = { player = true, target = true, pet = true, party = true,
+  focus = true }
 
 -- Centre to centre of player and target under the client's own art (Classic
 -- WoW): the mobile client's frames are 348 wide, not the stock 232, around a
@@ -148,6 +149,10 @@ function UnrealUI.ApplyMobileUnitFramePosition(frame)
   if id == "target" then
     relative = get and get("player")
     relativePoint, x, y = "TOPRIGHT", 24, 0
+  elseif id == "focus" then
+    -- Under the target and its target-of-target (user request 2026-12-06).
+    relative = get and get("target")
+    relativePoint, x, y = "BOTTOMLEFT", 0, -48
   elseif id == "pet" then
     relative = get and get("player")
     relativePoint, x, y = "BOTTOMLEFT", 0, -16

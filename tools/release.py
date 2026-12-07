@@ -146,16 +146,7 @@ def project_versions():
 
 # Temporary code that must be gone before a version ships: (from version,
 # file, text in it or None for "file exists", what to do).
-RETIRED = (
-    ("0.15.0", "core/gamepadnotice.lua", None,
-     "delete the gamepad 'coming soon' notice (.claude/reference/gamepad.md section 13)"),
-    ("0.15.0", "unrealUI.toc", "gamepadnotice.lua",
-     "remove core\\gamepadnotice.lua from the .toc"),
-    ("0.15.0", "locales/enUS.lua", "GAMEPAD_NOTICE", "remove the GAMEPAD_NOTICE strings"),
-    ("0.15.0", "locales/frFR.lua", "GAMEPAD_NOTICE", "remove the GAMEPAD_NOTICE strings"),
-    ("0.15.0", "locales/ruRU.lua", "GAMEPAD_NOTICE", "remove the GAMEPAD_NOTICE strings"),
-    ("0.15.0", "locales/zhCN.lua", "GAMEPAD_NOTICE", "remove the GAMEPAD_NOTICE strings"),
-)
+RETIRED = ()
 
 
 def _version_key(version):

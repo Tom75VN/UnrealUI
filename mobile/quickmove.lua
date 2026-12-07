@@ -29,11 +29,6 @@ mv.touchGap = 0.2     -- a move after this pause is a new touch
 mv.maxJump = 120      -- and so is a longer jump, UIParent units
 mv.tapGrace = 0.35    -- a click this soon after a move or the start is not a tap
 mv.hooked, mv.own = {}, {}
--- Jump and target (hudarc.lua) are the client's own buttons: tapped far more
--- than a menu icon, so they need a longer hold (user request 2026-12-06), and
--- like a slot they run the client's click, so they are disabled while moving.
-mv.nativeHold = 1.0
-mv.native, mv.holdFor = {}, {}
 
 local function Global(name)
   if getglobal then return getglobal(name) end
@@ -95,6 +90,16 @@ function mv.Forget(i)
   Saved()[i] = nil
 end
 
+-- Hands a saved place over, in UIParent units from the bottom-left corner, and
+-- forgets it (hudarc.lua: jump and target now move in Edit Mode).
+function mv.Take(i)
+  local at = Saved()[i]
+  Saved()[i] = nil
+  if type(at) ~= "table" or not tonumber(at.x) or not tonumber(at.y) then return nil end
+  local w, h = Screen()
+  return at.x * w, at.y * h
+end
+
 function mv.Build()
   if mv.frame then return end
   local frame = CreateFrame("Button", nil, UIParent)
@@ -119,10 +124,27 @@ function mv.Build()
   bar:SetHeight(38)
 end
 
+-- "Lock HUD buttons" (settingsdata.lua): holding moves nothing.
+function mv.Locked()
+  return type(UnrealUIMobileDB) == "table" and UnrealUIMobileDB.hudLock == true
+end
+
+-- Read by unrealQuest for its quest tracker's own hold-to-move.
+if UnrealUI then UnrealUI.IsMobileHudLocked = mv.Locked end
+
+function mv.SetLocked(value)
+  if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
+  UnrealUIMobileDB.hudLock = value and true or nil
+  if value then
+    mv.press = nil
+    mv.Finish()
+  end
+end
+
 -- `i` is a slot number, or a Game Menu key with its own `button` (quickhud.lua).
 function mv.Begin(i, button)
   button = button or Global("QuickActionsButton" .. i)
-  if not button or mv.index then return end
+  if not button or mv.index or mv.Locked() then return end
   if type(InCombatLockdown) == "function" then
     local ok, locked = pcall(InCombatLockdown)
     if ok and locked and locked ~= 0 then return end
@@ -236,10 +258,13 @@ end
 -- Addon windows lie over the HUD icons, and the press is read from the cursor:
 -- a tap on a window must not read as a hold on the icon under it. The Quick
 -- Menu's did (emulator 2026-12-02: it closed and the icon started to move).
+-- Edit Mode's toolbar and panel count only where the finger is on them.
 function mv.Covered()
   local function Shown(frame)
     return frame and frame:IsShown() and true or false
   end
+  local editor = UnrealUI and UnrealUI.MobileEditor
+  if editor and editor.CoversCursor and editor.CoversCursor() then return true end
   local bags, picker = M.bags, qa.picker
   return Shown(qa.drawer) or Shown(picker and picker.frame)
     or Shown(bags and bags.frame) or Shown(Global("UnrealUIMobileProfessions"))
@@ -248,7 +273,7 @@ end
 -- A press on an icon; mv.Watch starts the move once it is held there.
 function mv.Press(i, button)
   Log("press", { key = tostring(i), at = GetTime(), busy = mv.index and true or nil })
-  if qa.running or mv.index then return end
+  if qa.running or mv.index or mv.Locked() then return end
   mv.held = nil
   mv.press = { i = i, button = button, at = GetTime() }
 end
@@ -297,7 +322,7 @@ function mv.Watch()
     mv.press = nil
     return
   end
-  if now - press.at < (mv.holdFor[press.i] or mv.hold) then return end
+  if now - press.at < mv.hold then return end
   Log("hold", { key = tostring(press.i) })
   mv.StartHold(press.i, press.button)
 end
@@ -308,7 +333,7 @@ function mv.StartHold(i, button)
   if mv.index ~= i then return end
   mv.held = i
   -- A slot runs the client's own click; disabled, the release runs nothing.
-  if (not mv.own[i] or mv.native[i]) and button.IsEnabled and button:IsEnabled() then
+  if not mv.own[i] and button.IsEnabled and button:IsEnabled() then
     pcall(button.Disable, button)
     mv.disabled = button
   end
@@ -316,11 +341,13 @@ end
 
 -- The client's own long press on a slot on the HUD opens its slot menu
 -- (quickpicker.lua): holding moves instead (user choice 2026-12-01); the slot
--- is edited from the Quick Menu. True when it was taken.
+-- is edited from the Quick Menu. True when it was taken. Locked, it is taken
+-- and does nothing: no move and no slot menu.
 function mv.TakeHold(i)
   if mv.index == i then return true end
   local button = Global("QuickActionsButton" .. i)
   if not button or not button:IsVisible() then return false end
+  if mv.Locked() then return true end
   mv.StartHold(i, button)
   return mv.index == i
 end
@@ -340,17 +367,4 @@ function mv.Attach(i, button, own)
     pcall(button.HookScript, button, "OnMouseUp", function() mv.Release(i) end)
   end
   mv.Apply(i, button)
-end
-
--- From hudarc.lua, once per client button (jump, target). The press is read
--- from the cursor as for `own` buttons; a tap's click ends it, a hold gets no
--- click. The place is put back by hudarc.lua after each layout.
-function mv.AttachNative(key, button)
-  if mv.native[key] then return end
-  mv.native[key] = true
-  mv.holdFor[key] = mv.nativeHold
-  mv.own[key] = button
-  if type(button.HookScript) == "function" then
-    pcall(button.HookScript, button, "OnClick", function() mv.Release(key) end)
-  end
 end

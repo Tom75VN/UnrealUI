@@ -111,7 +111,8 @@ end
 -- frames keep their percentage readout -- the same degradation this path had
 -- for every non-enUS client before the two localized files existed.
 function V.NameTable()
-  local names = U.unitNames
+  -- On mobile the name files load into UnrealUIMobile (core/init.lua).
+  local names = U.unitNames or (UnrealUIMobile and UnrealUIMobile.unitNames)
   if type(names) ~= "table" then return nil end
   return names
 end
@@ -433,7 +434,8 @@ function U.UnitVitalsReport()
     enabled = V.Enabled(),
     data = V.Data() ~= nil,
     names = V.NameTable() ~= nil,
-    namesLocale = U.unitNamesLocale,
+    namesLocale = U.unitNamesLocale or
+                  (UnrealUIMobile and UnrealUIMobile.unitNamesLocale),
     indexed = V.indexDone and V.index ~= nil,
     cached = V.cacheCount,
     trackKey = V.track.key,

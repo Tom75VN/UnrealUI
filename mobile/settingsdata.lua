@@ -184,6 +184,15 @@ function SD.InterfaceItems()
     end,
   })
   table.insert(items, { kind = "section", text = SD.L("SET_HUD") })
+  local mover = SD.M.quickActions and SD.M.quickActions.mover
+  if mover then
+    table.insert(items, {
+      kind = "toggle", key = "hudLock",
+      title = SD.L("SET_HUD_LOCK"), desc = SD.L("SET_HUD_LOCK_HINT"),
+      get = function() return mover.Locked() end,
+      set = function(value) mover.SetLocked(value) end,
+    })
+  end
   -- The same saved value as the desktop checkbox (modules/settings.lua).
   -- Width and height are on the bar's own Edit Mode panel (modules/swingbar.lua).
   table.insert(items, {
@@ -203,6 +212,14 @@ function SD.InterfaceItems()
     get = function() return SD.M.pageButtons.TapMode() end,
     set = function(value) SD.M.pageButtons.SetTapMode(value) end,
   })
+  if SD.M.chat and SD.M.chat.FullEnabled then
+    table.insert(items, {
+      kind = "toggle", key = "chatFullScreen",
+      title = SD.L("SET_CHAT_FULL"), desc = SD.L("SET_CHAT_FULL_HINT"),
+      get = function() return SD.M.chat.FullEnabled() end,
+      set = function(value) SD.M.chat.SetFullEnabled(value) end,
+    })
+  end
   if SD.M.gamepadBar then
     table.insert(items, {
       kind = "toggle", key = "gamepadBar",

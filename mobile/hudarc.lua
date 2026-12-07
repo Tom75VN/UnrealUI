@@ -58,8 +58,32 @@ arc.native = {
   JumpButton = { 128, -67 },
 }
 arc.nativeSize = { NearestTargetButton = arc.mediumSize }
--- Holding one moves it (quickmove.lua); the place is saved under this key.
-arc.moveKey = "hud:"
+-- Each rests on an anchor of its own, moved in Edit Mode (user request
+-- 2026-12-07; before, holding the button moved it).
+arc.anchorSpec = {
+  NearestTargetButton = { id = "mobiletarget", label = "HUD_TARGET",
+    frame = "UnrealUIMobileTargetAnchor" },
+  JumpButton = { id = "mobilejump", label = "HUD_JUMP",
+    frame = "UnrealUIMobileJumpAnchor" },
+}
+arc.anchors = {}
+-- Edit Mode's scale per button, and the unscaled size of one without a
+-- nativeSize, read before the first rescale.
+arc.factor, arc.baseSize = {}, {}
+-- Places saved by the old hold (quickmove.lua), taken over once.
+arc.oldKey = "hud:"
+-- The spell fan (1-10) rests on one anchor, the big button's centre, moved and
+-- scaled in Edit Mode (user request 2026-12-07). Measured on MuMu: UIParent
+-- offsets and the arc's button offsets are drawn in the same units.
+arc.groupFactor = 1
+-- Free mode, a toggle in that anchor's panel (user request 2026-12-07): each
+-- spell slot (1-10) rests on an anchor of its own, moved and sized alone (by
+-- size, not scale: the fan has three sizes; user request 2026-12-07).
+-- Edit Mode's magnet and red alignment guides (core/mover.lua) line them up.
+-- Turned on, a slot never placed starts where the fan has it. Bar layout
+-- (hudbar.lua) puts them on action bar 1 instead, with bars 2-5 beside it.
+arc.slots, arc.slotFactor = {}, {}
+arc.slotId = "mobilespell"  -- .. slot
 
 -- Soft dark crescent behind both rings of spells (user choice 2026-12-01).
 -- Drawn by tools/make_mobile_hud_arc.py, which prints the size and centre
@@ -119,8 +143,9 @@ function arc.Replaced()
 end
 
 -- Scale so the button is `size` UIParent units wide (nil keeps its scale),
--- then centre it at (x, y) UIParent units from the screen's bottom-right corner.
-local function Place(button, size, x, y, uiEff, keepPoint)
+-- then centre it at (x, y) UIParent units from the screen's bottom-right
+-- corner, or from the centre of `anchor`.
+local function Place(button, size, x, y, uiEff, keepPoint, anchor)
   -- Moved, not hidden: the client's ActionButtonDown / Up still reach them.
   if arc.Replaced() then x = x + arc.away end
   local width = Num(button, "GetWidth")
@@ -138,16 +163,380 @@ local function Place(button, size, x, y, uiEff, keepPoint)
   if keepPoint then return end
   local r = eff / uiEff
   local ox, oy = x / r, y / r
+  local target = anchor or UIParent
+  local corner = anchor and "CENTER" or "BOTTOMRIGHT"
   local okN, n = Call(button, "GetNumPoints")
   if okN and n == 1 then
     local ok, point, rel, relPoint, px, py = Call(button, "GetPoint", 1)
-    if ok and point == "CENTER" and rel == UIParent and relPoint == "BOTTOMRIGHT"
+    -- GetPoint may hand the relative frame back by name.
+    if anchor and type(rel) == "string" then
+      local _, own = Call(anchor, "GetName")
+      if rel == own then rel = anchor end
+    end
+    if ok and point == "CENTER" and rel == target and relPoint == corner
       and Near(px, ox) and Near(py, oy) then
       return
     end
   end
   Call(button, "ClearAllPoints")
-  Call(button, "SetPoint", "CENTER", UIParent, "BOTTOMRIGHT", ox, oy)
+  Call(button, "SetPoint", "CENTER", target, corner, ox, oy)
+end
+
+-- Width of HUD position `i`, UIParent units at 100%.
+function arc.Size(i)
+  if i == 1 then return arc.bigSize end
+  return arc.medium[i] and arc.mediumSize or arc.smallSize
+end
+
+-- The fan beyond the anchor (the big button's square): left, right, bottom,
+-- top, for Edit Mode's handle.
+function arc.GroupOutline()
+  local half = arc.bigSize / 2
+  local left, right, bottom, top = -half, half, -half, half
+  local i, off
+  for i, off in pairs(arc.offsets) do
+    local size = arc.Size(i) / 2
+    left = math.min(left, off[1] - size)
+    right = math.max(right, off[1] + size)
+    bottom = math.min(bottom, off[2] - size)
+    top = math.max(top, off[2] + size)
+  end
+  return -left - half, right - half, -bottom - half, top - half
+end
+
+-- Created and registered once the profile is loaded; nil before.
+function arc.Group()
+  if arc.group then return arc.group end
+  local U = UnrealUI
+  if not U or not U.db or type(U.RegisterMover) ~= "function" then return nil end
+  local anchor = CreateFrame("Frame", "UnrealUIMobileSpellsAnchor", UIParent)
+  anchor:SetWidth(arc.bigSize)
+  anchor:SetHeight(arc.bigSize)
+  anchor:SetPoint("CENTER", UIParent, "BOTTOMRIGHT", arc.bigX, arc.bigY)
+  arc.group = anchor
+  U.RegisterMover("mobilespells", anchor, {
+    label = M.L("HUD_SPELLS"),
+    default = { point = "CENTER", relativePoint = "BOTTOMRIGHT",
+      x = arc.bigX, y = arc.bigY },
+    visible = function() return not arc.Replaced() and not arc.Free() end,
+    inputStrata = "HIGH",
+    scalable = true,
+    onScale = function(factor)
+      arc.groupFactor = factor
+      arc.Apply()
+    end,
+    outline = arc.GroupOutline,
+    resettable = true,
+  })
+  arc.RegisterPanel("mobilespells")
+  arc.Slots()
+  if M.hudBar then M.hudBar.Register() end
+  return anchor
+end
+
+-- Free mode ----------------------------------------------------------------------
+
+-- The spell buttons' settings (free, pages, extras: hudpins.lua); nil before
+-- the profile is loaded.
+function arc.Config()
+  local U = UnrealUI
+  if not U or not U.db or type(U.ModuleConfig) ~= "function" then return nil end
+  return U.ModuleConfig("mobileSpells")
+end
+
+function arc.Free()
+  local config = arc.Config()
+  return config and config.free and true or false
+end
+
+function arc.SetFree(on)
+  local config = arc.Config()
+  if not config then return end
+  config.free = on and true or false
+  -- Desktop bar style (hudbar.lua) goes off with free mode: turning free mode
+  -- back on starts from round buttons (user request 2026-12-07).
+  if not on then config.barModern = false end
+  if on then pcall(arc.SeedSlots) end
+  arc.Settle()
+  if M.hudBar then M.hudBar.Changed() else arc.Apply() end
+  arc.StickOutline()
+  arc.FocusBar()
+end
+
+-- Bar layout (hudbar.lua): free mode's spell buttons on action bars 1-5, as
+-- on desktop.
+function arc.Bar()
+  local config = arc.Config()
+  return arc.Free() and config.bar == true
+end
+
+function arc.SetBar(on)
+  local config = arc.Config()
+  if not config then return end
+  -- Turned off from a bar's panel, whose anchor goes with it: the panel moves
+  -- to a spell slot's instead of closing (user request 2026-12-07).
+  local editor = UnrealUI and UnrealUI.MobileEditor
+  local current = editor and editor.Selected and editor.Selected()
+  config.bar = on and true or false
+  if not on then config.barModern = false end   -- as with free mode
+  arc.Settle()
+  if M.hudBar then M.hudBar.Changed() else arc.Apply() end
+  arc.FocusBar()
+  if not on and type(current) == "string" and string.find(current, "^mobilespellbar") then
+    pcall(arc.Reselect)
+  end
+end
+
+-- In Edit Mode a bar's anchor is selected as they appear: the panel the
+-- choice was made in belongs to an anchor that has just gone.
+function arc.FocusBar()
+  if arc.Bar() and M.hudBar then M.hudBar.Focus() end
+end
+
+-- The stick's handle covers the page buttons only while they are shown
+-- (movestick.lua stick.Outline).
+function arc.StickOutline()
+  local U = UnrealUI
+  if U and type(U.RefreshMoverOutline) == "function" then
+    pcall(U.RefreshMoverOutline, "mobilestick")
+  end
+end
+
+-- "Page buttons" (on): free mode only. Off, the page buttons beside the stick
+-- go away (pagebuttons.lua), so a placed button keeps its spell.
+function arc.PagesOff()
+  local config = arc.Config()
+  return arc.Free() and config.pages == false
+end
+
+function arc.SetPages(on)
+  local config = arc.Config()
+  if not config then return end
+  config.pages = on and true or false
+  -- A page held when they go is let go of.
+  local pages = M.pageButtons
+  if not on and arc.Page() > 1 and pages and pages.Select then pcall(pages.Select, 1) end
+  arc.StickOutline()
+end
+
+-- One anchor per slot, shown in Edit Mode only in free mode.
+function arc.Slots()
+  local U = UnrealUI
+  local i
+  for i = 1, arc.last do
+    if not arc.slots[i] then
+      local index = i
+      local off = i == 1 and { 0, 0 } or arc.offsets[i]
+      local x, y = arc.bigX + off[1], arc.bigY + off[2]
+      local slot = CreateFrame("Frame", "UnrealUIMobileSpellAnchor" .. i, UIParent)
+      slot:SetWidth(arc.Size(i))
+      slot:SetHeight(arc.Size(i))
+      slot:SetPoint("CENTER", UIParent, "BOTTOMRIGHT", x, y)
+      arc.slots[i] = slot
+      U.RegisterMover(arc.slotId .. i, slot, {
+        label = string.format(M.L("HUD_SPELL_SLOT"), i),
+        default = { point = "CENTER", relativePoint = "BOTTOMRIGHT", x = x, y = y },
+        visible = function() return arc.Free() and not arc.Bar() and not arc.Replaced() end,
+        inputStrata = "HIGH",
+        scalable = true,
+        sizeBase = arc.Size(i),
+        onScale = function(factor)
+          arc.slotFactor[index] = factor
+          arc.Apply()
+        end,
+        resettable = true,
+        -- Reset position also puts the slot back to its fan size.
+        resetScale = true,
+        -- Lines up with the other HUD buttons (mover.lua; Magnet off: guides only).
+        alignGroup = "mobilehud",
+      })
+      arc.RegisterPanel(arc.slotId .. i)
+    end
+  end
+end
+
+-- A slot with no place of its own starts where the fan draws it, at the
+-- fan's scale. Bounds are UIParent units from the bottom-left (U.MoverBounds),
+-- outline included; a slot's offsets are in its own, scaled units.
+function arc.SeedSlots()
+  local U = UnrealUI
+  local group = arc.group
+  local uiEff = Num(UIParent, "GetEffectiveScale")
+  local groupEff = group and Num(group, "GetEffectiveScale")
+  local left, _, bottom = U.MoverBounds("mobilespells")
+  if not uiEff or not groupEff or not left then return end
+  local gf = groupEff / uiEff
+  local padLeft, _, padBottom = arc.GroupOutline()
+  local half = arc.bigSize / 2
+  local cx = left + (padLeft + half) * gf
+  local cy = bottom + (padBottom + half) * gf
+  local percent = U.GetMoverScale("mobilespells")
+  local i
+  for i = 1, arc.last do
+    local id, slot = arc.slotId .. i, arc.slots[i]
+    local off = i == 1 and { 0, 0 } or arc.offsets[i]
+    if slot and off and not U.GetPosition(id) then
+      U.SetMoverScale(id, percent)
+      local s = (Num(slot, "GetEffectiveScale") or uiEff) / uiEff
+      U.SavePosition(id, "CENTER", "BOTTOMLEFT",
+        (cx + off[1] * gf) / s, (cy + off[2] * gf) / s)
+      U.ReapplyMoverPosition(slot)
+    end
+  end
+end
+
+-- The fan's panel: Free mode, Page buttons and Bar layout (free mode only), Add button
+-- (hudpins.lua). A slot's adds Choose spell first. Buttons exist in the
+-- mobile Edit Mode only (editmode.lua records them).
+function arc.BuildPanel(frame, contentTop, slotPanel)
+  local U = UnrealUI
+  local widgets, pad = {}, U.MoverPanelPad()
+  local button = type(U.CreateMoverPanelButton) == "function" and U.CreateMoverPanelButton
+  -- Choose spell and Add button share the first line (editmode.lua `beside`).
+  if slotPanel and button then
+    table.insert(widgets, button(frame, {
+      text = M.L("HUD_CHOOSE_SPELL"),
+      onClick = arc.ChooseSpell,
+    }))
+  end
+  if button then
+    table.insert(widgets, button(frame, {
+      text = M.L("HUD_ADD_BUTTON"),
+      beside = true,
+      onClick = function() if M.hudPins then M.hudPins.Add() end end,
+    }))
+  end
+  local prefix = slotPanel and "UnrealUIMobileSpell" or "UnrealUIMobileSpells"
+  local check = U.CreateCheckbox(frame, {
+    name = prefix .. "FreeMode",
+    text = M.L("HUD_FREE_MODE"),
+    hint = M.L("HUD_FREE_MODE_HINT"), card = true,
+    value = arc.Free(),
+    onChange = function(value)
+      arc.SetFree(value)
+      arc.Reselect()
+    end,
+  })
+  check.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop)
+  table.insert(widgets, check)
+  -- Same order as the bars' panels (hudbar.lua).
+  local bar = U.CreateCheckbox(frame, {
+    name = prefix .. "BarLayout",
+    text = M.L("HUD_BAR_LAYOUT"),
+    hint = M.L("HUD_BAR_LAYOUT_HINT"), card = true,
+    value = arc.Bar(),
+    onChange = function(value) arc.SetBar(value) end,
+  })
+  bar.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop - 24)
+  table.insert(widgets, bar)
+  local pages = U.CreateCheckbox(frame, {
+    name = prefix .. "Pages",
+    text = M.L("HUD_PAGE_BUTTONS"),
+    hint = M.L("HUD_PAGE_BUTTONS_HINT"), card = true,
+    value = not arc.PagesOff(),
+    onChange = function(value) arc.SetPages(value) end,
+  })
+  pages.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop - 48)
+  table.insert(widgets, pages)
+  -- Last: the editor adds Size / Scale and Reset position under it.
+  local heading = U.CreateSettingsLabel(frame, {})
+  if heading then
+    heading:SetText(M.L(slotPanel and "HUD_BUTTON_SETTINGS" or "HUD_FAN_SETTINGS"))
+    table.insert(widgets, heading)
+  end
+  return widgets, function(id)
+    check.SetValue(arc.Free())
+    pages.SetValue(not arc.PagesOff())
+    pages.SetEnabled(arc.Free())
+    bar.SetValue(arc.Bar())
+    bar.SetEnabled(arc.Free())
+    -- The slot the panel is open for.
+    if slotPanel and type(id) == "string" then
+      arc.panelSlot = tonumber(string.sub(id, string.len(arc.slotId) + 1))
+    end
+  end
+end
+
+-- Free mode swaps the anchors, which would close the panel it was toggled in
+-- (user request 2026-12-07): the other mode's anchor is selected instead, the
+-- last slot edited or the big one, or the fan's.
+function arc.Reselect()
+  local U = UnrealUI
+  if type(U.SelectMover) ~= "function" then return end
+  U.SelectMover(arc.Free() and arc.slotId .. (arc.panelSlot or 1) or "mobilespells")
+end
+
+-- Edit Mode's anchors and toolbar would sit over the book and take its taps:
+-- Edit Mode closes, and the book's Assign or close opens it again with the
+-- mover selected (spellbook.lua SB:Pick).
+function arc.Pick(spec)
+  local book, U = M.spellbook, UnrealUI
+  if not book or type(book.Pick) ~= "function" then return end
+  if U.IsUnlocked and U.IsUnlocked() then U.LockUI() end
+  book:Pick(spec)
+end
+
+function arc.ChooseSpell()
+  local slot = arc.panelSlot
+  if slot then arc.Pick({ slot = slot, mover = arc.slotId .. slot }) end
+end
+
+function arc.RegisterPanel(id)
+  local U = UnrealUI
+  if type(U.RegisterMoverPanel) ~= "function" then return end
+  local slotPanel = id ~= "mobilespells"
+  local key = slotPanel and "slotPanel" or "panel"
+  arc[key] = arc[key] or {
+    name = slotPanel and "UnrealUIMobileSpellMoverSettings" or "UnrealUIMobileSpellsMoverSettings",
+    width = 220 + U.MoverPanelPad() * 2,
+    height = 70,
+    build = function(frame, contentTop) return arc.BuildPanel(frame, contentTop, slotPanel) end,
+    title = function() return M.L("HUD_SPELLS") end,
+  }
+  U.RegisterMoverPanel(id, arc[key])
+end
+
+-- For hudpins.lua: `button` `size` UIParent units wide (a fan size times
+-- Edit Mode's scale), centred on `anchor`, through the same conversion as
+-- the fan's buttons so both are drawn alike.
+-- x, y: from the anchor's centre (hudbar.lua), UIParent units.
+function arc.PlaceOn(button, size, anchor, x, y)
+  local uiEff = Num(UIParent, "GetEffectiveScale")
+  if button and anchor and uiEff then
+    Place(button, size, x or 0, y or 0, uiEff, false, anchor)
+  end
+end
+
+-- The anchor takes the button's layer, so Edit Mode's handle covers it.
+function arc.Layer(anchor, button)
+  local _, strata = Call(button, "GetFrameStrata")
+  local _, own = Call(anchor, "GetFrameStrata")
+  if strata and own ~= strata then Call(anchor, "SetFrameStrata", strata) end
+  local _, level = Call(button, "GetFrameLevel")
+  local _, ownLevel = Call(anchor, "GetFrameLevel")
+  if tonumber(level) and ownLevel ~= level then Call(anchor, "SetFrameLevel", level) end
+end
+
+local function PlaceInGroup(button, i, uiEff)
+  local off = i == 1 and { 0, 0 } or arc.offsets[i]
+  if not button or not off then return end
+  if M.hudBar and arc.Bar() then
+    M.hudBar.Place(button, 1, i)
+    return
+  end
+  local slot = arc.slots[i]
+  if slot and arc.Free() then
+    arc.Layer(slot, button)
+    Place(button, arc.Size(i) * (arc.slotFactor[i] or 1), 0, 0, uiEff, false, slot)
+    return
+  end
+  local anchor = arc.group
+  if anchor then
+    local f = arc.groupFactor
+    Place(button, arc.Size(i) * f, off[1] * f, off[2] * f, uiEff, false, anchor)
+  else
+    Place(button, arc.Size(i), arc.bigX + off[1], arc.bigY + off[2], uiEff)
+  end
 end
 
 -- Our own frame (not protected): a sibling of ActionButton1 with its scale,
@@ -201,8 +590,9 @@ function arc.Art(big)
     if curLevel ~= level then Call(art, "SetFrameLevel", level) end
   end
 
+  -- The crescent is the fan's: free mode leaves it out.
   local _, visible = Call(big, "IsVisible")
-  if visible and not arc.Replaced() then
+  if visible and not arc.Replaced() and not arc.Free() then
     if not art:IsShown() then art:Show() end
   elseif art:IsShown() then
     art:Hide()
@@ -271,53 +661,140 @@ function arc.Lift()
   end
 end
 
+-- Registered once the profile is loaded.
+function arc.Register(name, anchor, x, y)
+  local spec = arc.anchorSpec[name]
+  local U = UnrealUI
+  if spec.registered or not U or not U.db or type(U.RegisterMover) ~= "function" then
+    return
+  end
+  spec.registered = true
+  local mv = M.quickActions and M.quickActions.mover
+  if mv and mv.Take then
+    local oldX, oldY = mv.Take(arc.oldKey .. name)
+    if oldX then U.SavePosition(spec.id, "CENTER", "BOTTOMLEFT", oldX, oldY) end
+  end
+  U.RegisterMover(spec.id, anchor, {
+    label = M.L(spec.label),
+    default = { point = "CENTER", relativePoint = "BOTTOMRIGHT", x = x, y = y },
+    visible = function() return not arc.Replaced() end,
+    -- Above the client's HUD, under the editor's panels (FULLSCREEN_DIALOG).
+    inputStrata = "HIGH",
+    scalable = true,
+    onScale = function(factor) arc.Rescale(name, factor) end,
+    resettable = true,
+    alignGroup = "mobilehud",
+  })
+end
+
+-- The mover scales the anchor; the button is not its child, so it follows here.
+function arc.Rescale(name, factor)
+  arc.factor[name] = factor
+  local button, uiEff = Global(name), Num(UIParent, "GetEffectiveScale")
+  if not button or not uiEff or Locked() then return end
+  local was = arc.busy
+  arc.busy = true
+  pcall(arc.PlaceNative, name, button, uiEff)
+  arc.busy = was
+end
+
+function arc.NativeSize(name, button, uiEff)
+  local size = arc.nativeSize[name] or arc.baseSize[name]
+  if not size then
+    local width, eff = Num(button, "GetWidth"), Num(button, "GetEffectiveScale")
+    if not width or not eff then return nil end
+    size = width * eff / uiEff
+    arc.baseSize[name] = size
+  end
+  return size * (arc.factor[name] or 1)
+end
+
+-- The anchor takes the button's size and layer, so Edit Mode's handle covers it.
+function arc.Anchor(name, button, uiEff)
+  local off = arc.native[name]
+  local x, y = arc.bigX + off[1], arc.bigY + off[2]
+  local anchor = arc.anchors[name]
+  if not anchor then
+    anchor = CreateFrame("Frame", arc.anchorSpec[name].frame, UIParent)
+    anchor:SetPoint("CENTER", UIParent, "BOTTOMRIGHT", x, y)
+    arc.anchors[name] = anchor
+  end
+  local width, eff = Num(button, "GetWidth"), Num(button, "GetEffectiveScale")
+  local anchorEff = Num(anchor, "GetEffectiveScale")
+  if width and eff and anchorEff then
+    -- In the anchor's own units: Edit Mode's scale is on it too.
+    local size = width * eff / anchorEff
+    if not Near(Num(anchor, "GetWidth"), size) then
+      anchor:SetWidth(size)
+      anchor:SetHeight(size)
+    end
+  end
+  arc.Layer(anchor, button)
+  arc.Register(name, anchor, x, y)
+  return anchor
+end
+
+-- GetPoint may hand the relative frame back by name.
+function arc.Bound(button, anchorName)
+  local _, count = Call(button, "GetNumPoints")
+  if count ~= 1 then return false end
+  local _, _, rel = Call(button, "GetPoint", 1)
+  if type(rel) ~= "string" then
+    local _, name = Call(rel, "GetName")
+    rel = name
+  end
+  return rel == anchorName
+end
+
+-- With the gamepad bar the button is sent away with the arc, else it follows
+-- its anchor.
+function arc.PlaceNative(name, button, uiEff)
+  local off = arc.native[name]
+  local replaced = arc.Replaced()
+  Place(button, arc.NativeSize(name, button, uiEff), arc.bigX + off[1],
+    arc.bigY + off[2], uiEff, not replaced)
+  local anchor = arc.Anchor(name, button, uiEff)
+  if replaced or arc.Bound(button, arc.anchorSpec[name].frame) then return end
+  Call(button, "ClearAllPoints")
+  Call(button, "SetPoint", "CENTER", anchor, "CENTER", 0, 0)
+end
+
 local function ApplyAll()
   local big = Global("ActionButton1")
   if not big then return end
-  arc.Art(big)
   local name
   for name in pairs(arc.native) do
     arc.HookNative(name)
     arc.KeepNative(name)
   end
-  if Locked() and not (M.gamepadBar and M.gamepadBar.movesHud) then return end
   local uiEff = Num(UIParent, "GetEffectiveScale")
   if not uiEff then return end
-  local i, p
-  for p = 1, table.getn(arc.prefixes) do
-    local prefix = arc.prefixes[p]
-    Place(Global(prefix .. "1"), arc.bigSize, arc.bigX, arc.bigY, uiEff)
-    for i = 2, arc.last do
-      local off = arc.offsets[i]
-      local button = Global(prefix .. i)
-      if button and off then
-        local size = arc.medium[i] and arc.mediumSize or arc.smallSize
-        Place(button, size, arc.bigX + off[1], arc.bigY + off[2], uiEff)
-      end
-    end
-  end
-  arc.Lift()
-  local name, off
-  local mv = M.quickActions and M.quickActions.mover
-  for name, off in pairs(arc.native) do
-    local button = Global(name)
-    if button then
-      -- Held long enough, it was moved by the player (quickmove.lua): their
-      -- place wins, except while the gamepad bar sends the arc away.
-      local key = arc.moveKey .. name
-      local own = mv and mv.AttachNative and not arc.Replaced()
-        and (mv.Moved(key) or mv.index == key)
-      if mv and mv.AttachNative then pcall(mv.AttachNative, key, button) end
-      Place(button, arc.nativeSize[name], arc.bigX + off[1], arc.bigY + off[2], uiEff, own)
-      if own then pcall(mv.Apply, key, button) end
-    end
-  end
-  -- Page 1's slots 9-10 (hudextra.lua) take the held pages' places.
+  arc.Group()
+  -- Page 1's slots 9-10 (hudextra.lua) take the held pages' places. Our own
+  -- frames, so placed in combat too: one first shown in combat had no anchor
+  -- and was not drawn until combat ended.
+  local i, button
   if M.hudExtra then
     for i, button in pairs(M.hudExtra.buttons) do
-      local off = arc.offsets[i]
-      Place(button, arc.smallSize, arc.bigX + off[1], arc.bigY + off[2], uiEff)
+      PlaceInGroup(button, i, uiEff)
     end
+  end
+  if Locked() and not (M.gamepadBar and M.gamepadBar.movesHud) then
+    arc.Art(big)
+    return
+  end
+  local p
+  for p = 1, table.getn(arc.prefixes) do
+    for i = 1, arc.last do
+      PlaceInGroup(Global(arc.prefixes[p] .. i), i, uiEff)
+    end
+  end
+  -- After the buttons: the art takes the big one's new scale.
+  arc.Art(big)
+  arc.Lift()
+  for name in pairs(arc.native) do
+    local button = Global(name)
+    if button then arc.PlaceNative(name, button, uiEff) end
   end
 end
 
@@ -383,6 +860,31 @@ function arc.Hook()
   end
 end
 
+-- In Edit Mode a tap on target, jump or a spell selects its anchor: the
+-- buttons took the tap and ran their action (user report 2026-12-07).
+arc.editing = false
+function arc.EditMouse()
+  local U = UnrealUI
+  local editing = U and U.IsUnlocked and U.IsUnlocked() and true or false
+  if editing == arc.editing or Locked() then return end
+  arc.editing = editing
+  local name
+  for name in pairs(arc.native) do
+    Call(Global(name), "EnableMouse", not editing)
+  end
+  local p, i, button
+  for p = 1, table.getn(arc.prefixes) do
+    for i = 1, arc.last do
+      Call(Global(arc.prefixes[p] .. i), "EnableMouse", not editing)
+    end
+  end
+  if M.hudExtra then
+    for i, button in pairs(M.hudExtra.buttons) do
+      Call(button, "EnableMouse", not editing)
+    end
+  end
+end
+
 local driver = CreateFrame("Frame", nil, UIParent)
 local elapsed = 0
 local lastTick
@@ -402,6 +904,7 @@ driver:SetScript("OnEvent", function(a1, a2)
   arc.Apply()
 end)
 driver:SetScript("OnUpdate", function()
+  arc.EditMouse()
   local now = GetTime()
   if lastTick then elapsed = elapsed + (now - lastTick) end
   lastTick = now

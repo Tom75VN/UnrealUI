@@ -965,6 +965,31 @@ local function PlaceIcon(row, icon, slot, size, spacing, perRow, below)
   end
 end
 
+-- Whether `frame` (the target-of-target) actually sits right under `anchor`
+-- (the target), overlapping it sideways. Only then does the below-frame row
+-- clear it; a target-of-target moved elsewhere took the target's auras with
+-- it (user report 2026-12-07, mobile Modern: auras under the top-centre
+-- target-of-target). Compared in screen space; an unreadable rect says no.
+local DOCK_REACH = 40
+
+local function DockedBelow(frame, anchor)
+  local ok, fl, fr, ft, fs, al, ar, ab, as = pcall(function()
+    return frame:GetLeft(), frame:GetRight(), frame:GetTop(),
+           frame:GetEffectiveScale(), anchor:GetLeft(), anchor:GetRight(),
+           anchor:GetBottom(), anchor:GetEffectiveScale()
+  end)
+  if not ok or not tonumber(fl) or not tonumber(fr) or not tonumber(ft) or
+     not tonumber(fs) or not tonumber(al) or not tonumber(ar) or
+     not tonumber(ab) or not tonumber(as) then
+    return false
+  end
+  local top, bottom = ft * fs, ab * as
+  if top > bottom + 2 * as or top < bottom - DOCK_REACH * as then
+    return false
+  end
+  return fl * fs < ar * as and fr * fs > al * as
+end
+
 -- Anchors the row itself to the frame edge matching the current position
 -- setting, `offset` units further out. Re-run every refresh (cheap, same
 -- pattern as the geometry reads below) so a mid-session setting change takes
@@ -1066,7 +1091,10 @@ local function PositionRow(row, below, offset)
       -- landing the row on the frame docked at the target's bottom edge. Both
       -- themes are frozen; only the dressed path above changed.
       local anchor = row.belowAnchor
-      if not anchor or not anchor:IsShown() then anchor = row.anchor end
+      if not anchor or not anchor:IsShown() or
+         not DockedBelow(anchor, row.anchor) then
+        anchor = row.anchor
+      end
       local bottomOffset = tonumber(anchor.uuiAuraBottomOffset) or 0
       row:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", leftOffset,
                    -(ROW_GAP + offset + bottomOffset))
@@ -1238,6 +1266,17 @@ end
 -- ---------------------------------------------------------------------------
 local function RowEnabled(row)
   if row.active ~= nil and not row.active then return false end
+  -- Classic WoW: the client's own target frame draws the target's auras,
+  -- and those can never be hidden safely (modules/unitframes.lua, stock
+  -- aura suppression). The target frame's row stands down so each aura
+  -- shows once (user report 2026-12-07: auras drawn twice). The settings
+  -- preview stands in for the client's auras there, so it keeps its row
+  -- (user report 2026-12-07: no auras in the Classic preview).
+  if row.unit == "target" and not row.nameplate and not row.preview and
+     type(U.UnitFrameUsesClientArt) == "function" and
+     U.UnitFrameUsesClientArt("target") then
+    return false
+  end
   -- The location switch wins over the per-type one, so an off display stays
   -- off whatever the buff/debuff checkboxes under it say.
   if row.master and not U.GetAuraSetting(row.master) then return false end
@@ -2113,6 +2152,7 @@ function U.CreateUnitFrameAuraPreview(frame, id)
   -- BuildRow points a target row's below-frame fallback at the live
   -- target-of-target; the preview has none.
   pair.buffs.belowAnchor, pair.debuffs.belowAnchor = nil, nil
+  pair.buffs.preview, pair.debuffs.preview = true, true
   return pair
 end
 

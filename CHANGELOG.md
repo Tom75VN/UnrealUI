@@ -4,6 +4,49 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-07
+
+### Added
+
+- Mobile Quick Menu: "Edit Mode" button in the Game Menu tab.
+- Mobile: move and resize the chat in Edit Mode, and pick its text size.
+- Mobile: move, scale or reset the movement stick (with its page buttons) and the spell buttons in Edit Mode.
+- Mobile Edit Mode: "Free mode" (off) places and sizes each spell button on its own, with alignment guides; "Choose spell" sets its spell.
+- Mobile Edit Mode: "Add button" puts up to 12 extra spell buttons on screen; each keeps its spell on every page.
+- Mobile Edit Mode: in free mode, "Bar layout" (off) gives action bars 1-5 set as on desktop, sharing its spells.
+- Mobile Edit Mode: Bar layout's "Desktop bar style" (off) gives your bars the desktop Modern WoW look.
+- Mobile Edit Mode: in free mode, turn off "Page buttons" (on) to hide the page buttons beside the stick.
+- Mobile Edit Mode: "Tap to keep spell page" can now be set from the movement stick's settings.
+- Mobile Settings: "Lock HUD buttons" option (off) so holding a HUD button or panel never moves it by mistake.
+- Mobile: the focus frame now follows your theme (Modern, Modern WoW, Classic WoW) and can be moved and resized in Edit Mode.
+- Mobile: HUD spells and the stance menu show a round cooldown sweep, global cooldown included.
+
+### Changed
+
+- Mobile: move, scale or reset the target and jump buttons in Edit Mode; holding them no longer moves them.
+- Mobile chat: full screen typing is now the "Full screen chat" option in Settings (off).
+- Mobile Edit Mode: Magnet is off by default; the desktop setting is kept separately.
+- Mobile Edit Mode: with Magnet off, nothing pulls what you move; red guides show lines and equal gaps instead.
+
+### Fixed
+
+- Mobile: nameplates and unit frames showed creature health only as %, ignoring your health text format.
+- Mobile: spell slots 9 and 10 on page 1 could vanish after closing a window.
+- Mobile Spellbook: in a stance or form, page 1 looked empty and spells placed there did not show on the HUD.
+- Mobile Spellbook: spells placed on pages 2-4 showed in the wrong HUD slots.
+- Mobile Spellbook and trainer: long descriptions overlapped the section below; swipe to read them.
+- Mobile Edit Mode: touching the options panel could press or start moving a HUD button behind it.
+- Mobile Unit Frames settings: the live frame preview was missing with the Classic WoW theme.
+- Unit frames: in Modern, power text set on the player's left or target's right side never showed.
+- Unit frames: health and power percentages or values chosen in settings lagged behind the bars.
+- Unit frames: with Classic WoW, the target's auras showed twice.
+- Mobile Unit frames: with Classic WoW, the target's buffs sat far below the frame.
+- Unit frames: a moved target-of-target frame took the target's auras with it.
+
+### Removed
+
+- The "gamepad support is coming" message no longer appears when you connect a gamepad.
+
 ## [0.14.1] - 2026-12-06
 
 ### Added
@@ -17,7 +60,7 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 - Mobile bags: an item's stats panel at a merchant could show behind the Inventory tabs; it now always lies on top.
 - Mobile: the Character window showed a giant character on wide phone screens.
-- Mobile: holding a spell page button sent you back to page 1 after half a second.
+- Mobile: holding spell page 2, 3 or 4 jumped back to page 1, so no spell could be cast.
 - Chat: the channel name in the chat input could be unreadable black.
 - Chat: a tall chat window could push its tab off the top of the screen.
 
