@@ -94,11 +94,70 @@ function extra.PageSlot(page, i)
   return (page - 1) * extra.perPage + i
 end
 
+-- Edit Mode's "Clear slot" (hudarc.lua, hudpins.lua, hudbar.lua panels): shown
+-- while the selected button's action slot holds something.
+function extra.Filled(action)
+  local ok, has = CallGlobal("HasAction", action)
+  return ok and has and true or false
+end
+
+-- PickupAction lifts the action; ClearCursor drops it. As the Spellbook's
+-- Clear Slot (spellbook.lua SB:ClearSlot).
+function extra.Clear(action)
+  if not action or not extra.Filled(action) then return end
+  CallGlobal("ClearCursor")
+  CallGlobal("PickupAction", action)
+  CallGlobal("ClearCursor")
+end
+
+-- A "Clear slot" panel button for Edit Mode, or nil off the mobile editor.
+-- `action()` gives the selected button's slot; `show(id)` from the panel's
+-- refresh shows the button only while that slot is filled.
+function extra.ClearButton(frame, action)
+  local U = UnrealUI
+  if type(U.CreateMoverPanelButton) ~= "function" then return nil end
+  local button
+  button = U.CreateMoverPanelButton(frame, {
+    text = M.L("HUD_CLEAR_SLOT"),
+    onClick = function()
+      extra.Clear(action())
+      -- A panel button's tap runs no refresh (editmode.lua): hidden here.
+      if button.SetShown then button.SetShown(extra.Filled(action())) end
+    end,
+  })
+  button.Update = function()
+    if button.SetShown then button.SetShown(extra.Filled(action())) end
+  end
+  return button
+end
+
 -- GameFontHighlight is the template seen working here (petbar.lua).
 local function Font(button, name, size)
   local fs = button:CreateFontString(name, "OVERLAY", "GameFontHighlight")
   local ok, path = Call(fs, "GetFont")
   if ok and path then Call(fs, "SetFont", path, size, "OUTLINE") end
+  return fs
+end
+
+-- The macro's name, as the client's own buttons show it (user report
+-- 2026-12-09): font and width are read from ActionButton8's, placed as the
+-- stock template does.
+function extra.NameLabel(button)
+  local native = Global("ActionButton8Name")
+  local fs = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  local ok, path, size, flags = Call(native, "GetFont")
+  if not (ok and path) then
+    ok, path = Call(fs, "GetFont")
+    size, flags = 12, "OUTLINE"
+  end
+  if ok and path then Call(fs, "SetFont", path, size, flags) end
+  fs:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
+  local _, width = Call(native, "GetWidth")
+  width = tonumber(width)
+  if width and width > 0 then
+    fs:SetWidth(width)
+    fs:SetHeight((tonumber(size) or 12) + 2)   -- one line, never two
+  end
   return fs
 end
 
@@ -131,6 +190,7 @@ function extra.Build(i)
   local count = Font(button, name .. "Count", 14)
   count:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -8, 8)
   button.uuiCount = count
+  button.uuiName = extra.NameLabel(button)
   local cd = Font(button, nil, 22)
   cd:SetPoint("CENTER", button, "CENTER", 0, 0)
   button.uuiCooldown = cd
@@ -196,6 +256,7 @@ function extra.Cooldown(button)
   end
 end
 
+-- The button's texts: a consumable's count and a macro's name.
 function extra.CountText(button)
   local text = ""
   local slot = button.uuiSlot
@@ -205,6 +266,10 @@ function extra.CountText(button)
     text = tostring(tonumber(n) or 0)
   end
   button.uuiCount:SetText(text)
+  if button.uuiName then
+    local _, macro = CallGlobal("GetActionText", slot)
+    button.uuiName:SetText(macro or "")
+  end
 end
 
 -- `force` redraws the icon; otherwise only a changed slot or icon, or a
@@ -214,7 +279,6 @@ function extra.Refresh(force)
   local show = page <= 1 and extra.HudVisible()
     and not (M.gamepadBar and M.gamepadBar.active)
   local round = M.roundButtons
-  local place = false
   local _, i
   for _, i in ipairs(extra.slots) do
     local button = extra.buttons[i]
@@ -237,15 +301,17 @@ function extra.Refresh(force)
         elseif round then
           round.RefreshUsable(button)
         end
-        place = place or back
+        -- A new or re-shown button goes onto the arc at once, alone: the
+        -- whole layout on every return to page 1 was a needless pass.
+        if back and M.hudArc then
+          if M.hudArc.PlaceSlot then M.hudArc.PlaceSlot(button, i) else M.hudArc.Apply() end
+        end
         extra.Cooldown(button)
       elseif button:IsShown() then
         button:Hide()
       end
     end
   end
-  -- A new or re-shown button goes onto the arc at once (hudarc.lua).
-  if place and M.hudArc then M.hudArc.Apply() end
 end
 
 local driver = CreateFrame("Frame", nil, UIParent)
@@ -255,7 +321,7 @@ local dirty = true
 
 local events = { "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED",
   "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR", "BAG_UPDATE",
-  "UPDATE_SHAPESHIFT_FORMS" }
+  "UPDATE_SHAPESHIFT_FORMS", "UPDATE_MACROS" }
 local _, ev
 for _, ev in ipairs(events) do
   pcall(driver.RegisterEvent, driver, ev)
@@ -273,8 +339,10 @@ driver:SetScript("OnUpdate", function()
   extra.Refresh(force)
   -- While the pad bar is up the arc sits off screen; a page it turns (LT + RT)
   -- needs no new placement (client moves are caught by hudarc.lua's hooks,
-  -- and the bar places the arc again when touch comes back).
+  -- and the bar places the arc again when touch comes back). Asked for, not
+  -- run here: a page change already asks hudarc.lua for its next-frame pass,
+  -- and the two requests make one pass instead of two.
   if force and M.hudArc and not (M.gamepadBar and M.gamepadBar.active) then
-    M.hudArc.Apply()
+    if M.hudArc.Request then M.hudArc.Request() else M.hudArc.Apply() end
   end
 end)

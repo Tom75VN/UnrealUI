@@ -2267,6 +2267,38 @@ function mw.FitName(text, value)
   return trimmed
 end
 
+-- The new client can draw this row black (user report 2026-12-08, mobile; the
+-- chat input has the same fault, modules/chat.lua FixInputColor). A dead or
+-- idle target gets no further refresh, so each label remembers its colour and
+-- is painted again on a slow pass.
+function mw.PaintHeaderLabel(label, r, g, b)
+  label.uuiHeaderR, label.uuiHeaderG, label.uuiHeaderB = r, g, b
+  pcall(label.SetTextColor, label, r, g, b, 1)
+end
+
+function mw.RepaintHeaders()
+  local text
+  for text in pairs(mw.headers) do
+    local labels = { text.name, text.level }
+    local i
+    for i = 1, 2 do
+      local label = labels[i]
+      if label and label.uuiHeaderR then
+        pcall(label.SetTextColor, label, label.uuiHeaderR,
+              label.uuiHeaderG, label.uuiHeaderB, 1)
+      end
+    end
+  end
+end
+
+function mw.WatchHeader(text)
+  if not mw.headers then
+    mw.headers = {}
+    U.RegisterUpdate("modernwow-header-color", 0.5, mw.RepaintHeaders)
+  end
+  mw.headers[text] = true
+end
+
 -- Fills the name/level row. Called from modules/unitframes.lua's refresh, so
 -- it runs on the same schedule as every other readout and reads only the data
 -- that refresh already gathered -- no client query of its own.
@@ -2283,12 +2315,13 @@ function U.ModernWowRefreshHeader(frame)
   if text.name then
     local value = data.name
     if data.connected == false or type(value) ~= "string" then value = "" end
+    local nr, ng, nb = M.Unpack(text.ink or text.nameColor or M.color.text)
     if frame.spec and frame.spec.targetReactionName and
        type(U.UnitFrameNameColor) == "function" then
       reactionR, reactionG, reactionB = U.UnitFrameNameColor(data, true)
       -- A row in ink stays in ink; its difficulty colour is on the ring.
       if text.ink then
-        pcall(text.name.SetTextColor, text.name, M.Unpack(text.ink))
+        nr, ng, nb = M.Unpack(text.ink)
       -- A non-player target's name takes its level's difficulty colour, the
       -- same as the level number beside it (user request, 2026-09-21), so a
       -- trivial mob reads grey across the whole row. Its reaction is already
@@ -2296,23 +2329,24 @@ function U.ModernWowRefreshHeader(frame)
       -- keep the colour that identifies them, as on the flat modern frames.
       elseif not data.isPlayer and
              type(U.UnitDifficultyColor) == "function" then
-        local dr, dg, db = U.UnitDifficultyColor(data.level)
-        pcall(text.name.SetTextColor, text.name, dr, dg, db, 1)
+        nr, ng, nb = U.UnitDifficultyColor(data.level)
       -- A row with its own name colour keeps it: the reaction is carried by
       -- the reaction bar below, coloured just after this. Only a row with
       -- neither -- no owned colour and no reaction art -- falls back to
       -- tinting the name itself, which is the one place the reaction would
       -- otherwise go unshown.
       elseif text.nameColor then
-        pcall(text.name.SetTextColor, text.name, M.Unpack(text.nameColor))
+        nr, ng, nb = M.Unpack(text.nameColor)
       elseif text.reaction then
-        pcall(text.name.SetTextColor, text.name, M.Unpack(M.color.text))
+        nr, ng, nb = M.Unpack(M.color.text)
       else
-        pcall(text.name.SetTextColor, text.name,
-              reactionR, reactionG, reactionB, 1)
+        nr, ng, nb = reactionR, reactionG, reactionB
       end
     end
     text.name:SetText(mw.FitName(text, value))
+    -- After SetText, so a text change cannot leave the old paint behind.
+    mw.PaintHeaderLabel(text.name, nr, ng, nb)
+    mw.WatchHeader(text)
   end
 
   if text.reaction then
@@ -2341,9 +2375,11 @@ function U.ModernWowRefreshHeader(frame)
         pcall(tint.SetVertexColor, tint, dr, dg, db, 1)
         pcall(tint.Show, tint)
       elseif not text.ink then
-        pcall(text.level.SetTextColor, text.level, dr, dg, db, 1)
+        mw.PaintHeaderLabel(text.level, dr, dg, db)
       end
     end
+    if text.ink then mw.PaintHeaderLabel(text.level, M.Unpack(text.ink)) end
+    mw.WatchHeader(text)
   end
 end
 

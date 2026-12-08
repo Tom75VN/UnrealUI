@@ -834,8 +834,9 @@ local function EnableMobileAttackState()
     attacking = false
     attackConfirmed = false
   end)
+  -- Not ACTIONBAR_PAGE_CHANGED: slots 1-120 are absolute, a page change moves
+  -- no action, and the rescan after it was a frame spike on every page tap.
   U.RegisterEvent("ACTIONBAR_SLOT_CHANGED", ForgetAttackSlot)
-  U.RegisterEvent("ACTIONBAR_PAGE_CHANGED", ForgetAttackSlot)
   U.RegisterEvent("UPDATE_BONUS_ACTIONBAR", ForgetAttackSlot)
   U.RegisterEvent("PLAYER_ENTERING_WORLD", ForgetAttackSlot)
 end
@@ -947,17 +948,17 @@ function AA:OnEnable()
   end)
   U.RegisterEvent("PLAYER_TARGET_CHANGED", OnTargetChanged)
 
-  -- The cached Attack slot is only valid for the current bar contents.
+  -- The cached Attack slot is only valid for the current bar contents. Not
+  -- ACTIONBAR_PAGE_CHANGED: slots 1-120 are absolute, a page change moves no
+  -- action, and the rescan after it was a frame spike on every page change.
   U.RegisterEvent("ACTIONBAR_SLOT_CHANGED", ForgetAttackSlot)
-  U.RegisterEvent("ACTIONBAR_PAGE_CHANGED", ForgetAttackSlot)
   U.RegisterEvent("UPDATE_BONUS_ACTIONBAR", ForgetAttackSlot)
   U.RegisterEvent("UPDATE_BONUS_ACTIONBAR", OnHiddenStateChanged)
   U.RegisterEvent("PLAYER_AURAS_CHANGED", OnHiddenStateChanged)
   U.RegisterEvent("UPDATE_SHAPESHIFT_FORM", OnHiddenStateChanged)
   U.RegisterEvent("PLAYER_ENTERING_WORLD", ForgetAttackSlot)
-  U.RegisterEvent("ACTIONBAR_SLOT_CHANGED", U.InvalidateRangedAttack)
-  U.RegisterEvent("ACTIONBAR_PAGE_CHANGED", U.InvalidateRangedAttack)
+  U.RegisterEvent("ACTIONBAR_SLOT_CHANGED", U.ForgetRangedActionName)
   U.RegisterEvent("UPDATE_BONUS_ACTIONBAR", U.InvalidateRangedAttack)
   U.RegisterEvent("UNIT_INVENTORY_CHANGED", U.InvalidateRangedAttack)
-  U.RegisterEvent("PLAYER_ENTERING_WORLD", U.InvalidateRangedAttack)
+  U.RegisterEvent("PLAYER_ENTERING_WORLD", U.ForgetRangedActionName)
 end

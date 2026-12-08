@@ -323,11 +323,11 @@ function bar.Strips(parent, button, size)
       local tex = parent:CreateTexture(nil, "ARTWORK")
       tex:SetWidth(hw * 2)
       tex:SetHeight(h)
-      tex:SetPoint("TOPLEFT", button, "CENTER", -hw, half - (n - 1) * h)
+      tex:SetPoint("TOP", button, "CENTER", 0, half - (n - 1) * h)
       tex.uuiCoord = {
         0.08 + (half - hw) / size * 0.84, 0.08 + (half + hw) / size * 0.84,
         0.08 + (n - 1) * h / size * 0.84, 0.08 + n * h / size * 0.84 }
-      tex.uuiRect = { -hw, half - (n - 1) * h, hw * 2, h }   -- see bar.Fit
+      tex.uuiRect = { 0, half - (n - 1) * h, hw * 2, h }   -- see bar.Fit
       table.insert(st, tex)
     end
   end
@@ -381,7 +381,7 @@ function bar.Fit(set, button)
     tex:SetWidth(r[3] * k)
     tex:SetHeight(r[4] * k)
     tex:ClearAllPoints()
-    tex:SetPoint("TOPLEFT", button, "CENTER", r[1] * k, r[2] * k + y)
+    tex:SetPoint("TOP", button, "CENTER", r[1] * k, r[2] * k + y)
   end
 end
 
@@ -639,9 +639,9 @@ function bar.WholeStrips(parent, button, size)
     local tex = parent:CreateTexture(nil, "ARTWORK")
     tex:SetWidth(size)
     tex:SetHeight(h)
-    tex:SetPoint("TOPLEFT", button, "CENTER", -half, y)
+    tex:SetPoint("TOP", button, "CENTER", 0, y)
     tex.uuiCoord = { 0, 1, (n - 1) / bar.strips, n / bar.strips }
-    tex.uuiRect = { -half, y, size, h }
+    tex.uuiRect = { 0, y, size, h }
     table.insert(st, tex)
   end
   return { regions = st, path = false }

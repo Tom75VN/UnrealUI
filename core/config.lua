@@ -677,6 +677,24 @@ function U.CreateProfile(name)
   return true
 end
 
+-- A profile shared by another player (core/profileshare.lua): untrusted data,
+-- so it goes through PrepareConfig like every stored profile, and it is kept
+-- exactly as shared (no new-profile theme defaults). Returns ok, name.
+function U.ImportProfile(data, baseName)
+  if type(profiles) ~= "table" or type(data) ~= "table" then return false end
+  if not IsSafeProfileName(baseName) then baseName = "Shared Profile" end
+  local name, index = baseName, 2
+  while type(profiles[name]) == "table" do
+    if index >= 100 then return false end
+    local suffix = " " .. tostring(index)
+    name = string.sub(baseName, 1, MAX_PROFILE_NAME - string.len(suffix)) .. suffix
+    index = index + 1
+  end
+  profiles[name] = PrepareConfig(CopyTable(data))
+  SetActiveProfile(name)
+  return true, name
+end
+
 function U.NextProfileName()
   local base = U.GetCurrentProfileName()
   if not IsSafeProfileName(base) then base = "New Profile" end

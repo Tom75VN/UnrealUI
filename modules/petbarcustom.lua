@@ -16,6 +16,7 @@ local M = U.media
 local frame, cfg
 local buttons = {}
 local shown = false
+local revealed = false
 local gridActive = false
 local SLOT_COUNT = 10
 local ICON_INSET = 2
@@ -201,38 +202,58 @@ local function RefreshSweep(button)
   end
 end
 
-local function UpdateButton(button, usable)
-  local name, _, texture, token, active, castable, autocast = PetInfo(button.uuiIndex)
-  if Truth(token) and type(texture) == "string" then texture = U.G(texture) end
-  local hasTexture = type(texture) == "string" and texture ~= ""
-  if hasTexture then
-    pcall(button.uuiIcon.SetTexture, button.uuiIcon, texture)
-    button.uuiIcon:Show()
-  else
-    button.uuiIcon:Hide()
-  end
-
-  button.uuiUsable = usable and name ~= nil
-  button.uuiActive = Truth(active)
-  button.uuiCastable = Truth(castable)
-  button.uuiAutocast = Truth(autocast)
-  pcall(button.uuiIcon.SetDesaturated, button.uuiIcon, not button.uuiUsable)
-  local tint = button.uuiUsable and 1 or M.color.textDim[1]
-  U.SetColor(button.uuiIcon, tint, tint, tint, 1)
-
+local function UpdateCooldown(button)
   local start, duration, enabled = Call("GetPetActionCooldown", button.uuiIndex)
   button.uuiCdStart = tonumber(start) or 0
   button.uuiCdDuration = tonumber(duration) or 0
   button.uuiCdActive = button.uuiCdStart > 0 and button.uuiCdDuration > 0 and Truth(enabled)
   RefreshSweep(button)
-  ApplyState(button)
+end
+
+-- Runs on the 0.5 s tick as well as on events, so every write is skipped
+-- when its value did not change. uuiTexture false forces the next write.
+local function UpdateButton(button, usable)
+  local name, _, texture, token, active, castable, autocast = PetInfo(button.uuiIndex)
+  if Truth(token) and type(texture) == "string" then texture = U.G(texture) end
+  if type(texture) ~= "string" or texture == "" then texture = nil end
+  if texture ~= button.uuiTexture then
+    button.uuiTexture = texture
+    if texture then
+      pcall(button.uuiIcon.SetTexture, button.uuiIcon, texture)
+      button.uuiIcon:Show()
+    else
+      button.uuiIcon:Hide()
+    end
+  end
+
+  usable = usable and name ~= nil
+  local isActive, isAutocast = Truth(active), Truth(autocast)
+  local changed = usable ~= button.uuiUsable or isActive ~= button.uuiActive or
+                  isAutocast ~= button.uuiAutocast
+  button.uuiUsable = usable
+  button.uuiActive = isActive
+  button.uuiCastable = Truth(castable)
+  button.uuiAutocast = isAutocast
+  if usable ~= button.uuiTint then
+    button.uuiTint = usable
+    pcall(button.uuiIcon.SetDesaturated, button.uuiIcon, not usable)
+    local tint = usable and 1 or M.color.textDim[1]
+    U.SetColor(button.uuiIcon, tint, tint, tint, 1)
+  end
+
+  UpdateCooldown(button)
+  if changed then ApplyState(button) end
 end
 
 local function Refresh()
   if not frame or (U.PerfDisabled and U.PerfDisabled("petbar")) then return end
   local visible = HasPetBar() or U.IsUnlocked()
   if visible then
-    frame:Show()
+    local reveal = not revealed
+    if reveal then
+      frame:Show()
+      revealed = true
+    end
     local usable = not U.IsUnlocked()
     if Resolve("GetPetActionsUsable") then
       usable = usable and Truth(Call("GetPetActionsUsable"))
@@ -240,17 +261,22 @@ local function Refresh()
     local i
     for i = 1, SLOT_COUNT do
       local button = buttons[i]
-      button:Show()
-      button.uuiCooldown:Show()
-      U.SetBackdropShown(button, true)
+      if reveal then
+        button:Show()
+        button.uuiCooldown:Show()
+        U.SetBackdropShown(button, true)
+      end
       UpdateButton(button, usable)
     end
   elseif shown then
     HideTooltip()
+    revealed = false
     local i
     for i = 1, SLOT_COUNT do
       local button = buttons[i]
       button.uuiHover, button.uuiPressed = false, false
+      -- Forces the full write set again on the next reveal.
+      button.uuiTexture, button.uuiUsable, button.uuiTint = false, nil, nil
       button.uuiIcon:Hide()
       button.uuiCdActive = false
       U.HideRadialWipe(button.uuiSweep)
@@ -269,6 +295,13 @@ local function RefreshSweeps()
   for i = 1, SLOT_COUNT do
     if buttons[i].uuiCdActive then RefreshSweep(buttons[i]) end
   end
+end
+
+-- PET_BAR_UPDATE_COOLDOWN: cooldowns only, not icons and border state.
+local function RefreshCooldowns()
+  if not shown or (U.PerfDisabled and U.PerfDisabled("petbar")) then return end
+  local i
+  for i = 1, SLOT_COUNT do UpdateCooldown(buttons[i]) end
 end
 
 local function SuppressNativeBar()
@@ -318,7 +351,7 @@ function U.EnableCustomPetBar(config)
   U.RegisterEvent("PLAYER_ENTERING_WORLD", Refresh)
   U.RegisterEvent("UNIT_PET", Refresh)
   U.RegisterEvent("PET_BAR_UPDATE", Refresh)
-  U.RegisterEvent("PET_BAR_UPDATE_COOLDOWN", Refresh)
+  U.RegisterEvent("PET_BAR_UPDATE_COOLDOWN", RefreshCooldowns)
   U.RegisterEvent("PET_BAR_SHOWGRID", function() gridActive = true end)
   U.RegisterEvent("PET_BAR_HIDEGRID", function() gridActive = false end)
   U.RegisterUpdate("petbar.custom", 0.5, Refresh)

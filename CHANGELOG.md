@@ -4,6 +4,67 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-09
+
+### Added
+
+- Mobile Macros: tap "Add to action bar", then tap the HUD slot it goes in.
+- Mobile: using an armor kit, stone, oil or enchant opens your gear to tap where it goes.
+- Mobile bags: tap a stack, choose how many, and "Split" it off.
+- Mobile bags: tap an item, "Add to action bar", then tap the HUD slot it goes in.
+- Mobile bags: tap an item, then "Drop" to destroy it, after a confirmation.
+- Mobile Edit Mode: "Clear slot" empties a selected spell button that holds something.
+- Mobile Spellbook: new "Pet" tab with your pet's spells and autocast on/off.
+- Mobile Unit frames: see your pet's buffs under its power bar.
+- Mobile Edit Mode: move and resize the XP bar, and add a "Reputation bar" (off).
+- Mobile Edit Mode: move and resize the minimap.
+- Mobile Edit Mode: move and resize your pet bar, or each pet button with "Free mode".
+- Mobile Edit Mode: move and resize your buffs and debuffs.
+- Mobile Edit Mode: drag the toolbar out of your way.
+- Mobile Edit Mode: move and resize the Quick Menu button.
+- Mobile Reputation page: tap a faction to track it on the reputation bar.
+- Mobile Edit Mode: move and resize the interaction button.
+- Mobile minimap: local time between the zoom buttons, in 24-hour or AM/PM ("Clock format").
+- Mobile: while auto-running, dragging on the right of the screen steers your character, without stopping.
+
+### Changed
+
+- Mobile: text on gold buttons is flat and dark, without shadow, in every window.
+- Mobile Macros: new touch window, with a name and icon page you scroll with your finger.
+- Mobile quest menu: abandon uses the standard trash icon.
+- Mobile buttons: smoother dark backgrounds retain their original subtle borders and shading.
+- Mobile bags: "Add to action bar" now has a dedicated action-bar icon.
+- Chat: friend and guild online/offline messages are hidden.
+- Mobile Spellbook: when tab names do not fit, tabs show their icon and a short name.
+- Mobile Character window: the Pet tab now has its own mobile-style page.
+- Mobile Edit Mode: "Add button" is greyed out and says when all 12 extra buttons are added.
+- Mobile: round spell buttons show around 20% more of each spell icon.
+- Mobile Nameplates: combo point options only show for Rogues and Druids.
+- Mobile Unit Frames: Rogues can now put combo points on the player or target frame.
+- Mobile pet bar: the button that opens more pet actions now flashes when tapped.
+- Pet bar: less work in the background while a pet is out, on mobile and PC.
+
+### Fixed
+
+- Mobile NPC dialogue: an empty window could block the conversation.
+- Mobile HUD: macros on slots 9-10, extra buttons and extra bars showed no name.
+- Mobile bags: the "..." menu could open behind your items, hiding its text.
+- Mobile: the Character window had no Pet tab when you had a pet.
+- Mobile Social: friends showed as "Unknown" and always offline instead of their names.
+- Mobile: the game stuttered when talking to an NPC, opening a quest or closing the window.
+- Classic WoW tooltips: item sell prices showed coin icons without the amounts.
+- With a ranged weapon equipped, a brief stutter could repeat every second.
+- Mobile: switching to spell page 2, 3 or 4 made the game stutter.
+- Unit frames: the target's name and level could turn black on mobile.
+- Mobile merchant: "Buy" looked usable on sold-out items; it is now greyed and says "Sold out."
+- Mobile: round spell icons could sit off-centre or show jagged edges inside their rings.
+- Mobile pet bar: a square frame and a dark rectangle showed around the round buttons.
+- Mobile, Modern WoW: your portrait sat off-centre, leaving a gap inside its ring.
+
+### Removed
+
+- Mobile Edit Mode: the "Magnet" button; red guides still help you line things up.
+
 ## [0.15.0] - 2026-12-07
 
 ### Added

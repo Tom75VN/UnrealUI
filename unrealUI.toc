@@ -2,7 +2,7 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.15.0
+## Version: 0.15.1
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
@@ -60,6 +60,7 @@ core\playercache.lua
 core\compat.lua
 core\weapons.lua
 core\config.lua
+core\profileshare.lua
 core\style.lua
 core\easing.lua
 core\statusbarfx.lua
@@ -104,6 +105,8 @@ core\commands.lua
 
 modules\settings.lua
 modules\screenalerts.lua
+# Hides friend/guild online and offline chat lines.
+modules\chatpresence.lua
 # Settings > Performance: per-addon Lua CPU share and memory allocation from
 # one debug.sethook count-hook sampler. Only runs while recording.
 modules\performance.lua
@@ -322,6 +325,7 @@ mobile\bags.lua
 mobile\bagsdrag.lua
 mobile\bagscategories.lua
 mobile\bagsdetail.lua
+mobile\barpicker.lua
 mobile\compare.lua
 mobile\bagsmenu.lua
 mobile\bank.lua
@@ -363,6 +367,8 @@ mobile\talents.lua
 mobile\characterlocale.lua
 mobile\character.lua
 mobile\characterpages.lua
+mobile\characterpet.lua
+mobile\characterpick.lua
 mobile\inspect.lua
 mobile\sociallocale.lua
 mobile\social.lua
@@ -371,6 +377,9 @@ mobile\groupfinder.lua
 # The client's Emotes panel; uses the Spellbook's framed icon.
 mobile\emoteslocale.lua
 mobile\emotes.lua
+# The client's macro window; uses the Spellbook's framed icon and scrollbar.
+mobile\macrolocale.lua
+mobile\macro.lua
 mobile\quickminimap.lua
 mobile\quickhud.lua
 mobile\padglow.lua
@@ -383,6 +392,8 @@ mobile\hudpins.lua
 mobile\hudbar.lua
 mobile\hudcooldown.lua
 mobile\petbar.lua
+# Edit Mode anchors for the pet buttons: together, or each on its own.
+mobile\petbarmove.lua
 mobile\minimap.lua
 # The armour durability figure, placed beside the minimap.
 mobile\durability.lua

@@ -48,7 +48,7 @@ local P = {}
 local meta = { __index = P }
 
 -- `spec`: name (the window's global), root (the client's window), close (ends
--- the interaction), render(dialog), onHide (optional).
+-- the interaction), render(dialog), ready(dialog) and onHide (optional).
 function D.New(spec)
   local dialog = setmetatable({ spec = spec, offset = 0, content = 0, viewHeight = D.minView,
                         probes = {}, labels = {}, rows = {}, tiles = {}, money = {} }, meta)
@@ -72,6 +72,13 @@ end
 function P:Replaced()
   local frame = M.G(self.spec.root)
   return frame and frame.unrealQuestDialogueSuppress and true or false
+end
+
+function P:NativeShown()
+  local frame = M.G(self.spec.root)
+  if not frame or type(frame.IsShown) ~= "function" then return false end
+  local ok, shown = pcall(frame.IsShown, frame)
+  return ok and shown and shown ~= 0 and true or false
 end
 
 -- Asked every frame: the client may lay its window out again. Only a frame
@@ -140,10 +147,28 @@ function P:Wrap(text, width, size)
     probe:SetAlpha(0)
     self.probes[size] = probe
   end
+  -- The probe draws in the detail panel's font, so the widths are shared.
   return dt.Wrap(text or "", width * bw.k, size, function(value)
     probe:SetText(value)
     return bw.TextWidth(probe)
-  end)
+  end, dt.WidthCache(size))
+end
+
+-- Puts one line of text on `label`, touching only what changed: each page
+-- event redraws the whole page (QUEST_DETAIL and QUEST_ITEM_UPDATE come
+-- several times per quest), and setting a label's text lays it out again.
+function D.PlaceLine(label, point, owner, x, y, text)
+  if label.uuiLinePoint ~= point or label.uuiLineOwner ~= owner
+     or label.uuiLineX ~= x or label.uuiLineY ~= y then
+    label:ClearAllPoints()
+    label:SetPoint(point, owner, "TOPLEFT", x, y)
+    label.uuiLinePoint, label.uuiLineOwner = point, owner
+    label.uuiLineX, label.uuiLineY = x, y
+  end
+  if label.uuiLineText ~= text then
+    label:SetText(text)
+    label.uuiLineText = text
+  end
 end
 
 -- Draws `lines` from (x, y) down in `owner`, reusing `pool`; `centred` on x.
@@ -156,10 +181,8 @@ function D.Lines(owner, pool, lines, size, x, y, pitch, color, centred)
       label = bw.Text(owner, size, bw.light)
       pool[i] = label
     end
-    label:ClearAllPoints()
-    label:SetPoint(centred and "CENTER" or "LEFT", owner, "TOPLEFT", x * k,
-                   -(y + (i - 0.5) * pitch) * k)
-    label:SetText(lines[i])
+    D.PlaceLine(label, centred and "CENTER" or "LEFT", owner, x * k,
+                -(y + (i - 0.5) * pitch) * k, lines[i])
     bw.Color(label, color or bw.light)
     label:Show()
   end
@@ -198,11 +221,9 @@ function P:Text(text, size, color, centred)
       label = bw.Text(self.list, size, bw.light)
       pool[pool.used] = label
     end
-    label:ClearAllPoints()
-    label:SetPoint(centred and "CENTER" or "LEFT", self.list, "TOPLEFT",
-                   (centred and self.inner / 2 or 4) * k,
-                   -(self.y + (i - 0.5) * pitch) * k)
-    label:SetText(lines[i])
+    D.PlaceLine(label, centred and "CENTER" or "LEFT", self.list,
+                (centred and self.inner / 2 or 4) * k,
+                -(self.y + (i - 0.5) * pitch) * k, lines[i])
     bw.Color(label, color or bw.light)
     label:Show()
   end
@@ -383,6 +404,11 @@ end
 -- Header and footer
 -- ---------------------------------------------------------------------------
 function P:Header(name, role, unit, fallback)
+  -- The same NPC on another page event: the portrait is not drawn again.
+  local key = tostring(name) .. "|" .. tostring(role) .. "|" .. tostring(unit)
+              .. "|" .. tostring(fallback)
+  if self.headerKey == key then return end
+  self.headerKey = key
   local k = bw.k
   bw.FitText(self.title, name or "", (D.width - D.titleX - 90) * k)
   role = role or ""
@@ -498,10 +524,15 @@ function P:Build()
       dialog:StandDown()
       return
     end
+    if not dialog:NativeShown() then
+      dialog:Finish()
+      return
+    end
     dialog:Park()
     bw.Drag(dialog)
   end)
   frame:SetScript("OnHide", function()
+    dialog.headerKey = nil
     bw.StopScroll(dialog)
     if dialog.spec.onHide then dialog.spec.onHide(dialog) end
     if not dialog.quiet then
@@ -523,24 +554,36 @@ function P:Open(keep)
     self:StandDown()
     return
   end
+  -- A deferred page event can outlive the native conversation.
+  if not self:NativeShown() then
+    self:Finish()
+    return
+  end
+  if self.spec.ready and not self.spec.ready(self) then return false end
   if not self.built then self:Build() end
-  self:Conceal(true)
   if not keep then self.offset = 0 end
-  self.frame:Show()
   self.spec.render(self)
+  self:Conceal(true)
+  self.frame:Show()
 end
 
 -- A page event: drawn next frame, after the client has filled its own window.
 function P:Request(keep)
   if self.failed then return end
-  local okLoaded, loaded = M.CallGlobal("IsAddOnLoaded", "unrealQuest")
-  if not (okLoaded and loaded) then self:Conceal(true) end
   local dialog, id = self, self.spec.name .. ".show"
-  M.RegisterUpdate(id, 0.01, function()
+  local deadline = GetTime() + 2
+  local function TryOpen()
     M.UnregisterUpdate(id)
-    local ok, err = pcall(dialog.Open, dialog, keep)
-    if not ok then dialog:Fail(err) end
-  end)
+    local ok, result = pcall(dialog.Open, dialog, keep)
+    if not ok then
+      dialog:Fail(result)
+    elseif result == false then
+      -- Keep the native window usable while uncached dialogue data arrives.
+      dialog:Finish()
+      if GetTime() < deadline then M.RegisterUpdate(id, 0.1, TryOpen) end
+    end
+  end
+  M.RegisterUpdate(id, 0.01, TryOpen)
 end
 
 function P:Shown()

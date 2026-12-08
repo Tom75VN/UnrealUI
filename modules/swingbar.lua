@@ -1095,15 +1095,17 @@ function SB:OnEnable()
   U.RegisterEvent("SPELLCAST_CHANNEL_START", OnRangedCastEvent)
   U.RegisterEvent("SPELLCAST_CHANNEL_STOP", OnRangedCastEvent)
   U.RegisterEvent("UNIT_INVENTORY_CHANGED", refresh)
-  U.RegisterEvent("PLAYER_ENTERING_WORLD", refresh)
-  U.RegisterEvent("ACTIONBAR_SLOT_CHANGED", function()
-    U.InvalidateRangedAttack()
+  U.RegisterEvent("PLAYER_ENTERING_WORLD", function(event)
+    U.ForgetRangedActionName(event)
+    refresh()
+  end)
+  U.RegisterEvent("ACTIONBAR_SLOT_CHANGED", function(event, slot)
+    U.ForgetRangedActionName(event, slot)
     nextRangeAt = 0
   end)
-  U.RegisterEvent("ACTIONBAR_PAGE_CHANGED", function()
-    U.InvalidateRangedAttack()
-    nextRangeAt = 0
-  end)
+  -- Not ACTIONBAR_PAGE_CHANGED: slots 1-120 are absolute, so a page change
+  -- moves no action, and the full rescan after it was a frame spike on every
+  -- page change (mobile page buttons, user report 2026-12-08).
 
   UpdateTickRate()
   U.ApplySwingBar()

@@ -95,7 +95,7 @@ function np.PreviewExtent(overlay, role, cfg)
     down = down + (overlay.castGap or 2) + overlay.castHeight
   end
   if cfg.showGuild and role.guild then down = down + np.PREVIEW_GUILD end
-  if role.target and cfg.comboPoints and (role.combo or 0) > 0 then
+  if role.target and np.ComboEnabled(cfg) and (role.combo or 0) > 0 then
     down = down + np.COMBO_GAP + cfg.comboSize
   end
   down = math.max(down, auraDown)

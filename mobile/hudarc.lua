@@ -158,6 +158,8 @@ local function Place(button, size, x, y, uiEff, keepPoint, anchor)
   if want and not Near(scale, want, 0.001) then
     Call(button, "SetScale", want)
     eff = eff / scale * want
+    -- The round icon follows its new scale at once (roundbuttons.lua).
+    if M.roundButtons then M.roundButtons.Relayout(button) end
   end
 
   if keepPoint then return end
@@ -399,13 +401,18 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
       onClick = arc.ChooseSpell,
     }))
   end
+  local add
   if button then
-    table.insert(widgets, button(frame, {
+    add = button(frame, {
       text = M.L("HUD_ADD_BUTTON"),
       beside = true,
       onClick = function() if M.hudPins then M.hudPins.Add() end end,
-    }))
+    })
+    table.insert(widgets, add)
   end
+  -- A filled slot's panel: Clear slot on a line of its own.
+  local clear = slotPanel and M.hudExtra and M.hudExtra.ClearButton(frame, arc.PanelAction)
+  if clear then table.insert(widgets, clear) end
   local prefix = slotPanel and "UnrealUIMobileSpell" or "UnrealUIMobileSpells"
   local check = U.CreateCheckbox(frame, {
     name = prefix .. "FreeMode",
@@ -445,6 +452,14 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
     table.insert(widgets, heading)
   end
   return widgets, function(id)
+    -- With every extra button added it says so, greyed out.
+    local pins = M.hudPins
+    if add and pins then
+      local full = pins.Full()
+      add.text = full and string.format(M.L("HUD_ADD_BUTTON_MAX"), pins.max, pins.max)
+        or M.L("HUD_ADD_BUTTON")
+      add.SetEnabled(not full)
+    end
     check.SetValue(arc.Free())
     pages.SetValue(not arc.PagesOff())
     pages.SetEnabled(arc.Free())
@@ -454,7 +469,15 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
     if slotPanel and type(id) == "string" then
       arc.panelSlot = tonumber(string.sub(id, string.len(arc.slotId) + 1))
     end
+    if clear then clear.Update() end
   end
+end
+
+-- The action slot of the slot the panel is open for, on the page shown.
+function arc.PanelAction()
+  local slot, extra = arc.panelSlot, M.hudExtra
+  if not slot or not extra then return nil end
+  return extra.PageSlot(arc.Page(), slot)
 end
 
 -- Free mode swaps the anchors, which would close the panel it was toggled in
@@ -620,7 +643,13 @@ function arc.KeepNative(name)
   if not visible then return end
   local button = Global(name)
   local _, shown = Call(button, "IsShown")
-  if not shown then Call(button, "Show") end
+  if not shown then
+    -- Shown again where it was placed: its OnShow asks for no layout pass,
+    -- else a client hiding it each frame of a held page cost a pass a frame.
+    arc.reshowing = true
+    Call(button, "Show")
+    arc.reshowing = false
+  end
   local _, alpha = Call(button, "GetAlpha")
   if tonumber(alpha) and tonumber(alpha) < 0.01 then Call(button, "SetAlpha", 1) end
 end
@@ -821,42 +850,86 @@ function arc.Settle()
   arc.settleUntil = GetTime() + arc.settle
 end
 
-local function OnMoved()
-  if not arc.busy then arc.Apply() end
+-- A client move re-places only the button it moved, at once and as the full
+-- pass would (fan slot `i`, or target / jump when `i` is nil); the rest of the
+-- pass (art, layers) follows on the next frame. Each client SetPoint /
+-- SetScale used to run the whole layout, so a client re-laying the fan when a
+-- spell page is held ran dozens of full passes in one frame (user report
+-- 2026-12-08). In combat the full pass moves no client button either.
+local function OnMoved(name, i)
+  if arc.busy then return end
+  arc.Request()
+  if Locked() and not (M.gamepadBar and M.gamepadBar.movesHud) then return end
+  local button, uiEff = Global(name), Num(UIParent, "GetEffectiveScale")
+  if not button or not uiEff or not Global("ActionButton1") then return end
+  arc.busy = true
+  pcall(arc.Group)
+  if i then
+    pcall(PlaceInGroup, button, i, uiEff)
+  else
+    pcall(arc.PlaceNative, name, button, uiEff)
+  end
+  arc.busy = false
+end
+
+-- A client update or a button showing asks for one pass on the next frame
+-- instead of running the whole layout at once: ActionButton_Update runs per
+-- button and every button's OnShow fires when the HUD comes back (an NPC
+-- window closing), so each request was a full pass, dozens in one frame,
+-- and OnShow also re-placed the HUD every frame for arc.settle seconds (MuMu
+-- frame trace, 2026-12-08). A button that is shown again sits where it was
+-- placed; a real client move still goes through OnMoved at once, and the
+-- arc.period recheck stays the fallback.
+arc.pending = false
+function arc.Request()
+  arc.pending = true
 end
 
 local function OnShown()
-  arc.Settle()
-  arc.Apply()
+  if not arc.reshowing then arc.Request() end
 end
 
-function arc.HookButton(name)
+-- `i`: the button's fan slot (1-10), nil for target and jump.
+function arc.HookButton(name, i)
   arc.buttonHooked = arc.buttonHooked or {}
   if arc.buttonHooked[name] then return end
   local button = Global(name)
   if not button then return end
   arc.buttonHooked[name] = true
   if type(hooksecurefunc) == "function" then
-    pcall(hooksecurefunc, button, "SetPoint", OnMoved)
-    pcall(hooksecurefunc, button, "SetScale", OnMoved)
+    local moved = function() OnMoved(name, i) end
+    pcall(hooksecurefunc, button, "SetPoint", moved)
+    pcall(hooksecurefunc, button, "SetScale", moved)
   end
   Call(button, "HookScript", "OnShow", OnShown)
+end
+
+-- One fan slot's button placed alone (hudextra.lua's slot 9-10 buttons, our
+-- own frames: placed in combat too, as in the full pass).
+function arc.PlaceSlot(button, i)
+  if arc.busy then return end
+  local uiEff = Num(UIParent, "GetEffectiveScale")
+  if not button or not uiEff then return end
+  arc.busy = true
+  pcall(arc.Group)
+  pcall(PlaceInGroup, button, i, uiEff)
+  arc.busy = false
 end
 
 -- Native updates can re-run the client's layout: re-check right after.
 function arc.Hook()
   if not arc.hooked and type(hooksecurefunc) == "function" then
-    arc.hooked = pcall(hooksecurefunc, "ActionButton_Update", arc.Apply)
+    arc.hooked = pcall(hooksecurefunc, "ActionButton_Update", arc.Request)
   end
   local i, p
   for p = 1, table.getn(arc.prefixes) do
     for i = 1, arc.last do
-      arc.HookButton(arc.prefixes[p] .. i)
+      arc.HookButton(arc.prefixes[p] .. i, i)
     end
   end
   local name
   for name in pairs(arc.native) do
-    arc.HookButton(name)
+    arc.HookButton(name, nil)
   end
 end
 
@@ -908,8 +981,9 @@ driver:SetScript("OnUpdate", function()
   local now = GetTime()
   if lastTick then elapsed = elapsed + (now - lastTick) end
   lastTick = now
-  if now >= arc.settleUntil and elapsed < arc.period then return end
+  if now >= arc.settleUntil and elapsed < arc.period and not arc.pending then return end
   elapsed = 0
+  arc.pending = false
   if not Global("ActionButton1") then return end
   arc.Hook()
   arc.Apply()

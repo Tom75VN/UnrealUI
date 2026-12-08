@@ -643,6 +643,18 @@ local function FollowNative()
     x, y = geometry.offsetX, geometry.offsetY
   end
 
+  -- Runs on the 1 s tick: re-anchor only when the anchor no longer sits on
+  -- the native bar at this offset (the handle relayouts on every write).
+  local okCount, count = pcall(anchor.GetNumPoints, anchor)
+  if okCount and tonumber(count) == 1 then
+    local point, relative, relativePoint, px, py = U.GetFramePoint(anchor, 1)
+    if relative == native and point == "CENTER" and relativePoint == "CENTER"
+       and math.abs((tonumber(px) or 0) - x) <= DRIFT_EPSILON
+       and math.abs((tonumber(py) or 0) - y) <= DRIFT_EPSILON then
+      return
+    end
+  end
+
   pcall(function()
     anchor:ClearAllPoints()
     anchor:SetPoint("CENTER", native, "CENTER", x, y)

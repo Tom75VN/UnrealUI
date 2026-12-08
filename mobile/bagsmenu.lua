@@ -34,7 +34,6 @@ function menu.Panel(title)
   local p = CreateFrame("Frame", nil, bw.frame)
   p:Hide()
   p:EnableMouse(true)
-  p:SetFrameLevel(bw.frame:GetFrameLevel() + 40)
   p:SetWidth(menu.width * k)
   bw.NineSlice(p, "BACKGROUND", "MenuFrame", 18)
   p:SetPoint("TOPRIGHT", bw.more, "BOTTOMRIGHT", 14 * k, -18 * k)
@@ -79,7 +78,6 @@ function menu.Row(p, rows, index, onClick)
   row = CreateFrame("Button", nil, p)
   row:SetWidth((menu.width - 12) * k)
   row:SetHeight(menu.rowHeight * k)
-  row:SetFrameLevel(p:GetFrameLevel() + 2)
   row.shade = bw.Texture(row, "BACKGROUND", "Interface\\BUTTONS\\WHITE8X8")
   row.shade:SetAllPoints(row)
   row.shade:SetVertexColor(1, 0.82, 0.3, 0.12)
@@ -110,23 +108,41 @@ function menu.PaintRow(row, label, icon)
   row.label:SetPoint("LEFT", row, "LEFT", 94 * k, 0)
 end
 
+-- The panel and its catcher go a strata above the window, so no frame level in
+-- it can lie over them (user report 2026-12-09: the menu under the bag slots).
+-- Run on every open: Dock and Undock change the window's strata and levels. The
+-- offsets also clear a docked item panel, in the same strata (dt.Raise).
+function menu.Lift(frame, offset)
+  bw.detail.Restrata(frame, 1)
+  local level = bw.frame:GetFrameLevel() + offset
+  frame:SetFrameLevel(level)
+  local children = { frame:GetChildren() }
+  local i
+  for i = 1, table.getn(children) do children[i]:SetFrameLevel(level + 2) end
+end
+
 -- A tap anywhere else on the window only closes the open panel.
 function menu.Catch(shown)
   if not menu.catcher then
     local catcher = CreateFrame("Button", nil, bw.frame)
     menu.catcher = catcher
     catcher:SetAllPoints(bw.frame)
-    catcher:SetFrameLevel(bw.frame:GetFrameLevel() + 30)
     catcher:EnableMouse(true)
     catcher:SetScript("OnClick", function() bw.CloseMenu() end)
   end
-  if shown then menu.catcher:Show() else menu.catcher:Hide() end
+  if shown then
+    menu.Lift(menu.catcher, 60)
+    menu.catcher:Show()
+  else
+    menu.catcher:Hide()
+  end
 end
 
 function menu.Show(panel)
   bw.CloseMenu()
   menu.Catch(true)
   bw.more.SetOpen(true)
+  menu.Lift(panel, 70)
   panel:Show()
   menu.open = panel
 end

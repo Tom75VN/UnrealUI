@@ -7,8 +7,9 @@
 -- (core/moverpanel.lua), built here from the same specs, so every value,
 -- range and callback is the desktop one.
 --
---   Toolbar: Grid, Magnet, Settings, Save and exit. Top of the screen, on the
---            first side where it covers no anchor.
+--   Toolbar: Grid, Settings, Save and exit. Top of the screen, on the
+--            first side where it covers no anchor. A finger drags it anywhere
+--            (user request 2026-12-08); that place is kept until "Reset".
 --   Panel:   one, the selected frame's options (tabs by section), docked on
 --            the side away from it, or the global ones, on the side where it
 --            covers fewer anchors. << / >> beside the X moves it across until
@@ -88,23 +89,23 @@ E.COLOR = {
 }
 
 M.AddStrings("enUS", {
-  EDIT_GRID = "Grid", EDIT_MAGNET = "Magnet", EDIT_SETTINGS = "Settings",
+  EDIT_GRID = "Grid", EDIT_SETTINGS = "Settings",
   EDIT_TAB_LAYOUT = "Layout", EDIT_TAB_TEXT = "Text", EDIT_TAB_HOTS = "HoTs",
   EDIT_RESET_POSITION = "Reset position", EDIT_SIZE = "Size",
 })
 M.AddStrings("frFR", {
-  EDIT_GRID = "Grille", EDIT_MAGNET = "Aimant", EDIT_SETTINGS = "Reglages",
+  EDIT_GRID = "Grille", EDIT_SETTINGS = "Reglages",
   EDIT_TAB_LAYOUT = "Disposition", EDIT_TAB_TEXT = "Texte",
   EDIT_TAB_HOTS = "Soins",
   EDIT_RESET_POSITION = "Reinitialiser la position", EDIT_SIZE = "Taille",
 })
 M.AddStrings("ruRU", {
-  EDIT_GRID = "Сетка", EDIT_MAGNET = "Магнит", EDIT_SETTINGS = "Настройки",
+  EDIT_GRID = "Сетка", EDIT_SETTINGS = "Настройки",
   EDIT_TAB_LAYOUT = "Макет", EDIT_TAB_TEXT = "Текст", EDIT_TAB_HOTS = "HoT",
   EDIT_RESET_POSITION = "Сбросить позицию", EDIT_SIZE = "Размер",
 })
 M.AddStrings("zhCN", {
-  EDIT_GRID = "网格", EDIT_MAGNET = "磁吸", EDIT_SETTINGS = "设置",
+  EDIT_GRID = "网格", EDIT_SETTINGS = "设置",
   EDIT_TAB_LAYOUT = "布局", EDIT_TAB_TEXT = "文字", EDIT_TAB_HOTS = "持续治疗",
   EDIT_RESET_POSITION = "重置位置", EDIT_SIZE = "尺寸",
 })
@@ -227,6 +228,8 @@ function E.Control(model)
   model.SetValue = function(value) model.value = value end
   model.GetValue = function() return model.value end
   model.SetEnabled = function(enabled) model.enabled = enabled and true or false end
+  -- A hidden model takes no line (E.Models); the next paint lays it out.
+  model.SetShown = function(shown) model.hidden = not shown end
   return model
 end
 
@@ -392,7 +395,7 @@ function E.Models()
   local i
   for i = 1, count do
     local model = models[i]
-    if model.section == E.section then
+    if model.section == E.section and not model.hidden then
       -- The only heading of a tab repeats the tab's own name.
       local alone = model.kind == "heading" and E.section == "auras" and
         model.text == U.L("UF_TAB_AURAS")
@@ -676,6 +679,12 @@ function E.DrawSlider(row, model, width)
   E.Client.ShowObject(track)
 end
 
+-- A disabled panel button is dim (and takes no tap, below).
+function E.ButtonColor(model)
+  if model.enabled == false then return E.COLOR.off end
+  return model.color or E.COLOR.danger
+end
+
 function E.DrawRow(row, line, width)
   local spec = E.SPEC
   local model, kind = line.model, line.kind
@@ -765,13 +774,13 @@ function E.DrawRow(row, line, width)
       button.uuiModel = own
       E.At(button, row, pair[n][3], 0, each, spec.TOUCH)
       E.Face(button, "Button_Dark", own.text, spec.SMALL, each, spec.TOUCH,
-        own.color or E.COLOR.danger)
+        E.ButtonColor(own))
     end
   elseif kind == "button" and row.action then
     row.action.uuiModel = model
     E.At(row.action, row, width / 6, 0, width * 2 / 3, spec.TOUCH)
     E.Face(row.action, "Button_Dark", model.text, spec.TEXT, width * 2 / 3,
-      spec.TOUCH, model.color or E.COLOR.danger)
+      spec.TOUCH, E.ButtonColor(model))
   end
 end
 
@@ -934,8 +943,11 @@ function E.DrawPanel()
   -- The screen left for it: clear of the toolbar where it is over this side.
   local top, bottom = spec.SAFE_Y, spec.SAFE_Y
   if E.barX < x + width and E.barX + E.barWidth > x then
-    local reserve = spec.SAFE_Y + E.BarHeight() + 8
-    if E.barSide == "BOTTOM" then bottom = reserve else top = reserve end
+    if E.barSide == "BOTTOM" then
+      bottom = math.max(bottom, E.H - E.barY + 8)
+    else
+      top = math.max(top, E.barY + E.BarHeight() + 8)
+    end
   end
   local room = E.H - top - bottom
 
@@ -988,6 +1000,43 @@ function E.BarHeight()
   return E.SPEC.TOUCH + E.SPEC.BAR_PAD * 2
 end
 
+-- The place the player dragged the toolbar to, per character; design units.
+function E.SavedBar()
+  local saved = type(UnrealUIMobileDB) == "table" and UnrealUIMobileDB.editBar
+  if type(saved) == "table" and tonumber(saved.x) and tonumber(saved.y) then
+    return saved
+  end
+  return nil
+end
+
+function E.ClampBar(x, y)
+  return math.max(0, math.min(x, E.W - E.barWidth)),
+    math.max(0, math.min(y, E.H - E.BarHeight()))
+end
+
+-- Which half it is in: the hint and the panel go on the other side of it.
+function E.BarSideAt(y)
+  return y + E.BarHeight() / 2 > E.H / 2 and "BOTTOM" or "TOP"
+end
+
+-- A finger that started on the toolbar. Nothing moves within the slop, so a
+-- tap stays a tap.
+function E.DragBar(touch, x, y, px, now)
+  local dx, dy = x - touch.x, y - touch.y
+  if not touch.moving then
+    if math.max(math.abs(dx), math.abs(dy)) < E.SLOP * px then return end
+    touch.moving = true
+  end
+  E.draggedAt, E.barDraggedAt = now, now
+  E.barX, E.barY = E.ClampBar(touch.barX + dx / px, touch.barY - dy / px)
+  E.barSide = E.BarSideAt(E.barY)
+  if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
+  UnrealUIMobileDB.editBar = { x = E.barX, y = E.barY }
+  E.At(E.bar, getglobal("UIParent"), E.barX, E.barY, E.barWidth, E.BarHeight())
+  -- The hint and the panel follow on the next full paint.
+  E.dirty = true
+end
+
 -- The first side where the toolbar covers no anchor.
 function E.PickBarSide(width)
   local spec = E.SPEC
@@ -1023,7 +1072,6 @@ function E.DrawBar(place)
   local config = U.MoverEditOptions().Config()
   local items = {
     { "grid", M.L("EDIT_GRID"), config.gridShown },
-    { "magnet", M.L("EDIT_MAGNET"), U.MoverEditOptions().Magnet() },
     { "settings", M.L("EDIT_SETTINGS"), E.mode == "global" },
     { "save", U.L("MOVER_SAVE_EXIT"), false },
   }
@@ -1033,7 +1081,11 @@ function E.DrawBar(place)
     total = total + widths[i] + (i > 1 and spec.BAR_GAP or 0)
   end
   E.barWidth = total
-  if place or not E.barX then
+  local saved = E.SavedBar()
+  if saved then
+    E.barX, E.barY = E.ClampBar(saved.x, saved.y)
+    E.barSide = E.BarSideAt(E.barY)
+  elseif place or not E.barX then
     E.barSide, E.barX, E.barY = E.PickBarSide(total)
   end
   E.At(E.bar, getglobal("UIParent"), E.barX, E.barY, total, E.BarHeight())
@@ -1158,6 +1210,16 @@ function E.Build()
   E.swap.uuiAction = "swap"
   E.area = E.Client.CreateMobileJournalPanel(E.NAME .. "Area", E.panel, 0)
 
+  -- "Reset" puts the toolbar back to choosing its own side.
+  if type(U.OnPositionReset) == "function" then
+    U.OnPositionReset(function()
+      if type(UnrealUIMobileDB) == "table" then UnrealUIMobileDB.editBar = nil end
+      E.barX = nil
+      E.dirty = true
+      return false
+    end)
+  end
+
   E.ticker = CreateFrame("Frame")
   E.ticker:SetScript("OnUpdate", function()
     if E.shown and not pcall(E.Tick) then E.errors = (E.errors or 0) + 1 end
@@ -1261,11 +1323,16 @@ function E.StepTouch(now)
 
   local limit = (touch and touch.axis == "slide") and E.GAP or E.TOUCH_GAP
   if not touch or gap > limit or
-     (touch.axis == "scroll" and math.abs(y - touch.lastY) > E.JUMP * px) then
+     (touch.axis == "scroll" and math.abs(y - touch.lastY) > E.JUMP * px) or
+     (touch.bar and (math.abs(x - touch.lastX) > E.JUMP * px or
+                     math.abs(y - touch.lastY) > E.JUMP * px)) then
     -- A new touch: on the list it catches a glide.
     E.SlideEnd()
     E.touch = nil
-    if E.mode and E.Client.IsCursorOnObject(E.area, x, y) then
+    if E.Client.IsCursorOnObject(E.bar, x, y) then
+      E.touch = { bar = true, x = x, y = y, lastX = x, lastY = y,
+                  barX = E.barX, barY = E.barY }
+    elseif E.mode and E.Client.IsCursorOnObject(E.area, x, y) then
       E.touch = { x = x, y = y, lastY = y, at = now, velocity = 0,
                   track = E.TrackUnder(x, y) }
       if E.velocity ~= 0 then
@@ -1273,6 +1340,12 @@ function E.StepTouch(now)
         E.caughtAt = now
       end
     end
+    return
+  end
+
+  if touch.bar then
+    touch.lastX, touch.lastY = x, y
+    E.DragBar(touch, x, y, px, now)
     return
   end
 
@@ -1373,6 +1446,10 @@ function E.OnTap(button)
       action == "track" or action == "button") and E.TapBlocked() then
     return
   end
+  -- The release that ends a toolbar drag presses nothing.
+  if action == "tool" and E.Now() - (E.barDraggedAt or -10) < E.TAP_GUARD then
+    return
+  end
   local options = U.MoverEditOptions()
   local model = button.uuiModel
 
@@ -1383,8 +1460,6 @@ function E.OnTap(button)
       return
     elseif tool == "grid" then
       options.SetGrid(not options.Config().gridShown)
-    elseif tool == "magnet" then
-      options.SetMagnet(not options.Magnet())
     elseif tool == "settings" then
       if E.mode == "global" then
         E.mode = nil
@@ -1432,6 +1507,7 @@ function E.OnTap(button)
       E.RunRefresh()
     end
   elseif action == "button" and model and model.onClick then
+    if model.enabled == false then return end
     model.onClick()
   end
   E.global = nil

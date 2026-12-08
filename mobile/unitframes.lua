@@ -32,6 +32,18 @@ local ART = "Interface\\AddOns\\unrealUI\\media\\Textures\\modern-wow\\unitframe
 uf.period = 0.25
 uf.fullPeriod = 2
 
+-- The player's 2D portrait in the desktop-built Modern WoW frame, mobile only:
+-- its circle stopped short of the ring and sat right of the opening, leaving a
+-- see-through crescent (user report 2026-12-08). Measured on the art, the
+-- opening is centred 1 left and 0.5 up of the portrait box, radius ~28; the
+-- circle is ~0.93 of the icon, so 64 of 68 ends it just under the metal.
+-- Read when the frame is built, after this file has loaded.
+local media = UnrealUI and UnrealUI.media and UnrealUI.media.modernWow
+local playerRing = media and media.ring and media.ring.playerFrame
+if playerRing then
+  playerRing.iconX, playerRing.iconY, playerRing.iconGrow = -1, 0.5, -4
+end
+
 -- One entry per frame family. `ring` is the portrait centre on the canvas,
 -- `portrait` the native portrait side it was laid out for (stock XML), bars
 -- are { x, y, w, h } on the canvas, inside the art's openings.

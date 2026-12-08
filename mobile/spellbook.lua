@@ -5,7 +5,9 @@
 -- (quickmicrobar.lua). Left: the spell tabs, filters, search and a paged
 -- two-column spell grid. Right: the selected spell's card and "Assign to
 -- Action Bar": a page picker and the HUD arc (mobile/hudarc.lua offsets) as
--- slots; Assign places the spell there, Clear Slot empties it.
+-- slots; Assign places the spell there, Clear Slot empties it. A Pet tab,
+-- while the pet has spells, lists them; its lower section turns a spell's
+-- autocast on and off instead (CastSpell is protected, so none is cast here).
 --
 -- Drawn with the quest journal's helpers and art (QJ.Client,
 -- mobile/questjournalclient.lua): same design units (941-high screen times
@@ -57,6 +59,7 @@ SB.SPEC = {
   LEFT_SHARE = 0.47,
   TAB_TOP = 132, TAB_HEIGHT = 62, TAB_INSET = 20, TAB_GAP = 14,
   TAB_ICON = 38, TAB_ICON_X = 16, TAB_SIZE = 28,
+  TAB_TIGHT_GAP = 8, TAB_PAD = 8, TAB_ICON_GAP = 6, TAB_SHORT_SIZE = 26,
   FILTER_TOP = 222, FILTER_HEIGHT = 52, FILTER_WIDTH = 214, FILTER_GAP = 16, FILTER_INSET = 28,
   FILTER_SIZE = 25, FILTER_TEXT_X = 20, ARROW_HEIGHT = 30, ARROW_RIGHT = 14,
   -- Bronze-framed bands: the filter row and the spell list, SECTION_X in
@@ -330,6 +333,40 @@ function SB.BookType()
   return book
 end
 
+function SB.PetBook()
+  local book = Global("BOOKTYPE_PET")
+  if type(book) ~= "string" or book == "" then book = "pet" end
+  return book
+end
+
+-- The Pet tab, while the pet has spells. None while a slot is being filled
+-- from Edit Mode: pet spells do not go on the player's bars.
+function SB.PetTab()
+  if SB.pick then return nil end
+  local ok, count = Call("HasPetSpells")
+  count = ok and tonumber(count) or 0
+  if count < 1 then return nil end
+  local iconOk, icon = Call("GetPetIcon")
+  return { key = "pet", name = L("MOBILE_SPELLBOOK_TAB_PET"), icon = iconOk and icon or nil,
+    offset = 0, count = count, book = SB.PetBook() }
+end
+
+-- The pet bar's spell slot (4-7) holding `spell`, whether it can autocast and
+-- whether that is on. Read and toggled through the bar because
+-- GetSpellAutocast / ToggleSpellAutocast are documented to take an index in
+-- "the pet autocast spell list", not the spellbook's, and an Imp's one spell
+-- cannot tell the two apart (MuMu 2026-12-08). nil: not on the pet bar.
+function SB.Autocast(spell)
+  local slot
+  for slot = 4, 7 do
+    local ok, name, _, _, _, _, can, on = Call("GetPetActionInfo", slot)
+    if ok and name == spell.name then
+      return slot, can and can ~= 0 and true or false, on and on ~= 0 and true or false
+    end
+  end
+  return nil, false, false
+end
+
 function SB.ReadTabs()
   local tabs = {}
   local ok, count = Call("GetNumSpellTabs")
@@ -342,6 +379,8 @@ function SB.ReadTabs()
       table.insert(tabs, { key = index, name = name, icon = icon, offset = offset, count = spells })
     end
   end
+  local pet = SB.PetTab()
+  if pet then table.insert(tabs, pet) end
   return tabs
 end
 
@@ -366,7 +405,7 @@ function SB.ReadSpell(index, book)
   local iconOk, icon = Call("GetSpellTexture", index, book)
   rank = type(rank) == "string" and rank or ""
   return {
-    index = index, name = name, rank = rank,
+    index = index, name = name, rank = rank, book = book,
     icon = iconOk and type(icon) == "string" and icon or nil,
     passive = SB.IsPassive(index, book, rank),
   }
@@ -379,17 +418,18 @@ local function Lower(text)
   return string.lower(type(text) == "string" and text or "")
 end
 
--- The spells shown: the selected tab, or every tab while searching, through
--- the type and rank filters. Highest rank keeps a name's last book entry
+-- The spells shown: the selected tab, or every tab of the player's while
+-- searching (the Pet tab searches itself), through the type and rank filters. Highest rank keeps a name's last book entry
 -- (ranks are listed in rising order).
 function SB:Spells(tabs)
-  local book = SB.BookType()
+  local pet = self.tab == "pet"
   local list, byName = {}, {}
   local query = Lower(self.searchText)
   local n
   for n = 1, table.getn(tabs) do
     local tab = tabs[n]
-    if query ~= "" or tab.key == self.tab then
+    if (tab.key == "pet") == pet and (query ~= "" or tab.key == self.tab) then
+      local book = tab.book or SB.BookType()
       -- The tab read whole first: a name's last entry is its highest rank.
       local read, last = {}, {}
       local index
@@ -405,7 +445,7 @@ function SB:Spells(tabs)
       for r = 1, table.getn(read) do
         local spell = read[r]
         spell.highest = last[spell.name] == spell.index
-        spell.missing = SB.NotOnBars(spell)
+        spell.missing = not pet and SB.NotOnBars(spell)
         local keep = true
         if keep and self.filter == "active" then keep = not spell.passive end
         if keep and self.filter == "passive" then keep = spell.passive end
@@ -571,7 +611,7 @@ function SB.ReadDetail(spell)
   if not tip or not spell then return detail end
   pcall(tip.ClearLines, tip)
   pcall(tip.SetOwner, tip, Global("WorldFrame") or UIParent, "ANCHOR_NONE")
-  local ok = pcall(tip.SetSpell, tip, spell.index, SB.BookType())
+  local ok = pcall(tip.SetSpell, tip, spell.index, spell.book or SB.BookType())
   local countOk, count = pcall(tip.NumLines, tip)
   count = ok and countOk and tonumber(count) or 0
   local lines = {}
@@ -1137,6 +1177,7 @@ function SB:LayoutRight(spec, journal)
   At(self.actionRule, innerX, ruleTop, innerWidth / 2, spec.DETAIL_RULE)
   At(self.actionRuleRight, innerX + innerWidth / 2, ruleTop, innerWidth / 2, spec.DETAIL_RULE)
   local buttonWidth = (innerWidth - spec.ACTION_GAP) / 2
+  self.actionX, self.buttonsTop = innerX, buttonsTop
   At(self.assignButton, innerX, buttonsTop, buttonWidth, spec.ACTION_HEIGHT)
   At(self.clearButton, innerX + buttonWidth + spec.ACTION_GAP, buttonsTop, buttonWidth, spec.ACTION_HEIGHT)
   self.actionWidth = buttonWidth
@@ -1156,11 +1197,15 @@ function SB:LayRound(button, size)
   local arc = SB.ARC
   local side = S(size)
   local S0 = side * arc.iconShare
-  local off = (side - S0) / 2
   local half = S0 / 2
   local r = half * (st.main and arc.mainDisc or arc.disc)
   local h = S0 / arc.strips
-  local span = arc.crop1 - arc.crop0
+  -- The crop spans the circle the ring leaves visible, as on the HUD
+  -- (roundbuttons.lua ringView).
+  local mid0 = (arc.crop0 + arc.crop1) / 2
+  local round = M.roundButtons
+  local view = round and (st.main and round.mainRingView or round.ringView) or 1
+  local per = (arc.crop1 - arc.crop0) / (S0 * view)
   Client.PlaceMapDrawerObject(st.ring, "CENTER", button, "CENTER", 0, 0)
   Client.SetObjectSize(st.ring, S0, S0)
   Client.PlaceMapDrawerObject(st.disc, "CENTER", button, "CENTER", 0, 0)
@@ -1172,11 +1217,11 @@ function SB:LayRound(button, size)
     local mid = math.abs((n - 0.5) * h - half)
     if tex and mid < r then
       local hw = math.sqrt(r * r - mid * mid)
-      Client.PlaceMapDrawerObject(tex, "TOPLEFT", button, "TOPLEFT", off + half - hw, -(off + (n - 1) * h))
+      -- From the centre, as the ring: the two cannot drift apart sideways.
+      Client.PlaceMapDrawerObject(tex, "TOP", button, "CENTER", 0, half - (n - 1) * h)
       Client.SetObjectSize(tex, hw * 2, h)
-      pcall(tex.SetTexCoord, tex,
-        arc.crop0 + (half - hw) / S0 * span, arc.crop0 + (half + hw) / S0 * span,
-        arc.crop0 + ((n - 1) * h) / S0 * span, arc.crop0 + (n * h) / S0 * span)
+      pcall(tex.SetTexCoord, tex, mid0 - hw * per, mid0 + hw * per,
+        mid0 - (half - (n - 1) * h) * per, mid0 - (half - n * h) * per)
       st.inDisc[n] = true
     else
       st.inDisc[n] = false
@@ -1428,37 +1473,102 @@ function SB:TabButton(n)
   return tab
 end
 
+-- A tab name's first three characters (UTF-8) and a dot; up to three stay
+-- whole.
+function SB.ShortName(name)
+  local count = 0
+  local i
+  for i = 1, string.len(name) do
+    local byte = string.byte(name, i)
+    if byte < 128 or byte >= 192 then
+      count = count + 1
+      if count > 3 then return string.sub(name, 1, i - 1) .. "." end
+    end
+  end
+  return name
+end
+
+-- Whether equal tabs `width` wide cannot hold every icon and whole name.
+function SB:TabsCrowded(tabs, width)
+  local spec = SB.SPEC
+  local n
+  for n = 1, table.getn(tabs) do
+    local tab = self:TabButton(n)
+    local textLeft = width > 150 and spec.TAB_ICON_X + spec.TAB_ICON + 10 or 14
+    -- Fit cuts a text wider than 0.94 of its limit.
+    if tab and Fit(tab.label, tabs[n].name, spec.TAB_SIZE, 1000) > (width - textLeft - 12) * 0.94 then
+      return true
+    end
+  end
+  return false
+end
+
+-- The pet's family icon, else its portrait (the Character window's Pet tab).
+-- Returns false when the tab has no icon.
+function SB.SetTabIcon(texture, info)
+  if type(info.icon) == "string" and info.icon ~= "" then
+    SetIcon(texture, info.icon)
+    return true
+  end
+  if info.key ~= "pet" or not texture then return false end
+  -- SetIcon trims and remembers its path: both undone for the portrait.
+  pcall(texture.SetTexCoord, texture, 0, 1, 0, 1)
+  texture.uuiJournalPiece = nil
+  if not Call("SetPortraitTexture", texture, "pet") then return false end
+  Client.ShowObject(texture)
+  return true
+end
+
+-- Equal tabs: icon and whole name, the name centred right of the icon. When
+-- the names do not fit, every tab is its icon and a short name, centred as one.
 function SB:DrawTabs(tabs)
   local spec, journal = SB.SPEC, Client.MOBILE_JOURNAL
   local count = table.getn(tabs)
   local left = journal.MARGIN + spec.TAB_INSET
   local width = self.leftWidth - spec.TAB_INSET * 2
-  local tabWidth = count > 0 and (width - spec.TAB_GAP * (count - 1)) / count or width
+  local gap = spec.TAB_GAP
+  local tabWidth = count > 0 and (width - gap * (count - 1)) / count or width
+  local crowded = self:TabsCrowded(tabs, tabWidth)
+  if crowded then
+    gap = spec.TAB_TIGHT_GAP
+    tabWidth = (width - gap * (count - 1)) / count
+  end
   local n
   for n = 1, count do
     local tab = self:TabButton(n)
     if tab then
       local info = tabs[n]
-      local selected = self.tab == info.key and self.searchText == ""
+      local selected = self.tab == info.key and (self.searchText == "" or info.key == "pet")
+      local color = selected and Color("tabSelected") or Color("tab")
       tab.uuiSubject = info.key
-      At(tab, left + (n - 1) * (tabWidth + spec.TAB_GAP), spec.TAB_TOP, tabWidth, spec.TAB_HEIGHT)
+      At(tab, left + (n - 1) * (tabWidth + gap), spec.TAB_TOP, tabWidth, spec.TAB_HEIGHT)
       Client.SetMobileJournalSlicesFamily(tab.slices, selected and "Tab_Selected" or "Tab_Normal")
       Client.PlaceMobileJournalSlices(tab.slices, tab, S(spec.TAB_HEIGHT))
-      local hasIcon = type(info.icon) == "string" and info.icon ~= "" and tabWidth > 150
-      local textLeft = 14
+      local hasIcon = (crowded or tabWidth > 150) and SB.SetTabIcon(tab.icon, info)
       if hasIcon then
-        Pin(tab.icon, "LEFT", tab, "LEFT", spec.TAB_ICON_X, 0)
         Client.SetObjectSize(tab.icon, S(spec.TAB_ICON), S(spec.TAB_ICON))
-        SetIcon(tab.icon, info.icon)
-        textLeft = spec.TAB_ICON_X + spec.TAB_ICON + 10
       else
         Client.HideObject(tab.icon)
       end
-      local textWidth = Fit(tab.label, info.name, spec.TAB_SIZE, tabWidth - textLeft - 12,
-        selected and Color("tabSelected") or Color("tab"))
-      -- Centred in the room right of the icon.
-      local x = textLeft + (tabWidth - textLeft - 12 - textWidth) / 2
-      Pin(tab.label, "LEFT", tab, "LEFT", x, 2)
+      if crowded then
+        local iconRoom = hasIcon and spec.TAB_ICON + spec.TAB_ICON_GAP or 0
+        local room = tabWidth - spec.TAB_PAD * 2 - iconRoom
+        local name = info.name
+        if Fit(tab.label, name, spec.TAB_SHORT_SIZE, 1000) > room * 0.94 then name = SB.ShortName(name) end
+        local textWidth = Fit(tab.label, name, spec.TAB_SHORT_SIZE, room, color)
+        local x = (tabWidth - iconRoom - textWidth) / 2
+        if hasIcon then Pin(tab.icon, "LEFT", tab, "LEFT", x, 0) end
+        Pin(tab.label, "LEFT", tab, "LEFT", x + iconRoom, 2)
+      else
+        local textLeft = 14
+        if hasIcon then
+          Pin(tab.icon, "LEFT", tab, "LEFT", spec.TAB_ICON_X, 0)
+          textLeft = spec.TAB_ICON_X + spec.TAB_ICON + 10
+        end
+        local textWidth = Fit(tab.label, info.name, spec.TAB_SIZE, tabWidth - textLeft - 12, color)
+        -- Centred in the room right of the icon.
+        Pin(tab.label, "LEFT", tab, "LEFT", textLeft + (tabWidth - textLeft - 12 - textWidth) / 2, 2)
+      end
       Client.ShowObject(tab)
     end
   end
@@ -1690,9 +1800,10 @@ function SB:DrawCard(spell)
     return
   end
   Client.HideObject(self.emptyDetail)
-  if not self.detail or self.detailIndex ~= spell.index or self.detailNameKey ~= spell.name then
+  local key = spell.book .. ":" .. spell.index .. ":" .. spell.name
+  if not self.detail or self.detailKey ~= key then
     self.detail = SB.ReadDetail(spell)
-    self.detailIndex, self.detailNameKey = spell.index, spell.name
+    self.detailKey = key
   end
   local detail = self.detail
   SetIcon(framed.icon, spell.icon)
@@ -1728,7 +1839,6 @@ function SB:DrawCard(spell)
   Show(self.detailRuleRight, text ~= "")
   Show(self.bodyPage.frame, text ~= "")
   -- Another spell starts at the top; a redraw of the same one keeps its place.
-  local key = spell.index .. ":" .. spell.name
   if key ~= self.bodyKey then
     self.bodyKey = key
     self.bodyPage:Reset()
@@ -1760,8 +1870,55 @@ function SB:DrawEditButton(free)
   Pin(button.label, "CENTER", button, "CENTER", 0, 2)
 end
 
-function SB:DrawAssign(spell)
+-- The Pet tab's lower section: the selected spell's autocast, in place of the
+-- bar picker. Its one button is Assign's, centred; DrawAssign puts it back.
+function SB:DrawAutocast(spell)
   local spec = SB.SPEC
+  local width = self.innerWidth - spec.ASSIGN_X * 2
+  local hidden = { self.pageText, self.clearButton, self.arcPanel, self.editButton, self.brackets }
+  local n
+  for n = 1, 5 do
+    if hidden[n] then Client.HideObject(hidden[n]) end
+  end
+  for n = 1, SB.PAGES do
+    if self.pageButtons[n] then Client.HideObject(self.pageButtons[n]) end
+  end
+  self.bracketKey = nil
+  local slot, can, on
+  if spell and not spell.passive then slot, can, on = SB.Autocast(spell) end
+  Fit(self.assignTitle, L("MOBILE_SPELLBOOK_AUTOCAST_TITLE"), spec.ASSIGN_TITLE_SIZE, width, Color("heading"))
+  At(self.slotText, spec.ASSIGN_X, spec.PAGE_Y, nil, nil, self.assign)
+  Show(self.slotText, can)
+  if can then
+    Fit(self.slotText, L(on and "MOBILE_SPELLBOOK_AUTOCAST_ON" or "MOBILE_SPELLBOOK_AUTOCAST_OFF"),
+      spec.SLOT_SIZE, width, on and Color("tabSelected") or Color("cream"))
+  end
+  At(self.hintText, spec.ASSIGN_X, can and spec.PAGE_Y + 42 or spec.PAGE_Y, nil, nil, self.assign)
+  local hint = "MOBILE_SPELLBOOK_AUTOCAST_NONE"
+  if can then
+    hint = "MOBILE_SPELLBOOK_AUTOCAST_HINT"
+  elseif spell and not spell.passive and not slot then
+    hint = "MOBILE_SPELLBOOK_AUTOCAST_OFF_BAR"
+  end
+  Wrap(self.hintText, L(hint), spec.HINT_SIZE, width, Color("muted"))
+  Show(self.assignButton, can)
+  if not can then return end
+  At(self.assignButton, self.actionX + (self.innerWidth - self.actionWidth) / 2, self.buttonsTop,
+    self.actionWidth, spec.ACTION_HEIGHT)
+  Fit(self.assignButton.label, L(on and "MOBILE_SPELLBOOK_AUTOCAST_DISABLE" or "MOBILE_SPELLBOOK_AUTOCAST_ENABLE"),
+    spec.ACTION_SIZE, self.actionWidth - 60, Color("dark"))
+  Paint(self.assignButton.slices.L, { 1, 1, 1 })
+  Paint(self.assignButton.slices.M, { 1, 1, 1 })
+  Paint(self.assignButton.slices.R, { 1, 1, 1 })
+end
+
+function SB:DrawAssign(spell)
+  if self.tab == "pet" then
+    self:DrawAutocast(spell)
+    return
+  end
+  local spec = SB.SPEC
+  At(self.assignButton, self.actionX, self.buttonsTop, self.actionWidth, spec.ACTION_HEIGHT)
   Fit(self.assignTitle, L("MOBILE_SPELLBOOK_ASSIGN_TITLE"), spec.ASSIGN_TITLE_SIZE, self.leftColumn, Color("heading"))
   Fit(self.pageText, L("MOBILE_SPELLBOOK_SPELL_PAGE"), spec.PAGE_LABEL_SIZE, 240, Color("cream"))
   -- Free mode: no arc; a slot is chosen from Edit Mode, which opens the book
@@ -1861,8 +2018,11 @@ function SB:Refresh()
   -- First open: the first class tab (tab 1 is General).
   if not valid then self.tab = tabs[2] and tabs[2].key or (tabs[1] and tabs[1].key) end
   local spells = self:Spells(tabs)
+  -- The Pet tab and the player's tabs are two books: no selection crosses.
+  local book = self.tab == "pet" and SB.PetBook() or SB.BookType()
+  if self.selected and self.selected.book ~= book then self.selected = nil end
   if self.selected then
-    local still = SB.ReadSpell(self.selected.index, SB.BookType())
+    local still = SB.ReadSpell(self.selected.index, book)
     if not still or still.name ~= self.selected.name then self.selected = nil else self.selected = still end
   end
   if not self.selected and spells[1] then self.selected = spells[1] end
@@ -1894,6 +2054,12 @@ end
 function SB:Assign()
   local spell = self.selected
   if not spell or spell.passive then return end
+  -- On the Pet tab the button turns autocast over.
+  if spell.book == SB.PetBook() then
+    local slot, can = SB.Autocast(spell)
+    if slot and can then Call("TogglePetAutocast", slot) end
+    return
+  end
   local action = self:CurrentAction()
   Call("ClearCursor")
   Call("PickupSpell", spell.index, SB.BookType())

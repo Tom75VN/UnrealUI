@@ -7,6 +7,12 @@
 -- square one through Minimap:SetMaskTexture, the one mask API on mobile, and
 -- the ring art for a plain gold frame. A failed mask keeps the native round
 -- map untouched. Art: tools/make_mobile_minimap_bar.py.
+-- The square map rests on an Edit Mode anchor, moved and scaled there (user
+-- request 2026-12-08). Scale is MinimapCluster's, as desktop's mover; the zone
+-- bar follows. Once moved or scaled, the buff row keeps its default place.
+-- The native buff / debuff rows have their own anchor (same request): moved,
+-- they stay where dropped. Scale writes the icons' size; the client's gaps and
+-- the time text keep theirs.
 -- What was found is kept in UnrealUIDiagDB.mobileMinimap.
 
 if not UnrealUIMobile then return end
@@ -135,6 +141,8 @@ function mm.Diagnose()
     if f then log[names[i]] = Scan(f) end
   end
   log.mask = mm.maskOk
+  log.clock = { flag = tostring(Global("TwentyFourHourTime")),
+    text = mm.TimeText and mm.TimeText() }
   if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
   UnrealUIDiagDB.mobileMinimap = log
 end
@@ -390,29 +398,96 @@ local function ScreenRect(f)
   return l * s, r * s, t * s, b * s
 end
 
--- The map in the screen's top right corner, its zone bar above it. The whole
--- cluster moves, so whatever hangs on it or on the map follows.
+-- Edit Mode ----------------------------------------------------------------
+
+mm.moverId = "mobileminimap"
+mm.factor = 1
+
+-- Whether the player moved or scaled it.
+function mm.Moved()
+  if mm.factor ~= 1 then return true end
+  local U = UnrealUI
+  if not mm.anchor or not U or type(U.GetPosition) ~= "function" then return false end
+  return U.GetPosition(mm.moverId) ~= nil
+end
+
+function mm.Rescale(factor)
+  mm.factor = factor
+  local cluster = Global("MinimapCluster")
+  if not cluster then return end
+  pcall(cluster.SetScale, cluster, mm.clusterScale * factor)
+  if not mm.registering then
+    pcall(mm.PlaceMap)
+    if mm.button then pcall(mm.LayoutButton) end
+  end
+end
+
+-- The anchor covers the zone bar, the framed map and the zoom row, measured at
+-- 100%. Registered once the profile is loaded.
+function mm.Anchor(cluster, minimap)
+  local U = UnrealUI
+  if mm.anchor or not U or not U.db or type(U.RegisterMover) ~= "function" then
+    return mm.anchor
+  end
+  local unit = Scale(minimap) / Scale(UIParent)
+  local side = tonumber(minimap:GetWidth())
+  if not side or side <= 0 then return nil end
+  local W = (side + 2 * (mm.edge or 0)) * unit
+  local zoomIn = Global("MinimapZoomIn")
+  local row = zoomIn and tonumber(zoomIn:GetHeight()) or 20
+  local x, y = -(W * mm.screenRight + mm.rightGap), -W * mm.screenTop
+
+  local anchor = CreateFrame("Frame", "UnrealUIMobileMinimapAnchor", UIParent)
+  anchor:SetWidth(W)
+  anchor:SetHeight(W * (1 + mm.barHeight * (1 - 2 * mm.barEdge))
+    + (mm.zoomGap + row) * unit)
+  anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+  mm.anchor, mm.baseWidth = anchor, W
+  mm.clusterScale = tonumber(cluster:GetScale()) or 1
+  mm.registering = true
+  U.RegisterMover(mm.moverId, anchor, {
+    label = U.L("MOVER_LABEL_MINIMAP"),
+    default = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = x, y = y },
+    inputStrata = "HIGH",
+    scalable = true,
+    onScale = mm.Rescale,
+    resettable = true,
+  })
+  mm.registering = nil
+  return anchor
+end
+
+-- The map on its anchor (by default the screen's top right corner), its zone
+-- bar above it. The whole cluster moves, so whatever hangs on it or on the map
+-- follows.
 function mm.PlaceMap()
   local cluster, minimap = Global("MinimapCluster"), Global("Minimap")
   if not cluster or not minimap then return end
+  local anchor = mm.Anchor(cluster, minimap)
   local _, cr, ct = ScreenRect(cluster)
   local ml, mr, mt = ScreenRect(minimap)
   if not cr or not mr then return end
   local ms, cs = Scale(minimap), Scale(cluster)
   local edge = (mm.edge or 0) * ms
   local W = mr - ml + 2 * edge
-  local right = W * mm.screenRight + edge + mm.rightGap * Scale(UIParent)
-  local top = W * (mm.screenTop + mm.barHeight * (1 - 2 * mm.barEdge)) + edge
+  local right = edge
+  local top = W * mm.barHeight * (1 - 2 * mm.barEdge) + edge
+  -- Before the anchor exists: the same default place, from the screen.
+  if not anchor then
+    right = right + W * mm.screenRight + mm.rightGap * Scale(UIParent)
+    top = top + W * mm.screenTop
+  end
+  local to = anchor or UIParent
   -- The map's inset in the cluster does not change as the cluster moves.
   local x = (cr - mr - right) / cs
   local y = (ct - mt - top) / cs
   local ok, point, rel, relPoint, px, py = pcall(cluster.GetPoint, cluster, 1)
-  if ok and point == "TOPRIGHT" and rel == UIParent and relPoint == "TOPRIGHT"
+  if ok and point == "TOPRIGHT" and rel == to and relPoint == "TOPRIGHT"
     and px and py and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5 then
     return
   end
   pcall(cluster.ClearAllPoints, cluster)
-  pcall(cluster.SetPoint, cluster, "TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+  pcall(cluster.SetPoint, cluster, "TOPRIGHT", to, "TOPRIGHT", x, y)
 end
 
 -- The native buff / debuff row ends right beside the map: its stock anchor
@@ -424,6 +499,11 @@ mm.buffGap = 10  -- UIParent units between the row and the map or its bar
 -- Its icons are 15% smaller than native (user request 2026-12-04).
 mm.auraShare = 0.85
 mm.auraSizes = {}  -- region name -> its native { w, h }, read before any write
+mm.buffMoverId = "mobilebuffs"
+mm.buffFactor = 1  -- Edit Mode's scale
+-- The anchor's layout at 100%, as desktop modules\buffframe.lua reserves it.
+mm.auraColumns, mm.auraRows = 8, 3
+mm.auraGap, mm.auraRowGap = 5, 15
 
 -- Dimensions rather than SetScale, which a Button does not honour here. Each
 -- button's icon and border are sized with it.
@@ -444,10 +524,10 @@ function mm.ShrinkAura(button)
     local obj, size = Global(parts[i]), mm.auraSizes[parts[i]]
     if obj and size then
       local ok, w = pcall(obj.GetWidth, obj)
-      local want = size[1] * mm.auraShare
+      local want = size[1] * mm.auraShare * mm.buffFactor
       if ok and w and math.abs(w - want) > 0.1 then
         pcall(obj.SetWidth, obj, want)
-        pcall(obj.SetHeight, obj, size[2] * mm.auraShare)
+        pcall(obj.SetHeight, obj, size[2] * mm.auraShare * mm.buffFactor)
       end
     end
   end
@@ -459,48 +539,137 @@ function mm.ShrinkAuras()
   for i = 1, 2 do mm.ShrinkAura("TempEnchant" .. i) end
 end
 
--- Placed from rects, so both containers move by one shift and keep the gap the
--- client put between them. One anchored to the other is left to follow it.
-function mm.PlaceBuffs()
-  local minimap = Global("Minimap")
-  if not minimap or not mm.button then return end
-  local left = ScreenRect(minimap)
-  if not left then return end
-  left = left - (mm.edge or 0) * Scale(minimap)
-  local barLeft = ScreenRect(mm.button) -- a long zone name grows the bar
-  if barLeft and barLeft < left then left = barLeft end
+-- The name of the frame `f` hangs on.
+local function RelativeName(f)
+  local ok, _, rel = pcall(f.GetPoint, f, 1)
+  if not ok or not rel then return nil end
+  if type(rel) == "string" then return rel end
+  local okName, name = pcall(rel.GetName, rel)
+  return okName and name or nil
+end
 
-  local found, right = {}, nil
+-- Where the client has the two containers, before the first write: the row's
+-- top, and each one's offset from the row's top right corner. UIParent units.
+function mm.CaptureBuffs()
+  local found, right, top = {}, nil, nil
   local name
   for name in pairs(mm.buffFrames) do
     local f = Global(name)
     if f then
       local _, r, t = ScreenRect(f)
       if r then
-        local ok, _, rel = pcall(f.GetPoint, f, 1)
-        local okName, relName = false, nil
-        if ok and rel then okName, relName = pcall(rel.GetName, rel) end
-        table.insert(found, { frame = f, right = r, top = t,
-          follows = okName and mm.buffFrames[relName] })
+        table.insert(found, { frame = f, right = r, top = t })
         if not right or r > right then right = r end
+        if not top or t > top then top = t end
       end
     end
   end
-  local _, uiRight, uiTop = ScreenRect(UIParent)
-  if not right or not uiRight then return end
-  local shift = left - mm.buffGap * Scale(UIParent) - right
-  if math.abs(shift) < 1 then return end
-
+  local _, _, uiTop = ScreenRect(UIParent)
+  if not right or not uiTop then return false end
+  local ui = Scale(UIParent)
   local i
   for i = 1, table.getn(found) do
     local e = found[i]
-    if not e.follows then
-      local s = Scale(e.frame)
-      pcall(e.frame.ClearAllPoints, e.frame)
-      pcall(e.frame.SetPoint, e.frame, "TOPRIGHT", UIParent, "TOPRIGHT",
-        (e.right + shift - uiRight) / s, (e.top - uiTop) / s)
+    e.x, e.y = (e.right - right) / ui, (e.top - top) / ui
+  end
+  mm.buffRoots, mm.buffTop = found, (top - uiTop) / ui
+  return true
+end
+
+-- The containers on the anchor. One hanging on the other is left to follow it.
+function mm.DriveBuffs()
+  local anchor = mm.buffAnchor
+  if not anchor then return end
+  local ui = Scale(UIParent)
+  local i
+  for i = 1, table.getn(mm.buffRoots) do
+    local e = mm.buffRoots[i]
+    local f = e.frame
+    local hung = RelativeName(f)
+    if not (hung and mm.buffFrames[hung]) then
+      local unit = ui / Scale(f) * mm.buffFactor
+      local x, y = e.x * unit, e.y * unit
+      local ok, point, rel, _, px, py = pcall(f.GetPoint, f, 1)
+      if not (ok and point == "TOPRIGHT" and rel == anchor and px and py
+        and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5) then
+        pcall(f.ClearAllPoints, f)
+        pcall(f.SetPoint, f, "TOPRIGHT", anchor, "TOPRIGHT", x, y)
+      end
     end
   end
+end
+
+function mm.RescaleBuffs(factor)
+  mm.buffFactor = factor
+  pcall(mm.ShrinkAuras)
+  if not mm.registeringBuffs then pcall(mm.DriveBuffs) end
+end
+
+-- Registered once the profile is loaded and the containers are readable.
+function mm.BuffAnchor()
+  local U = UnrealUI
+  if mm.buffAnchor or not mm.anchor or not U or type(U.RegisterMover) ~= "function"
+    or not mm.CaptureBuffs() then
+    return mm.buffAnchor
+  end
+  local button = Global("BuffButton0")
+  local native = mm.auraSizes.BuffButton0
+  local side = (native and native[1] or 30) * mm.auraShare
+  if button then side = side * Scale(button) / Scale(UIParent) end
+  local x = -(mm.rightGap + mm.baseWidth + mm.buffGap)
+  local anchor = CreateFrame("Frame", "UnrealUIMobileBuffAnchor", UIParent)
+  anchor:SetWidth(mm.auraColumns * side + (mm.auraColumns - 1) * mm.auraGap)
+  anchor:SetHeight(mm.auraRows * (side + mm.auraRowGap))
+  anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, mm.buffTop)
+  mm.buffAnchor = anchor
+  mm.registeringBuffs = true
+  U.RegisterMover(mm.buffMoverId, anchor, {
+    label = U.L("MOVER_LABEL_BUFFS"),
+    default = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = x,
+      y = mm.buffTop },
+    inputStrata = "HIGH",
+    scalable = true,
+    onScale = mm.RescaleBuffs,
+    resettable = true,
+  })
+  mm.registeringBuffs = nil
+  return anchor
+end
+
+-- Until the player moves it, the anchor ends the row just left of the map.
+function mm.FollowMap(minimap)
+  local left = ScreenRect(minimap)
+  if not left then return end
+  left = left - (mm.edge or 0) * Scale(minimap)
+  local barLeft = ScreenRect(mm.button) -- a long zone name grows the bar
+  if barLeft and barLeft < left then left = barLeft end
+  local _, uiRight = ScreenRect(UIParent)
+  if not uiRight then return end
+  local ui = Scale(UIParent)
+  -- A map moved in Edit Mode does not take the row with it.
+  if mm.Moved() then left = uiRight - (mm.rightGap + mm.baseWidth) * ui end
+  local anchor = mm.buffAnchor
+  local unit = ui / Scale(anchor)
+  local x = ((left - uiRight) / ui - mm.buffGap) * unit
+  local y = mm.buffTop * unit
+  local ok, point, rel, _, px, py = pcall(anchor.GetPoint, anchor, 1)
+  if ok and point == "TOPRIGHT" and rel == UIParent and px and py
+    and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5 then
+    return
+  end
+  anchor:ClearAllPoints()
+  anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+end
+
+function mm.PlaceBuffs()
+  local minimap = Global("Minimap")
+  if not minimap or not mm.button or not mm.BuffAnchor() then return end
+  local U = UnrealUI
+  -- Never under a drag: Edit Mode holds the anchor then.
+  if not U.IsUnlocked() and not U.GetPosition(mm.buffMoverId) then
+    mm.FollowMap(minimap)
+  end
+  mm.DriveBuffs()
 end
 
 -- Beside the map now, so the close scan below must not take the row for rim
@@ -550,7 +719,7 @@ function mm.AnchoredOutside(out)
     if not chatOwn and not IsBar(f) and not IsAura(f) and Shown(f) then
       local ok, _, rel = pcall(f.GetPoint, f, 1)
       local take = ok and rel and roots[rel]
-      if not take and ml then
+      if not take and ml and not mm.Moved() then
         local l, r, t, b = ScreenRect(f)
         if l and r - l <= mm.rimMax * ui and t - b <= mm.rimMax * ui then
           local cx, cy = (l + r) / 2, (t + b) / 2
@@ -832,6 +1001,79 @@ function mm.PlaceLogo()
 end
 
 -- ---------------------------------------------------------------------------
+-- Clock under the map, between the zoom buttons. The device's local time
+-- through date(), 24 hour or AM / PM with the client's TIME_* patterns: the
+-- player's choice (settingsdata.lua), until then the client's own
+-- TwentyFourHourTime flag. A Minimap region, so it closes and opens with the
+-- map.
+-- ---------------------------------------------------------------------------
+mm.timeFont = 0.1  -- font size / map width
+
+function mm.Use24()
+  local chosen = Saved().clock24
+  if chosen ~= nil then return chosen and true or false end
+  local flag = Global("TwentyFourHourTime")
+  return flag and flag ~= 0 and flag ~= "0" and true or false
+end
+
+function mm.SetUse24(value)
+  Saved().clock24 = value and true or false
+  if mm.time then pcall(mm.UpdateTime) end
+end
+
+function mm.TimeText()
+  if type(date) ~= "function" then return nil end
+  local okH, hour = pcall(date, "%H")
+  local okM, minute = pcall(date, "%M")
+  hour, minute = okH and tonumber(hour), okM and tonumber(minute)
+  if not hour or not minute then return nil end
+  local name, fallback = "TIME_TWENTYFOURHOURS", "%d:%02d"
+  if not mm.Use24() then
+    local pm = hour >= 12
+    name = pm and "TIME_TWELVEHOURPM" or "TIME_TWELVEHOURAM"
+    fallback = pm and "%d:%02d PM" or "%d:%02d AM"
+    if pm then hour = hour - 12 end
+    if hour == 0 then hour = 12 end
+  end
+  local pattern = Global(name)
+  if type(pattern) ~= "string" then pattern = fallback end
+  local ok, stamp = pcall(string.format, pattern, hour, minute)
+  return ok and stamp or nil
+end
+
+function mm.UpdateTime()
+  local minimap = Global("Minimap")
+  if not minimap or not mm.button then return end
+  local stamp = mm.TimeText()
+  if not stamp then return end
+
+  local text = mm.time
+  if not text then
+    text = minimap:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    text:SetTextColor(1, 0.82, 0)
+    pcall(text.SetShadowColor, text, 0, 0, 0, 1)
+    pcall(text.SetShadowOffset, text, 1, -1)
+    mm.time = text
+  end
+
+  local width = tonumber(minimap:GetWidth()) or 140
+  local zoomIn = Global("MinimapZoomIn")
+  local okH, row = false, nil
+  if zoomIn then okH, row = pcall(zoomIn.GetHeight, zoomIn) end
+  row = okH and tonumber(row) or mm.logoSize
+  local y = -((mm.edge or 0) + mm.zoomGap + row * 0.5)
+  if text.placedWidth ~= width or text.placedY ~= y then
+    text.placedWidth, text.placedY = width, y
+    local record = mm.FontRecord()
+    pcall(text.SetFont, text, record.path,
+      math.max(7, math.floor(width * mm.timeFont * record.factor + 0.5)))
+    text:ClearAllPoints()
+    text:SetPoint("CENTER", minimap, "BOTTOM", 0, y)
+  end
+  text:SetText(stamp)
+end
+
+-- ---------------------------------------------------------------------------
 -- Driver
 -- ---------------------------------------------------------------------------
 function mm.Setup()
@@ -847,6 +1089,7 @@ function mm.Setup()
   if not mm.button then mm.BuildButton() end
   mm.LayoutButton()
   mm.button:Show()
+  if mm.maskOk then pcall(mm.UpdateTime) end
   pcall(mm.ShrinkAuras)
   if mm.maskOk then pcall(mm.PlaceBuffs) end
   mm.HideNativeZone()

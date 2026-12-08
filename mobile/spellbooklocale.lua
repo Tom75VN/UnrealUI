@@ -29,6 +29,15 @@ UnrealUIMobile.AddStrings("enUS", {
   MOBILE_SPELLBOOK_BACK_EDIT = "Back to Edit Mode",
   MOBILE_SPELLBOOK_NAMED_EMPTY = "%s: empty",
   MOBILE_SPELLBOOK_NAMED_FILLED = "%s: %s",
+  MOBILE_SPELLBOOK_TAB_PET = "Pet",
+  MOBILE_SPELLBOOK_AUTOCAST_TITLE = "Autocast",
+  MOBILE_SPELLBOOK_AUTOCAST_ON = "Autocast: on",
+  MOBILE_SPELLBOOK_AUTOCAST_OFF = "Autocast: off",
+  MOBILE_SPELLBOOK_AUTOCAST_HINT = "While on, your pet casts this by itself.",
+  MOBILE_SPELLBOOK_AUTOCAST_NONE = "This spell has no autocast.",
+  MOBILE_SPELLBOOK_AUTOCAST_ENABLE = "Turn On",
+  MOBILE_SPELLBOOK_AUTOCAST_DISABLE = "Turn Off",
+  MOBILE_SPELLBOOK_AUTOCAST_OFF_BAR = "Put it on the pet bar to set its autocast.",
 })
 
 UnrealUIMobile.AddStrings("frFR", {
@@ -56,6 +65,15 @@ UnrealUIMobile.AddStrings("frFR", {
   MOBILE_SPELLBOOK_BACK_EDIT = "Retour au Mode edition",
   MOBILE_SPELLBOOK_NAMED_EMPTY = "%s : vide",
   MOBILE_SPELLBOOK_NAMED_FILLED = "%s : %s",
+  MOBILE_SPELLBOOK_TAB_PET = "Familier",
+  MOBILE_SPELLBOOK_AUTOCAST_TITLE = "Lancement auto",
+  MOBILE_SPELLBOOK_AUTOCAST_ON = "Lancement auto : actif",
+  MOBILE_SPELLBOOK_AUTOCAST_OFF = "Lancement auto : inactif",
+  MOBILE_SPELLBOOK_AUTOCAST_HINT = "Actif, votre familier lance ce sort tout seul.",
+  MOBILE_SPELLBOOK_AUTOCAST_NONE = "Ce sort n'a pas de lancement auto.",
+  MOBILE_SPELLBOOK_AUTOCAST_ENABLE = "Activer",
+  MOBILE_SPELLBOOK_AUTOCAST_DISABLE = "Desactiver",
+  MOBILE_SPELLBOOK_AUTOCAST_OFF_BAR = "Placez-le sur la barre du familier pour regler le lancement auto.",
 })
 
 UnrealUIMobile.AddStrings("ruRU", {
@@ -83,6 +101,15 @@ UnrealUIMobile.AddStrings("ruRU", {
   MOBILE_SPELLBOOK_BACK_EDIT = "Назад к редактированию",
   MOBILE_SPELLBOOK_NAMED_EMPTY = "%s: пусто",
   MOBILE_SPELLBOOK_NAMED_FILLED = "%s: %s",
+  MOBILE_SPELLBOOK_TAB_PET = "Питомец",
+  MOBILE_SPELLBOOK_AUTOCAST_TITLE = "Автоприменение",
+  MOBILE_SPELLBOOK_AUTOCAST_ON = "Автоприменение: вкл.",
+  MOBILE_SPELLBOOK_AUTOCAST_OFF = "Автоприменение: выкл.",
+  MOBILE_SPELLBOOK_AUTOCAST_HINT = "Когда включено, питомец применяет это сам.",
+  MOBILE_SPELLBOOK_AUTOCAST_NONE = "У этого заклинания нет автоприменения.",
+  MOBILE_SPELLBOOK_AUTOCAST_ENABLE = "Включить",
+  MOBILE_SPELLBOOK_AUTOCAST_DISABLE = "Выключить",
+  MOBILE_SPELLBOOK_AUTOCAST_OFF_BAR = "Поместите на панель питомца, чтобы настроить автоприменение.",
 })
 
 UnrealUIMobile.AddStrings("zhCN", {
@@ -110,4 +137,13 @@ UnrealUIMobile.AddStrings("zhCN", {
   MOBILE_SPELLBOOK_BACK_EDIT = "返回编辑模式",
   MOBILE_SPELLBOOK_NAMED_EMPTY = "%s：空",
   MOBILE_SPELLBOOK_NAMED_FILLED = "%s：%s",
+  MOBILE_SPELLBOOK_TAB_PET = "宠物",
+  MOBILE_SPELLBOOK_AUTOCAST_TITLE = "自动施放",
+  MOBILE_SPELLBOOK_AUTOCAST_ON = "自动施放：开",
+  MOBILE_SPELLBOOK_AUTOCAST_OFF = "自动施放：关",
+  MOBILE_SPELLBOOK_AUTOCAST_HINT = "开启后，宠物会自动施放此技能。",
+  MOBILE_SPELLBOOK_AUTOCAST_NONE = "此法术无法自动施放。",
+  MOBILE_SPELLBOOK_AUTOCAST_ENABLE = "开启",
+  MOBILE_SPELLBOOK_AUTOCAST_DISABLE = "关闭",
+  MOBILE_SPELLBOOK_AUTOCAST_OFF_BAR = "将其放到宠物动作条上才能设置自动施放。",
 })

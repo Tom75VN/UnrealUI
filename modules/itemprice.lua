@@ -306,6 +306,16 @@ end
 -- confirmed that it rendered no price on this client. Give the native tooltip
 -- explicit extra height instead and place an owned row in that new bottom
 -- space. This does not depend on GameTooltip's broken AddLine relayout path.
+--
+-- The row is NOT a child of GameTooltip. Parented to it, the coin icons drew
+-- but every FontString in the row (amounts and "Sell") stayed invisible
+-- (player screenshot, 2026-12-09, quest reward, Classic theme). The same
+-- money readout renders its text in the flat-theme panel, which is parented
+-- to UIParent at TOOLTIP strata (USER_CONFIRMED_INGAME 2026-08-26), and this
+-- client does not apply a parent's state to text and textures alike
+-- (frames.root_scale_reaches_textures_not_text,
+-- rendering.parent_alpha_not_propagated). So the row lives under UIParent
+-- the same way, levelled above the tooltip and anchored into its new space.
 local classicPrice = {
   -- 14px row + 5px bottom padding + 5px existing breathing room + the
   -- requested 4px separation from the native tooltip contents above it.
@@ -317,7 +327,8 @@ local classicPrice = {
 function classicPrice.Build(tip)
   if classicPrice.row then return classicPrice.row end
 
-  local row = CreateFrame("Frame", nil, tip)
+  local row = CreateFrame("Frame", nil, UIParent)
+  pcall(row.SetFrameStrata, row, "TOOLTIP")
   row:SetHeight(14)
 
   row.label = U.CreateLabel(row, {
@@ -381,6 +392,13 @@ function classicPrice.Show(tip, copper, label)
   classicPrice.tip = tip
   classicPrice.baseWidth = baseWidth
   classicPrice.baseHeight = baseHeight
+
+  -- Above the tooltip it is drawn into; re-read per show, since the native
+  -- tooltip's level is not ours to assume.
+  local levelOk, tipLevel = pcall(tip.GetFrameLevel, tip)
+  if levelOk and tonumber(tipLevel) then
+    pcall(row.SetFrameLevel, row, tipLevel + 5)
+  end
 
   row:SetWidth(contentWidth)
   row.readout:ClearAllPoints()

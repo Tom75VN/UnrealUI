@@ -10,6 +10,15 @@
 --   Favorite  protects it from the grey sweep and from selling unasked
 -- A second tap on the item closes it, as does the item leaving its slot.
 --
+-- A carried item gets an "Add to action bar" row: the bag fades out and the
+-- player taps the HUD slot it goes to (barpicker.lua).
+--
+-- A carried item's last row is "Drop": it asks, then destroys the item (the
+-- whole stack).
+--
+-- A carried stack of two or more gets one more row: "-", a count, "+" and
+-- "Split", which puts that many into the first empty slot of an ordinary bag.
+--
 -- A Rogue's carried poison gets a first row, "Main hand" and "Off hand": the
 -- touch stand-in for the desktop Shift-clicks (modules/rogue.lua).
 --
@@ -70,6 +79,24 @@ end
 function dt.Trades(e)
   return e and e.slot and not e.kind and not e.equipTo and e.bag >= 0 and
          M.tradeWindow and M.tradeWindow.IsOpen() and true or false
+end
+
+-- The size of a carried stack that can be split, or nil. Not the bank's: how
+-- SplitContainerItem treats the main bank pane is unknown.
+function dt.Stacked(e)
+  if not (e and e.slot and not e.kind and not e.equipTo and e.bag >= 0) or dt.Banked(e) then
+    return nil
+  end
+  local _, held = M.ContainerSlotInfo(e.bag, e.slot)
+  held = tonumber(held)
+  return held and held > 1 and held or nil
+end
+
+-- A carried item, not the bank's: Add to bar places it on the HUD, and Drop
+-- destroys it.
+function dt.Barable(e)
+  return e and e.slot and not e.kind and not e.equipTo and e.bag >= 0 and
+         not dt.Banked(e) and true or false
 end
 
 function dt.Link()
@@ -227,47 +254,124 @@ function dt.Measure(text, size)
   return bw.TextWidth(probe)
 end
 
+-- Widths already measured, per font, size and measuring text: words, single
+-- characters and the space between words. Each measure is a SetText that
+-- lays the string out, and measuring the growing line twice per word made an
+-- NPC window take 100-240 ms to open on mobile (MuMu frame trace,
+-- 2026-12-08). A width summed from parts is trusted only away from the
+-- limit; near it the real string is measured, so lines break as before.
+dt.widthCaches = {}
+dt.widthCacheLimit = 2000
+dt.wrapCacheLimit = 64
+
+-- `tag`: who measures (a caller's own measure may use another font).
+function dt.WidthCache(size, tag)
+  local key = tostring(tag or "") .. ":" .. tostring(size) .. ":"
+              .. tostring(bw.FontRecord().path) .. ":" .. tostring(bw.FontSize(size))
+  local cache = dt.widthCaches[key]
+  if not cache then
+    cache = { widths = {}, count = 0, wraps = {}, wrapCount = 0 }
+    dt.widthCaches[key] = cache
+  end
+  return cache
+end
+
+local function PartWidth(cache, part, size, measure)
+  local width = cache.widths[part]
+  if not width then
+    width = measure(part, size)
+    if cache.count >= dt.widthCacheLimit then
+      cache.widths, cache.count = {}, 0
+    end
+    cache.widths[part] = width
+    cache.count = cache.count + 1
+  end
+  return width
+end
+
+-- Within this many pixels of the limit, a summed width is measured for real.
+local function Margin(size)
+  return 2 + (size or 12) * bw.k * 0.25
+end
+
 -- The longest start of `text` that fits: for text without spaces (Chinese),
 -- cut between UTF-8 characters.
-function dt.Cut(text, width, size, measure)
+function dt.Cut(text, width, size, measure, cache)
+  cache = cache or dt.WidthCache(size, measure)
   measure = measure or dt.Measure
-  local cut, at = 0, 1
+  local margin = Margin(size)
+  local cut, at, total = 0, 1, 0
   local length = string.len(text)
   while at <= length do
     local byte = string.byte(text, at)
     local step = byte >= 240 and 4 or byte >= 224 and 3 or byte >= 192 and 2 or 1
-    if cut > 0 and measure(string.sub(text, 1, at + step - 1), size) > width then break end
+    total = total + PartWidth(cache, string.sub(text, at, at + step - 1), size, measure)
+    if cut > 0 and total > width - margin then
+      total = measure(string.sub(text, 1, at + step - 1), size)
+      if total > width then break end
+    end
     cut = at + step - 1
     at = at + step
   end
   return cut
 end
 
--- `measure`: for a caller drawing outside this panel (gossip.lua).
-function dt.Wrap(text, width, size, measure)
+local function CopyRows(rows)
+  local copy = {}
+  local i
+  for i = 1, table.getn(rows) do copy[i] = rows[i] end
+  return copy
+end
+
+-- `measure`: for a caller drawing outside this panel (gossip.lua); `cache`
+-- (dt.WidthCache) shares widths with callers measuring in the same font.
+-- Returns a fresh table: callers trim it.
+function dt.Wrap(text, width, size, measure, cache)
+  cache = cache or dt.WidthCache(size, measure)
   measure = measure or dt.Measure
+  local wrapKey = tostring(width) .. "\n" .. text
+  local known = cache.wraps[wrapKey]
+  if known then return CopyRows(known) end
+  if not cache.space then
+    cache.space = math.max(0, measure("i i", size) - measure("ii", size))
+  end
+  local margin = Margin(size)
   local rows = {}
   local paragraph
   for paragraph in dt.gmatch(text, "[^\n]+") do
-    local current
+    local current, currentWidth
     local word
     for word in dt.gmatch(paragraph, "%S+") do
-      local candidate = current and (current .. " " .. word) or word
-      if current and measure(candidate, size) > width then
-        table.insert(rows, current)
-        candidate = word
+      local wordWidth = PartWidth(cache, word, size, measure)
+      local candidate, candidateWidth = word, wordWidth
+      if current then
+        candidate = current .. " " .. word
+        candidateWidth = currentWidth + cache.space + wordWidth
+        if candidateWidth > width - margin and candidateWidth <= width + margin then
+          candidateWidth = measure(candidate, size)
+        end
+        if candidateWidth > width then
+          table.insert(rows, current)
+          candidate, candidateWidth = word, wordWidth
+        end
       end
-      while measure(candidate, size) > width do
-        local cut = dt.Cut(candidate, width, size, measure)
+      while candidateWidth > width do
+        local cut = dt.Cut(candidate, width, size, measure, cache)
         if cut <= 0 or cut >= string.len(candidate) then break end
         table.insert(rows, string.sub(candidate, 1, cut))
         candidate = string.sub(candidate, cut + 1)
+        candidateWidth = measure(candidate, size)
       end
-      current = candidate
+      current, currentWidth = candidate, candidateWidth
     end
     if current then table.insert(rows, current) end
   end
-  return rows
+  if cache.wrapCount >= dt.wrapCacheLimit then
+    cache.wraps, cache.wrapCount = {}, 0
+  end
+  cache.wraps[wrapKey] = rows
+  cache.wrapCount = cache.wrapCount + 1
+  return CopyRows(rows)
 end
 
 function dt.Label(pool, index, size)
@@ -433,31 +537,36 @@ function dt.Build()
   -- Merchant rows only: the merchant window's own Buy, with its quantity.
   dt.buy = Action("MERCHANT_BUY", "Coins", function() M.merchant.Buy() end)
   dt.buy.icon:SetTexture(M.merchant.icons.coins)
+  dt.buy.onOff = function(button) M.merchant.BuyBlocked(button) end
   local paint = dt.buy.Paint
   function dt.buy.Paint()
     paint()
     -- Gold while pressed.
     M.merchant.Ink(dt.buy, M.merchant.icons.coins, dt.buy.on and dt.buy.down)
   end
-  dt.MerchantLabel(dt.use)
-  dt.MerchantLabel(dt.link)
-  dt.MerchantLabel(dt.move)
-  dt.MerchantLabel(dt.favorite)
-  dt.MerchantLabel(dt.buy)
-  dt.MerchantLabel(dt.mainHand)
-  dt.MerchantLabel(dt.offHand)
-end
-
--- At a merchant a pressed (gold) button takes the merchant's label style.
-function dt.MerchantLabel(b)
-  local paint = b.Paint
-  function b.Paint()
-    paint()
-    local merchant, docked = M.merchant, bw.docked
-    if not (merchant and merchant.frame) then return end
-    local gold = b.on and b.down and docked and docked.owner == merchant.frame
-    merchant.Label(b.label, gold, b.on and bw.light or bw.off)
+  -- Stacks only: how many to take, then Split.
+  local step, gap = 58, 6
+  local function Stepper(label, delta)
+    local b = bw.Button(panel, step, dt.buttonHeight, label, nil,
+                        function() dt.Step(delta) end, 30)
+    return b
   end
+  dt.minus = Stepper("-", -1)
+  dt.plus = Stepper("+", 1)
+  dt.box = CreateFrame("Frame", nil, panel)
+  dt.box:SetWidth((half - (step + gap) * 2) * k)
+  dt.box:SetHeight(dt.buttonHeight * k)
+  dt.box:SetPoint("LEFT", dt.minus, "RIGHT", gap * k, 0)
+  bw.Texture(dt.box, "BACKGROUND", bw.art .. "BoxFrame"):SetAllPoints(dt.box)
+  dt.amount = bw.Text(dt.box, 22, bw.light, "CENTER")
+  dt.amount:SetPoint("CENTER", dt.box, "CENTER", 0, 0)
+  dt.plus:SetPoint("LEFT", dt.box, "RIGHT", gap * k, 0)
+  dt.split = Action("BAGS_DETAIL_SPLIT", "Stack", dt.Split)
+  -- Carried items only: one full-width row.
+  dt.toBar = bw.Button(panel, dt.width - dt.pad * 2, dt.buttonHeight,
+                       M.L("BAGS_DETAIL_ADD_TO_BAR"), "ActionBar", dt.AddToBar)
+  dt.drop = bw.Button(panel, dt.width - dt.pad * 2, dt.buttonHeight,
+                      M.L("BAGS_DETAIL_DROP"), "Trash", dt.Drop)
 end
 
 function dt.Layout(lines)
@@ -483,7 +592,9 @@ function dt.Layout(lines)
 
   -- What the price row and the buttons below need is kept free.
   local vendorRow = dt.Vendor(dt.entry)
-  local lineCount = vendorRow and 1 or dt.poisonRow and 3 or 2
+  local lineCount = vendorRow and 1 or
+                    2 + (dt.poisonRow and 1 or 0) + (dt.barRow and 2 or 0) +
+                    (dt.stackSize and 1 or 0)
   local buttons = lineCount * dt.buttonHeight + (lineCount - 1) * 12
   local room = bw.height - 112 - y - (44 + buttons + pad + 24)
   local maxRows = math.max(3, math.floor(room / dt.lineHeight))
@@ -575,6 +686,30 @@ function dt.Layout(lines)
     Put(dt.move, 0, first + 1)
     Put(dt.favorite, 1, first + 1)
   end
+  local barRow = not vendorRow and dt.barRow
+  if barRow then
+    dt.toBar:Show()
+    Put(dt.toBar, 0, first + 2)
+  else
+    dt.toBar:Hide()
+  end
+  local splitting = not vendorRow and dt.stackSize
+  local parts = { dt.minus, dt.box, dt.plus, dt.split }
+  for i = 1, table.getn(parts) do
+    if splitting then parts[i]:Show() else parts[i]:Hide() end
+  end
+  if splitting then
+    local line = first + 2 + (barRow and 1 or 0)
+    Put(dt.minus, 0, line)
+    Put(dt.split, 1, line)
+  end
+  -- Last, away from the buttons tapped often. Same items as Add to bar.
+  if barRow then
+    dt.drop:Show()
+    Put(dt.drop, 0, first + 3 + (splitting and 1 or 0))
+  else
+    dt.drop:Hide()
+  end
   panel:SetHeight((y + buttons + pad) * k)
 end
 
@@ -639,6 +774,9 @@ function dt.Refresh()
   dt.poisonRow = poison
   dt.mainHand.SetOn(mainHand)
   dt.offHand.SetOn(offHand)
+  dt.barRow = dt.Barable(e)
+  dt.stackSize = dt.Stacked(e)
+  if dt.stackSize then dt.PaintSplit() end
   local lines = dt.Lines()
   dt.Layout(lines)
   dt.Compare(link, lines)
@@ -658,6 +796,7 @@ function dt.Close()
   if dt.veil then dt.veil:Hide() end
   if not dt.entry then return end
   dt.entry, dt.shownTexture, dt.shownLink, dt.state = nil, nil, nil, nil
+  dt.quantity = nil
   bw.PaintMark()
 end
 
@@ -665,6 +804,7 @@ function dt.Open(entry)
   dt.Build()
   dt.entry = entry
   dt.shownTexture, dt.shownLink, dt.state = nil, nil, nil
+  dt.quantity = nil
   dt.touch = nil -- the cursor still lies on the tapped item
   dt.Anchor()
   dt.Refresh()
@@ -741,7 +881,9 @@ function dt.Use()
   local function Run()
     -- The slot may have changed while the question was open.
     if M.ContainerSlotLink(e.bag, e.slot) == link then
+      local texture = M.ContainerSlotInfo(e.bag, e.slot)
       pcall(UseContainerItem, e.bag, e.slot)
+      if bw.Targeting() then dt.PickGear(texture, link) end
     end
   end
   if M.MerchantOpen() and link and M.IsFavoriteLink(link) then
@@ -750,6 +892,21 @@ function dt.Use()
     return
   end
   Run()
+end
+
+-- An armor kit, a stone, an oil or a lure waits for the worn item it goes on:
+-- the bag fades and the Character window asks which (characterpick.lua; user
+-- request 2026-12-09). A docked bag fades with its owner.
+function dt.PickGear(texture, link)
+  local picker = M.gearPicker
+  if not picker then return end
+  local docked = bw.docked
+  dt.Close()
+  picker.Start({
+    texture = texture, name = link, set = picker.SetFor(link),
+    title = M.L("MOBILE_CHARACTER_PICK_TITLE"),
+    hide = docked and docked.owner or bw.frame,
+  })
 end
 
 function dt.Apply(inventorySlot)
@@ -766,6 +923,116 @@ function dt.Apply(inventorySlot)
     return
   end
   host.ApplyPoison(e.bag, e.slot, inventorySlot)
+end
+
+function dt.Notice(key, r, g, b)
+  local frame = M.G("UIErrorsFrame")
+  if frame then pcall(frame.AddMessage, frame, M.L(key), r, g, b, 1) end
+end
+
+-- The bag fades out and the player taps the HUD slot the item goes to
+-- (barpicker.lua; user request 2026-12-08). A docked bag fades with its owner.
+function dt.AddToBar()
+  local e, link = dt.entry, dt.Link()
+  if not link or not dt.Barable(e) or M.ContainerSlotLink(e.bag, e.slot) ~= link then return end
+  if M.CursorHasItem() or not M.barPicker then return end
+  local bag, slot = e.bag, e.slot
+  local texture = M.ContainerSlotInfo(bag, slot)
+  local docked = bw.docked
+  dt.Close()
+  local started = M.barPicker.Start({
+    texture = texture, link = link,
+    hide = docked and docked.owner or bw.frame,
+    onPick = function(action) dt.PlaceOnBar(bag, slot, link, action) end,
+  })
+  if not started then dt.Notice("BAGS_DETAIL_BAR_HIDDEN", 1, 0.1, 0.1) end
+end
+
+-- PlaceAction leaves the item in its bag; ClearCursor drops a swapped-out
+-- action and returns a refused item.
+function dt.PlaceOnBar(bag, slot, link, action)
+  if M.ContainerSlotLink(bag, slot) ~= link or M.CursorHasItem() then return end
+  M.CallGlobal("ClearCursor")
+  M.PickupContainerSlot(bag, slot)
+  if not M.CursorHasItem() then return end
+  M.CallGlobal("PlaceAction", action)
+  M.CallGlobal("ClearCursor")
+  local ok, has = M.CallGlobal("HasAction", action)
+  if ok and has then dt.Notice("BAGS_DETAIL_ADDED_TO_BAR", 1, 0.82, 0) end
+  bw.Refresh()
+end
+
+-- Asks first, then lifts the item and destroys it (bags.lua's grey sweep does
+-- the same).
+function dt.Drop()
+  local e, link = dt.entry, dt.Link()
+  if not link or not dt.Barable(e) or M.ContainerSlotLink(e.bag, e.slot) ~= link then return end
+  local bag, slot = e.bag, e.slot
+  local _, held = M.ContainerSlotInfo(bag, slot)
+  held = tonumber(held) or 1
+  local _, _, name = string.find(link, "%[(.-)%]")
+  name = name or link
+  if held > 1 then name = name .. " x" .. held end
+  -- The popup formats its text: a "%" in the name must be doubled.
+  local text = string.gsub(string.format(M.L("BAGS_DETAIL_DROP_CONFIRM"), name) .. "\n" ..
+                           M.L("COMMON_CANNOT_BE_UNDONE"), "%%", "%%%%")
+  bw.Confirm("UNREALUI_MOBILE_DROP", text, M.L("BAGS_DETAIL_DROP"), function()
+    -- The slot may have changed while the question was open.
+    if M.ContainerSlotLink(bag, slot) ~= link or M.CursorHasItem() or
+       bw.moving or bw.dragged or bw.Targeting() then
+      return
+    end
+    local _, _, locked = M.ContainerSlotInfo(bag, slot)
+    if locked and locked ~= 0 then return end
+    M.PickupContainerSlot(bag, slot)
+    if not M.CursorHasItem() then return end
+    local _, _, lifted = M.ContainerSlotInfo(bag, slot)
+    -- Only what was lifted from this slot is destroyed.
+    M.CallGlobal(lifted and lifted ~= 0 and "DeleteCursorItem" or "ClearCursor")
+    bw.Refresh()
+  end)
+end
+
+-- Half the stack at first; one item always stays behind.
+function dt.PaintSplit()
+  local most = dt.stackSize - 1
+  dt.quantity = math.max(1, math.min(most, dt.quantity or math.floor(dt.stackSize / 2)))
+  dt.amount:SetText(tostring(dt.quantity))
+  dt.minus.SetOn(dt.quantity > 1)
+  dt.plus.SetOn(dt.quantity < most)
+end
+
+function dt.Step(delta)
+  if not dt.stackSize or not dt.quantity then return end
+  dt.quantity = dt.quantity + delta
+  dt.PaintSplit()
+end
+
+function dt.Split()
+  local e, link, count = dt.entry, dt.Link(), dt.quantity
+  local held = dt.Stacked(e)
+  if not (held and count and count < held) or bw.moving or bw.dragged or
+     not bw.CanHandleBags() or bw.Targeting() then
+    return
+  end
+  local _, _, locked = M.ContainerSlotInfo(e.bag, e.slot)
+  if (locked and locked ~= 0) or M.ContainerSlotLink(e.bag, e.slot) ~= link then return end
+  -- bagIds' first five are the carried bags.
+  local carried = {}
+  local i
+  for i = 1, 5 do carried[i] = bw.bagIds[i] end
+  local to = bw.FreeSlots(carried)[1]
+  if not to then
+    bw.Alert(M.L("BANK_BAGS_FULL"))
+    return
+  end
+  dt.Close()
+  if pcall(SplitContainerItem, e.bag, e.slot, count) then
+    M.PickupContainerSlot(to.bag, to.slot)
+    -- A refused drop leaves the part held: back to its stack.
+    if M.CursorHasItem() then M.CallGlobal("ClearCursor") end
+  end
+  bw.Refresh()
 end
 
 function dt.Chat()

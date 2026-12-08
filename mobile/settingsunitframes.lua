@@ -224,9 +224,10 @@ function SD.UnitFrameItems()
   SD.UfToggle(items, "energyTick", "UF_ENERGY_TICK", "GetUnitFramePowerTick",
               "SetUnitFramePowerTick", "energyTick")
 
-  -- Rogues set it on their own class page on desktop; the shared page shows
-  -- it to Druids, as here.
-  if SD.UfPlayerClass() == "DRUID" then
+  -- Desktop splits this between the Rogue class page and the shared page
+  -- (Druids); mobile has no class page, so both get it here.
+  local class = SD.UfPlayerClass()
+  if class == "DRUID" or class == "ROGUE" then
     SD.UfSection(items, "UF_COMBO_POINTS_HEADER")
     SD.UfChoice(items, "combo", "UF_COMBO_POINTS_HEADER", "GetComboPointAnchor",
                 "SetComboPointAnchor", nil, {

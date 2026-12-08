@@ -323,7 +323,7 @@ function lt.Press(row, down)
   row.pressed = down
   bw.SetSlices(row.face, down and "Row_Selected" or "Row_Normal")
   bw.SetSlices(row.take, down and "Button_Gold" or "Button_Dark")
-  bw.Color(row.takeLabel, down and mc.dark or bw.gold)
+  bw.Label(row.takeLabel, down, bw.gold)
 end
 
 function lt.PaintRow(row, entry)

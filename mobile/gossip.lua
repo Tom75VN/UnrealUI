@@ -47,7 +47,7 @@ function gs.Entries()
     local list = gs.Pairs(getter)
     local i
     for i = 1, table.getn(list) do
-      if type(list[i].text) == "string" then
+      if type(list[i].text) == "string" and list[i].text ~= "" then
         local index = i
         table.insert(entries, { text = list[i].text, icon = D.hd .. icon(list[i]),
                                 run = function() M.CallGlobal(select, index) end })
@@ -76,17 +76,22 @@ function gs.Greeting()
   return ok and type(text) == "string" and text or ""
 end
 
+function gs.Ready(dialog)
+  dialog.greeting, dialog.entries = gs.Greeting(), gs.Entries()
+  return dialog.greeting ~= "" or table.getn(dialog.entries) > 0
+end
+
 function gs.Render(dialog)
   local name, unit = D.Npc()
   dialog:Header(name, M.merchant.Subname(), unit)
   dialog:Buttons({ { text = M.L("GOSSIP_GOODBYE"), run = function() dialog:Close() end } })
   dialog:Begin()
-  local greeting = gs.Greeting()
+  local greeting = dialog.greeting
   if greeting ~= "" then
     dialog:Text(greeting, 20, nil, true)
     dialog:Gap(22)
   end
-  local entries = gs.Entries()
+  local entries = dialog.entries
   local i
   for i = 1, table.getn(entries) do dialog:Row(entries[i]) end
   dialog:End()
@@ -94,7 +99,7 @@ end
 
 gs.dialog = D.New({ name = "UnrealUIMobileGossip", root = "GossipFrame",
                     close = function() M.CallGlobal("CloseGossip") end,
-                    render = gs.Render })
+                    ready = gs.Ready, render = gs.Render })
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("GOSSIP_SHOW")

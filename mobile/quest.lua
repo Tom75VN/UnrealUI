@@ -367,9 +367,19 @@ function q.Render(dialog)
   dialog:End()
 end
 
+function q.Ready()
+  if not q.page then return false end
+  if q.page == "greeting" then
+    return q.String("GetGreetingText") ~= "" or q.Number("GetNumActiveQuests") > 0
+           or q.Number("GetNumAvailableQuests") > 0
+  end
+  return q.String("GetTitleText") ~= ""
+end
+
 q.dialog = D.New({ name = "UnrealUIMobileQuest", root = "QuestFrame",
                    close = function() M.CallGlobal("CloseQuest") end,
-                   render = q.Render, onHide = function() q.HideInfo() end })
+                   ready = q.Ready, render = q.Render,
+                   onHide = function() q.HideInfo() end })
 
 local events = CreateFrame("Frame")
 local names = { "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE",

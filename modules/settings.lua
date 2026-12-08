@@ -1846,6 +1846,125 @@ local function BuildProfilePage(parent)
                            U.SETTINGS_COLUMN_X, -334, M.color.text, 220)
   AddHint(U.L("PROFILE_RESET_HINT"), reset)
 
+  if U.PROFILE_SHARE_SHOWN then -- hidden until a client clipboard route (core/profileshare.lua)
+    -- Share (core/profileshare.lua). The field is a scriptless EditBox, the
+    -- shape probe widgets.editbox_minimal_search.v1 measured safe; a scripted
+    -- one crashed this client (knowledge.json / widgets.editbox_focus_crash).
+    -- Only the buttons read it and clear its focus.
+    -- No Lua call writes to the system clipboard on this client (client
+    -- documentation, 2026-12-08), so "Copy" selects the whole string with
+    -- HighlightText() (documented on the live wiki as select-all; not yet
+    -- runtime-verified) and the player presses Ctrl+C.
+    local COPY_WIDTH = 96
+    AddLabel(U.L("PROFILE_SHARE_SECTION"), 0, -389, M.color.accent, 220)
+    local shareField = U.CreatePanel(parent, {
+      width = pageWidth - COPY_WIDTH - 4,
+      height = 24,
+    })
+    shareField:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -406)
+    table.insert(widgets, shareField)
+    local shareOk, shareBox = pcall(CreateFrame, "EditBox",
+                                    "UnrealUISettingsProfileShare", shareField)
+    if not shareOk then shareBox = nil end
+    if shareBox then
+      shareBox:SetWidth(pageWidth - COPY_WIDTH - 16)
+      shareBox:SetHeight(14)
+      -- Text draws at the top of the box's own height: one line, centred.
+      shareBox:SetPoint("CENTER", shareField, "CENTER", 0, -3)
+      local font = getglobal("GameFontHighlightSmall")
+      if font then pcall(shareBox.SetFontObject, shareBox, font) end
+      pcall(shareBox.SetTextColor, shareBox, 1, 1, 1)
+      pcall(shareBox.SetJustifyH, shareBox, "LEFT")
+      pcall(shareBox.SetTextInsets, shareBox, 3, 3, 0, 0)
+      pcall(shareBox.SetAutoFocus, shareBox, false)
+      pcall(shareBox.SetText, shareBox, "")
+    end
+
+    -- Focus and select everything: a copy takes the whole string, a paste
+    -- replaces it. Called from addon Buttons only; the EditBox keeps no script.
+    local function SelectShare()
+      if not shareBox then return end
+      pcall(shareBox.SetFocus, shareBox)
+      pcall(shareBox.HighlightText, shareBox)
+    end
+
+    if shareBox then
+      -- A click on the field selects it all: an owned Button over it takes the
+      -- click, so no script goes on the EditBox.
+      local catcher = CreateFrame("Button", nil, shareField)
+      catcher:SetAllPoints(shareField)
+      catcher:SetFrameLevel(shareBox:GetFrameLevel() + 2)
+      catcher:SetScript("OnClick", SelectShare)
+      -- Leaving the page gives the keyboard back to the game.
+      shareField:SetScript("OnHide", function()
+        pcall(shareBox.ClearFocus, shareBox)
+      end)
+    end
+
+    local copyButton = U.CreateButton(parent, {
+      name = "UnrealUISettingsCopyProfileShare",
+      text = U.L("PROFILE_SHARE_COPY"),
+      width = COPY_WIDTH,
+      height = 24,
+      onClick = function()
+        local ok, text = false, nil
+        if shareBox then ok, text = pcall(shareBox.GetText, shareBox) end
+        if not ok or type(text) ~= "string" or text == "" then
+          U.Print(U.L("PROFILE_SHARE_COPY_EMPTY"))
+          return
+        end
+        SelectShare()
+        U.Print(U.L("PROFILE_SHARE_SELECTED"))
+      end,
+    })
+    copyButton:SetPoint("TOPLEFT", shareField, "TOPRIGHT", 4, 0)
+    table.insert(widgets, copyButton)
+
+    local exportButton = U.CreateButton(parent, {
+      name = "UnrealUISettingsExportProfile",
+      text = U.L("PROFILE_SHARE_EXPORT"),
+      width = 220,
+      height = 24,
+      onClick = function()
+        if not shareBox then return end
+        pcall(shareBox.ClearFocus, shareBox)
+        local text = U.ExportProfileString and U.ExportProfileString()
+        if not text then
+          U.Print(U.L("PROFILE_SHARE_EXPORT_FAILED"))
+          return
+        end
+        pcall(shareBox.SetText, shareBox, text)
+        SelectShare()
+        U.Print(U.L("PROFILE_SHARE_SELECTED"))
+      end,
+    })
+    exportButton:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -438)
+    table.insert(widgets, exportButton)
+
+    local importButton = U.CreateButton(parent, {
+      name = "UnrealUISettingsImportProfile",
+      text = U.L("PROFILE_SHARE_IMPORT"),
+      width = 220,
+      height = 24,
+      onClick = function()
+        if not shareBox or not U.ImportProfileString then return end
+        pcall(shareBox.ClearFocus, shareBox)
+        local ok, text = pcall(shareBox.GetText, shareBox)
+        local created, result = U.ImportProfileString(ok and text or nil)
+        if not created then
+          U.Print(U.L(result == "empty" and "PROFILE_SHARE_EMPTY" or
+                      "PROFILE_SHARE_INVALID"))
+          return
+        end
+        pcall(shareBox.SetText, shareBox, "")
+        ReloadNotice(U.L("PROFILE_SHARE_IMPORTED", result))
+      end,
+    })
+    importButton:SetPoint("TOPLEFT", parent, "TOPLEFT", U.SETTINGS_COLUMN_X, -438)
+    table.insert(widgets, importButton)
+    AddHint(U.L("PROFILE_SHARE_HINT"), exportButton)
+  end
+
   local function Refresh()
     selectProfile.SetValue(U.GetCurrentProfileName(), false)
     if current then

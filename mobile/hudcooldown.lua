@@ -85,21 +85,21 @@ function cd.Build(button, st, round)
   end
 end
 
--- One run from x0 to x1 (units from the icon centre) on strip `n`.
-function cd.Run(button, st, run, n, x0, x1)
+-- One run from x0 to x1 (units from the icon centre) on a strip.
+function cd.Run(button, st, run, x0, x1, top, h)
   if not x0 or x1 - x0 < 0.5 then
     if run.shown then run.tex:Hide() run.shown = false end
     return
   end
-  local x = st.left + st.half + x0
   local w = x1 - x0
-  local key = math.floor(x * 2) * 4096 + math.floor(w * 2)
+  local key = math.floor(x0 * 2) * 4096 + math.floor(w * 2)
   if run.key ~= key or run.size ~= st.size then
     run.key, run.size = key, st.size
     run.tex:ClearAllPoints()
-    run.tex:SetPoint("TOPLEFT", button, "TOPLEFT", x, -(st.left + (n - 1) * st.h))
+    -- From the button's centre, like the icon strips (roundbuttons.lua).
+    run.tex:SetPoint("TOPLEFT", button, "CENTER", x0, top)
     run.tex:SetWidth(w)
-    run.tex:SetHeight(st.h)
+    run.tex:SetHeight(h)
   end
   if not run.shown then run.tex:Show() run.shown = true end
 end
@@ -131,21 +131,21 @@ end
 -- Geometry of the round icon, as roundbuttons.lua's Layout computes it, or
 -- of the square one of a desktop-style bar button (round.SquareInset): the
 -- whole icon rect, no circle.
-function cd.Layout(button, st, round, disc)
+function cd.Layout(button, st, round, icon)
   local ok, size = Call(button, "GetWidth")
   size = ok and tonumber(size) or nil
   if not size or size <= 0 then return false end
   local inset = round.SquareInset and round.SquareInset(st.name)
-  local key = size .. ":" .. tostring(inset)
+  local key = size .. ":" .. tostring(inset) .. ":" .. round.Scale(button)
+    .. ":" .. tostring(icon.pass)
   if key == st.key then return true end
   st.key = key
   local S = size * round.iconShare
   if inset then S = size - 2 * inset end
   st.size = key   -- the runs re-place on a new key (cd.Run)
   st.square = inset ~= nil
-  st.left = (size - S) / 2
   st.half = S / 2
-  st.r = st.half * disc
+  st.r = st.half * icon.disc
   st.h = S / round.strips
   return true
 end
@@ -165,7 +165,7 @@ end
 -- Draws the wipe for `progress` (0 = all dark, 1 = clear).
 function cd.Draw(button, st, round, progress)
   local roundSt = round.state[st.name]
-  if not roundSt or not cd.Layout(button, st, round, roundSt.disc) then return end
+  if not roundSt or not cd.Layout(button, st, round, roundSt) then return end
   if not st.runs then cd.Build(button, st, round) end
   -- Above the square icon (BORDER), under its ring (OVERLAY).
   local layer = st.square and "ARTWORK" or "BORDER"
@@ -181,18 +181,16 @@ function cd.Draw(button, st, round, progress)
   local n
   for n = 1, round.strips do
     local pair = st.runs[n]
-    local y = st.half - (n - 0.5) * st.h
-    local mid = math.abs(y)
-    if st.square or mid < st.r then
-      local hw = st.half
-      if not st.square then hw = math.sqrt(st.r * st.r - mid * mid) end
-      local l0, l1, r0, r1 = cd.Segments(y, hw, a)
-      cd.Run(button, st, pair[1], n, l0, l1)
-      cd.Run(button, st, pair[2], n, r0, r1)
+    -- The icon's own strips (round.Band), or equal rows of a square icon.
+    local top, h, hw
+    if st.square then
+      top, h, hw = st.half - (n - 1) * st.h, st.h, st.half
     else
-      cd.Run(button, st, pair[1], n, nil)
-      cd.Run(button, st, pair[2], n, nil)
+      top, h, hw = round.Band(n, st.r)
     end
+    local l0, l1, r0, r1 = cd.Segments(top - h / 2, hw, a)
+    cd.Run(button, st, pair[1], l0, l1, top, h)
+    cd.Run(button, st, pair[2], r0, r1, top, h)
   end
 end
 

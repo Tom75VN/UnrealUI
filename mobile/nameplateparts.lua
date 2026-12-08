@@ -765,9 +765,10 @@ function np.RefreshCombo(overlay)
   local combo = overlay.combo
   if not combo then return end
   local count = 0
-  if np.Config().comboPoints and overlay.isTarget and overlay.preview then
+  local enabled = overlay.isTarget and np.ComboEnabled(np.Config())
+  if enabled and overlay.preview then
     count = overlay.preview.combo or 0
-  elseif np.Config().comboPoints and overlay.isTarget then
+  elseif enabled then
     local fn = np.Global("GetComboPoints")
     if type(fn) == "function" then
       local ok, value = pcall(fn, "target")

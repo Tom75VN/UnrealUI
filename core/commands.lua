@@ -1692,6 +1692,23 @@ handlers["durability"] = function(rest)
   end
   mobile.durability.Test(string.lower(Trim(rest or "")))
 end
+-- Mobile: the pet autocast look without turning autocast on
+-- (mobile/petbar.lua).
+handlers["petcast"] = function()
+  local mobile = U.G("UnrealUIMobile")
+  if not (mobile and mobile.petBar) then
+    U.Print("petcast test is only for the mobile client")
+    return
+  end
+  local on, count = mobile.petBar.ToggleSimulate()
+  if not on then
+    U.Print("pet autocast simulation off")
+  elseif count > 0 then
+    U.Print("pet autocast simulation on (" .. count .. " spell(s)); open the pet bar")
+  else
+    U.Print("pet autocast simulation on, but this pet has no autocast spell")
+  end
+end
 -- Mobile: made-up group loot rolls (mobile/lootroll.lua).
 handlers["roll"] = function(rest)
   local mobile = U.G("UnrealUIMobile")

@@ -69,6 +69,15 @@ function P.Added(k)
   return config and config.extras[k] == true or false
 end
 
+-- Every extra button is added: Add button has nothing left to give.
+function P.Full()
+  local k
+  for k = 1, P.max do
+    if not P.Added(k) then return false end
+  end
+  return true
+end
+
 function P.Slot(k) return P.first + k - 1 end
 function P.Id(k) return P.idPrefix .. k end
 function P.Label(k) return string.format(M.L("HUD_EXTRA_BUTTON"), k) end
@@ -150,6 +159,11 @@ function P.BuildPanel(frame)
       text = M.L("HUD_REMOVE_BUTTON"), beside = true,
       onClick = function() P.Remove(P.panelK) end }))
   end
+  -- A filled button's panel: Clear slot on a line of its own.
+  local clear = M.hudExtra and M.hudExtra.ClearButton(frame, function()
+    return P.panelK and P.Slot(P.panelK) or nil
+  end)
+  if clear then table.insert(widgets, clear) end
   -- The spell buttons' modes, as on the fan's and the bars' panels: cards
   -- (editmode.lua `card`). This button stays shown in either mode.
   local arc = M.hudArc
@@ -181,6 +195,7 @@ function P.BuildPanel(frame)
     if type(id) == "string" then
       P.panelK = tonumber(string.sub(id, string.len(P.idPrefix) + 1))
     end
+    if clear then clear.Update() end
     local n
     for n = 1, table.getn(specs) do
       cards[n].SetValue(specs[n][3]())
@@ -251,6 +266,7 @@ function P.Make(name, slot, roundIndex)
   button.uuiSlot = slot
   button.uuiCount = P.Font(button, 14)
   button.uuiCount:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -8, 8)
+  if M.hudExtra then button.uuiName = M.hudExtra.NameLabel(button) end
   button.uuiCooldown = P.Font(button, 22)
   button.uuiCooldown:SetPoint("CENTER", button, "CENTER", 0, 0)
   button:Hide()
@@ -330,7 +346,7 @@ P.driver = CreateFrame("Frame", nil, UIParent)
 P.dirty = true
 local _, ev
 for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "ACTIONBAR_SLOT_CHANGED",
-    "BAG_UPDATE" }) do
+    "BAG_UPDATE", "UPDATE_MACROS" }) do
   pcall(P.driver.RegisterEvent, P.driver, ev)
 end
 P.driver:SetScript("OnEvent", function() P.dirty = true end)

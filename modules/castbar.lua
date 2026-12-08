@@ -2851,7 +2851,10 @@ function CB:OnEnable()
   -- A new pet has a different name and a different spellbook, so the running
   -- bar and the cached pet icons both belong to the old one. The tick's own
   -- name check would catch the cast a frame later; this is just immediate.
-  U.RegisterEvent("UNIT_PET", function()
+  -- arg1 is the owner unit; a party member's pet is not ours. A missing arg
+  -- (unverified on this client) still invalidates.
+  U.RegisterEvent("UNIT_PET", function(unit)
+    if type(unit) == "string" and unit ~= "player" then return end
     petIconCache = {}
     StopUnitCast(trackers.pet)
   end)

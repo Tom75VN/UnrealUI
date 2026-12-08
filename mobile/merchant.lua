@@ -37,6 +37,7 @@ mc.rowHeight, mc.rowPitch, mc.columnGap = 84, 92, 10
 mc.icon = 70
 mc.maxQuantity = 99
 mc.buyInterval = 0.2
+mc.tipSeconds = 2
 mc.font = { name = 28, sub = 17, tab = 21, tool = 20, row = 19, price = 18,
             count = 18, foot = 20, menu = 21, step = 30 }
 mc.red = { 1.00, 0.25, 0.20 }
@@ -52,7 +53,6 @@ mc.bronze = { [mc.icons.coins] = mc.ui .. "Mobile\\merchant-coins-bronze",
 mc.ink = { 0.36, 0.21, 0.05 }
 -- A label on a gold button: the dark text of the Spellbook's Assign.
 mc.dark = { 0.20, 0.12, 0.04 }
-mc.goldFonts = {}
 mc.filters = { "all", "usable", "affordable" }
 mc.filterLabel = { all = "MERCHANT_FILTER_ALL", usable = "MERCHANT_FILTER_USABLE",
                    affordable = "MERCHANT_FILTER_AFFORDABLE" }
@@ -327,10 +327,43 @@ function mc.MaxQuantity()
   return math.max(1, most)
 end
 
+-- The selected row is a limited item with none left (-1 is unlimited).
+function mc.SoldOut()
+  local entry = mc.selected and mc.Entry(mc.selected)
+  return entry and entry.available == 0 and true or false
+end
+
 -- The selected row can be bought now.
 function mc.CanBuy()
   local entry = mc.selected and mc.Entry(mc.selected)
-  return entry and not mc.buying and entry.price <= mc.Money() and true or false
+  return entry and not mc.buying and not mc.SoldOut()
+         and entry.price <= mc.Money() and true or false
+end
+
+-- A plain Hide does not always take a mobile tooltip off screen
+-- (mobile.tooltip_tap_hide_needs_reset).
+function mc.HideTip()
+  M.UnregisterUpdate("mobilemerchant.tip")
+  local tip = mc.tipShown and M.G("GameTooltip")
+  mc.tipShown = nil
+  if not tip then return end
+  pcall(tip.Hide, tip)
+  pcall(tip.ClearLines, tip)
+  pcall(tip.SetOwner, tip, UIParent, "ANCHOR_NONE")
+  pcall(tip.Hide, tip)
+end
+
+-- A tap on a Buy that is off: says so over it when the item is sold out.
+function mc.BuyBlocked(button)
+  if not mc.SoldOut() then return end
+  local tip = M.G("GameTooltip")
+  if not tip or not pcall(tip.SetOwner, tip, button, "ANCHOR_NONE") then return end
+  pcall(tip.ClearAllPoints, tip)
+  pcall(tip.SetPoint, tip, "BOTTOM", button, "TOP", 0, 8 * bw.k)
+  pcall(tip.SetText, tip, M.L("MERCHANT_SOLD_OUT"), mc.red[1], mc.red[2], mc.red[3])
+  pcall(tip.Show, tip)
+  mc.tipShown = true
+  M.RegisterUpdate("mobilemerchant.tip", mc.tipSeconds, mc.HideTip)
 end
 
 function mc.PaintChrome()
@@ -401,6 +434,7 @@ end
 -- Actions
 -- ---------------------------------------------------------------------------
 function mc.SetTab(tab)
+  mc.HideTip()
   mc.CloseFilter()
   mc.StopBuying()
   mc.tab = tab
@@ -411,6 +445,7 @@ function mc.SetTab(tab)
 end
 
 function mc.Select(index)
+  mc.HideTip()
   mc.CloseFilter()
   -- A tap on the selected row whose panel was closed reopens it.
   if mc.selected == index and bw.detail.ShowsVendor(mc.tab, index) then
@@ -570,45 +605,8 @@ function mc.Ink(b, path, gold)
   end
 end
 
--- Only a private Font is verified to draw without a shadow
--- (chat.native_private_font_removes_shadow), one per size.
-function mc.GoldFont(size)
-  local font = mc.goldFonts[size]
-  if font ~= nil then return font end
-  mc.goldFonts[size] = false
-  if type(CreateFont) ~= "function" then return false end
-  local ok, made = pcall(CreateFont, "UnrealUIMobileGoldFont" .. size)
-  if not ok or not made or not pcall(made.SetFont, made, bw.FontRecord().path, size) then
-    return false
-  end
-  pcall(made.SetShadowOffset, made, 0, 0)
-  -- A fresh Font draws uncoloured text black (chat.private_font_default_colour_black).
-  pcall(made.SetTextColor, made, 1, 1, 1)
-  mc.goldFonts[size] = made
-  return made
-end
-
--- Colours a button's label: dark and bare on gold, else `color` with the
--- shadowed face bw.Text gave it.
-function mc.Label(label, gold, color)
-  if gold then
-    local font = mc.GoldFont(label.uuiPx)
-    if font then pcall(label.SetFontObject, label, font) end
-    pcall(label.SetShadowOffset, label, 0, 0)
-    pcall(label.SetShadowColor, label, 0, 0, 0, 0)
-    label.uuiGold = true
-    color = mc.dark
-  elseif label.uuiGold then
-    label.uuiGold = nil
-    local object = M.G("GameFontNormal")
-    if object then pcall(label.SetFontObject, label, object) end
-    pcall(label.SetFont, label, bw.FontRecord().path, label.uuiPx)
-    pcall(label.SetShadowColor, label, 0, 0, 0, 1)
-    pcall(label.SetShadowOffset, label, 1, -1)
-  end
-  pcall(label.SetJustifyH, label, "LEFT")
-  bw.Color(label, color)
-end
+-- The shared gold button label (bags.lua).
+mc.Label = bw.Label
 
 -- A bag-window button with an icon from any path (bw.Button takes only the
 -- bags folder's Icon_ glyphs); drawn gold while `selected`.
@@ -775,6 +773,7 @@ function mc.BuildFooter()
   mc.buy = mc.Button(buyWidth, 56, M.L("MERCHANT_BUY"), mc.icons.coins, mc.Buy,
                      mc.font.tab)
   mc.buy.selected = true
+  mc.buy.onOff = mc.BuyBlocked
   mc.buy:SetPoint("LEFT", mc.plus, "RIGHT", 14 * k, 0)
   mc.junk = mc.Button(junkWidth, 56, M.L("MERCHANT_SELL_JUNK"), mc.icons.junk,
                       function() bw.SellGreys() end, mc.font.tool)
@@ -881,6 +880,7 @@ function mc.Build()
   end)
   frame:SetScript("OnHide", function()
     mc.StopBuying()
+    mc.HideTip()
     mc.CloseFilter()
     bw.StopScroll(mc)
     if mc.edit then pcall(mc.edit.ClearFocus, mc.edit) end

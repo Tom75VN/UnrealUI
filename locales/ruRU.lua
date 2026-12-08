@@ -392,6 +392,23 @@ PROFILE_RELOAD_NOTICE     = "%s — |cffffff00/reload|r, чтобы примен
 PROFILE_SELECTED          = "выбран профиль |cffffff00%s|r",
 PROFILE_CREATED           = "создан и выбран профиль |cffffff00%s|r",
 PROFILE_WAS_RESET         = "профиль сброшен |cffffff00%s|r",
+PROFILE_SHARE_SECTION     = "Поделиться профилем",
+PROFILE_SHARE_FIELD       = "Строка профиля",
+PROFILE_SHARE_PASTE_HINT  = "Вставьте сюда полученную строку",
+PROFILE_SHARE_EXPORT      = "Экспорт профиля",
+PROFILE_SHARE_IMPORT      = "Импорт профиля",
+PROFILE_SHARE_EXPORT_BUTTON = "Экспорт",
+PROFILE_SHARE_IMPORT_BUTTON = "Импорт",
+PROFILE_SHARE_HINT        = "Экспорт выделяет текущий профиль в виде строки: нажмите Ctrl+C, чтобы скопировать. Щёлкните по полю и нажмите Ctrl+V, чтобы вставить строку, затем Импорт.",
+PROFILE_SHARE_EXPORT_HINT = "Помещает текущий профиль в поле в виде строки. Скопируйте её и отправьте другому игроку.",
+PROFILE_SHARE_IMPORT_HINT = "Создаёт новый профиль из строки в поле и выбирает его.",
+PROFILE_SHARE_EXPORT_FAILED = "не удалось создать строку профиля",
+PROFILE_SHARE_EMPTY       = "сначала вставьте строку профиля в поле",
+PROFILE_SHARE_INVALID     = "строка профиля UnrealUI недействительна или неполна",
+PROFILE_SHARE_IMPORTED    = "импортирован и выбран профиль |cffffff00%s|r",
+PROFILE_SHARE_SELECTED    = "строка профиля выделена — нажмите |cffffff00Ctrl+C|r, чтобы скопировать, и вставьте куда угодно",
+PROFILE_SHARE_COPY_EMPTY  = "сначала экспортируйте профиль",
+PROFILE_SHARE_COPY        = "Копировать",
 
 -- ---------------------------------------------------------------------------
 -- Action bars

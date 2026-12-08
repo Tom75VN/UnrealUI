@@ -25,10 +25,16 @@
 --   option   { kind = "option", key, value, title, desc, get, set, reload }
 --            one row of a list choice (the profiles); rows sharing a key are
 --            one choice
---   action   { kind = "action", title, desc, button, run, enabled, danger }
+--   action   { kind = "action", title, desc, button, run, enabled, danger,
+--            selects }; `selects` = an input key whose whole text is
+--            selected after run() succeeds; run() may return a second
+--            value, a message shown in the footer until the next tap
 --   info     { kind = "info", title, desc, status, color }, nothing to tap
---   input    { kind = "input", key, title, hint, get, set }, a text field
---            whose set() runs as it is typed in
+--   input    { kind = "input", key, title, hint, get, set, selectAll,
+--            button, run }, a text field whose set() runs as it is typed
+--            in; `selectAll` selects its whole text when tapped; `button`
+--            draws a button left of it that runs run() then selects it all
+--            (unless run() returns false)
 --   pager    { kind = "pager", title, min, max, step, get, set, immediate },
 --            centred arrows around the page text
 -- A stepper is { kind = "stepper", min, max, step, ... }. A toggle with
@@ -183,6 +189,18 @@ function SD.InterfaceItems()
       if mm and type(mm.Apply) == "function" then pcall(mm.Apply, true) end
     end,
   })
+  if SD.M.minimap and SD.M.minimap.Use24 then
+    table.insert(items, {
+      kind = "choice", style = "segments", key = "clockFormat",
+      title = SD.L("SET_CLOCK_FORMAT"), desc = SD.L("SET_CLOCK_FORMAT_HINT"),
+      options = {
+        { value = "24", text = SD.L("SET_CLOCK_24") },
+        { value = "12", text = SD.L("SET_CLOCK_12") },
+      },
+      get = function() return SD.M.minimap.Use24() and "24" or "12" end,
+      set = function(value) SD.M.minimap.SetUse24(value == "24") end,
+    })
+  end
   table.insert(items, { kind = "section", text = SD.L("SET_HUD") })
   local mover = SD.M.quickActions and SD.M.quickActions.mover
   if mover then
@@ -510,9 +528,12 @@ function SD.NameplateItems()
   SD.NpToggle(items, "outlineFriendlyNpc", "NP_OUTLINE_FRIENDLY_NPC")
   SD.NpToggle(items, "outlineFriendlyPlayer", "NP_OUTLINE_FRIENDLY_PLAYER")
 
-  Section("NP_HEADER_COMBO")
-  SD.NpToggle(items, "comboPoints", "NP_COMBO_POINTS")
-  SD.NpStepper(items, "comboSize", "NP_COMBO_SIZE", 4, 20, 1)
+  local np = SD.M and SD.M.nameplates
+  if np and np.HasCombo and np.HasCombo() then
+    Section("NP_HEADER_COMBO")
+    SD.NpToggle(items, "comboPoints", "NP_COMBO_POINTS")
+    SD.NpStepper(items, "comboSize", "NP_COMBO_SIZE", 4, 20, 1)
+  end
 
   Section("NP_HEADER_RAIDICON")
   SD.NpToggle(items, "raidIcon", "NP_RAID_ICON", "NP_RAID_ICON_HINT")
@@ -614,6 +635,54 @@ function SD.ProfileItems(selected)
       return false
     end,
   })
+
+  if U.PROFILE_SHARE_SHOWN then -- hidden until a client clipboard route (core/profileshare.lua)
+    -- Share (core/profileshare.lua): one field holds the exported string or
+    -- the pasted one; SD.shareText lives only while the game runs.
+    table.insert(items, { kind = "section", text = SD.UL("PROFILE_SHARE_SECTION") })
+    table.insert(items, {
+      kind = "input", key = "profile.share", title = SD.UL("PROFILE_SHARE_FIELD"),
+      hint = SD.UL("PROFILE_SHARE_PASTE_HINT"), selectAll = true,
+      get = function() return SD.shareText or "" end,
+      set = function(value) SD.shareText = value end,
+      -- No Lua call reaches the system clipboard on this client: Copy and
+      -- Export select the whole string and the player copies it (Ctrl+C).
+      button = SD.UL("PROFILE_SHARE_COPY"),
+      run = function()
+        if type(SD.shareText) ~= "string" or SD.shareText == "" then
+          return false, SD.UL("PROFILE_SHARE_COPY_EMPTY")
+        end
+        return true, SD.UL("PROFILE_SHARE_SELECTED")
+      end,
+    })
+    table.insert(items, {
+      kind = "action", title = SD.UL("PROFILE_SHARE_EXPORT"), desc = SD.UL("PROFILE_SHARE_EXPORT_HINT"),
+      button = SD.UL("PROFILE_SHARE_EXPORT_BUTTON"), selects = "profile.share",
+      run = function()
+        local text = U.ExportProfileString and U.ExportProfileString()
+        if not text then
+          return false, SD.UL("PROFILE_SHARE_EXPORT_FAILED")
+        end
+        SD.shareText = text
+        return true, SD.UL("PROFILE_SHARE_SELECTED")
+      end,
+    })
+    table.insert(items, {
+      kind = "action", title = SD.UL("PROFILE_SHARE_IMPORT"), desc = SD.UL("PROFILE_SHARE_IMPORT_HINT"),
+      button = SD.UL("PROFILE_SHARE_IMPORT_BUTTON"), reload = true,
+      run = function()
+        if not U.ImportProfileString then return false end
+        local ok, result = U.ImportProfileString(SD.shareText)
+        if not ok then
+          U.Print(SD.UL(result == "empty" and "PROFILE_SHARE_EMPTY" or "PROFILE_SHARE_INVALID"))
+          return false
+        end
+        SD.shareText = ""
+        SD.ProfileNotice("PROFILE_SHARE_IMPORTED", result)
+        return true
+      end,
+    })
+  end
   return items
 end
 

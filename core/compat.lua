@@ -320,6 +320,7 @@ local function ApplyFontRecord(record)
     if record.flags and record.originalFace and fontstring.SetFont then
       local face = record.originalFace
       if pcall(fontstring.SetFont, fontstring, face[1], size, record.flags) then
+        RestoreTextColor(fontstring, color)
         U.ClearTextShadow(fontstring)
         return true
       end

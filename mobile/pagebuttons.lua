@@ -139,17 +139,20 @@ function pages.FirstButton()
 end
 
 -- `reassert` also redoes what the client could undo: native alpha and size.
+-- Runs every frame (the selected page shows at once): the button, its
+-- highlight and its page are looked up once.
 function pages.Style(name, reassert)
-  local button = Global(name)
-  if not button then return end
   local st = pages.state[name]
+  local button = st and st.button or Global(name)
+  if not button then return end
   if not st then
     local art = button:CreateTexture(nil, "BORDER")
     art:SetPoint("CENTER", button, "CENTER", 0, 0)
-    st = { art = art }
+    st = { art = art, button = button }
     pages.state[name] = st
     local _, _, number = string.find(name, "ActionBarPageButton(%d+)")
     local page = tonumber(number)
+    st.page = page or 1
     if page then
       st.cover = pages.BindTap(button, page)
       pages.coversOn = nil
@@ -157,7 +160,11 @@ function pages.Style(name, reassert)
     reassert = true
   end
 
-  local highlight = Global(name .. "Highlight")
+  local highlight = st.highlight
+  if highlight == nil then
+    highlight = Global(name .. "Highlight") or false   -- page 1 has none
+    st.highlight = highlight
+  end
   if reassert then
     Call(button, "SetBackdrop", nil)
     Call(Global(name .. "Border"), "SetAlpha", 0)
@@ -171,11 +178,11 @@ function pages.Style(name, reassert)
     end
   end
 
-  local _, shown = Call(highlight, "IsShown")
+  local _, shown
   if pages.TapMode() then
-    local _, _, number = string.find(name, "ActionBarPageButton(%d+)")
-    local page = tonumber(number) or 1
-    shown = (tonumber(CURRENT_ACTIONBAR_PAGE) or 1) == page
+    shown = (tonumber(CURRENT_ACTIONBAR_PAGE) or 1) == st.page
+  else
+    _, shown = Call(highlight, "IsShown")
   end
   local path = shown and shown ~= 0 and pages.selectedPath or pages.idlePath
   if path ~= st.path then

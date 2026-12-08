@@ -500,6 +500,10 @@ function GF.DarkLabel(text)
     pcall(text.SetText, text, value .. " ")
     pcall(text.SetText, text, value)
   end
+  -- No shadow on gold; GF:SyncButton puts it back on a dark face.
+  pcall(text.SetShadowOffset, text, 0, 0)
+  pcall(text.SetShadowColor, text, 0, 0, 0, 0)
+  text.uuiBare = true
   pcall(text.SetTextColor, text, dark[1] + 0.01, dark[2], dark[3], dark[4] or 1)
   pcall(text.SetTextColor, text, dark[1], dark[2], dark[3], dark[4] or 1)
 end
@@ -512,7 +516,13 @@ function GF:SyncButton(name, gold)
   local enabled = Read(button, "IsEnabled") and GF.Live(text, style)
   local family = (gold and enabled) and "Button_Gold" or "Button_Dark"
   SetFamily(style.slices, family)
-  if family == "Button_Gold" then GF.DarkLabel(text) end
+  if family == "Button_Gold" then
+    GF.DarkLabel(text)
+  elseif text and text.uuiBare then
+    text.uuiBare = nil
+    pcall(text.SetShadowColor, text, 0, 0, 0, 1)
+    pcall(text.SetShadowOffset, text, 1, -1)
+  end
   if gold and family == "Button_Gold" and name == "LFTNewGroupOkButton" and not GF.methodProbe
     and type(UnrealUIDiagDB) == "table" and type(UnrealUIDiagDB.mobileGroupFinder) == "table" then
     -- TEMP probe: the Okay button's colour/font/text methods.

@@ -43,10 +43,10 @@ quarters and the side rails' stray inner strips, allowing the panel's own fill
 to continue beneath the curved corners without square or orphaned gold seams.
 The three `Button_Gold` slices likewise come from the seamless
 `#src/UQ_Journal_Button_Gold_Source.png` master, whose 512-pixel middle keeps
-the gold face varied instead of stretching a 16-pixel band. `Menu_Share` and
-`Menu_Abandon` are transparent 64px glyphs written by
-`tools/make_mobile_journal_menu_icons.py`: the bubble is drawn there, the bin
-extracted from the provided mobile-journal reference. `Menu_Pointer`, the
+the gold face varied instead of stretching a 16-pixel band. `Menu_Share` is a
+transparent 64px glyph written by `tools/make_mobile_journal_menu_icons.py`;
+the bubble is drawn there. `Menu_Abandon` uses the shared mobile bags
+`Icon_Trash` texture. `Menu_Pointer`, the
 overflow menu's overhanging bottom piece, is drawn by
 `tools/make_mobile_journal_menu_pointer.py`; the rectangle it attaches to is
 the shared `Frame_*` nine-slice. `Art_Fade`, the dark fade over the bottom of
@@ -60,6 +60,15 @@ art width (scaled with the control's height), the middle stretched. Every
 piece's art starts at the top-left of its power-of-two canvas; the art box of
 each is `Client.MOBILE_JOURNAL.SLICES` / `PIECES`.
 
+All three `Button_Dark` slices are built by `tools/make_mobile_button_dark.py`.
+Original dark slices in `tools/art/mobile/button-dark-*-original.png` supply
+the thin rim, alpha and subdued vertical shading. The gold face supplies
+low-contrast grain across one continuous face, including both slice joins.
+The pieces remain 64 / 512 / 64 pixels wide on 128px-high canvases.
+Earlier generated dark masters are retained but no longer used by the builder.
+Both renderers already sample the middle's full normalized width; their
+slice dimensions describe endcaps and height, so no geometry change is needed.
+
 | family | L / M / R art width | art height | canvas height |
 | --- | --- | --- | --- |
 | `Tab_Normal`, `Tab_Selected` | 32 / 16 / 32 | 59 | 64 |
@@ -68,7 +77,7 @@ each is `Client.MOBILE_JOURNAL.SLICES` / `PIECES`.
 | `Row_Selected` | 32 / 16 / 32 | 80 | 128 |
 | `Objective` | 22 / 16 / 28 | 82 | 128 |
 | `Button_Gold` | 64 / 512 / 64 | 96 | 128 |
-| `Button_Dark` | 64 / 16 / 64 | 96 | 128 |
+| `Button_Dark` | 64 / 512 / 64 | 96 | 128 |
 | `Status_Green` | 20 / 16 / 26 | 57 | 64 |
 
 | file | canvas | art box | drawn as |

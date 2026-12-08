@@ -227,6 +227,19 @@ function np.Setting(key)
   return np.Config()[key]
 end
 
+-- Only Rogues and Druids have combo points. Other classes get no settings
+-- rows and draw none, even from a profile that has them on.
+function np.HasCombo()
+  local fn = Global("UnitClass")
+  if type(fn) ~= "function" then return false end
+  local ok, _, token = pcall(fn, "player")
+  return ok and (token == "ROGUE" or token == "DRUID") or false
+end
+
+function np.ComboEnabled(cfg)
+  return cfg.comboPoints and np.HasCombo() or false
+end
+
 -- Coerced to the default's type, then every plate is laid out and redrawn.
 function np.SetSetting(key, value)
   local default = np.DEFAULTS[key]

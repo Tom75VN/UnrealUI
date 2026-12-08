@@ -9,7 +9,9 @@
 -- rotates the camera, and the only frame is a 1x1 mouse-disabled anchor (a
 -- mouse-disabled plain Frame leaves touches alone, user-confirmed
 -- 2026-11-30), so spell taps, buttons crossed during a drag and the left
--- stick stay with the client.
+-- stick stay with the client. One exception: while auto-running, the hidden
+-- right stick is handed back, invisible and grown under the camera-drag area
+-- (cam.Suppress): it turns the character without ending auto-run.
 --
 -- Emulator traces and user tests, 2026-11-30 / 12-01 (mobile-client.md
 -- "Camera stick"):
@@ -319,13 +321,193 @@ local function Tick()
   FadeDot(now)
 end
 
+-- Auto-run steering (MuMu probe 2026-12-07, mobile-client.md "Auto-run +
+-- right stick"): left stick input ends auto-run, but RightThumbstick, shown
+-- and mouse-enabled, turns the character and auto-run stays on. So while
+-- IsAutoRunning() is 1 the stick is handed back, grown over the steering
+-- area (cam.Grow), its art still stripped (invisible); when auto-run ends it
+-- is disabled, hidden and put back (cam.Shrink). Never change its strata:
+-- Show + EnableMouse + SetFrameStrata("BACKGROUND") + a 55% x 100% resize
+-- crashed the client.
+-- UnrealUIDiagDB.autoRunStickOff = true keeps the old full suppression (to
+-- compare against, see the trace below).
+local function AutoRunning()
+  if type(IsAutoRunning) ~= "function" then return false end
+  local ok, on = pcall(IsAutoRunning)
+  return ok and on ~= nil and on ~= false and on ~= 0
+end
+
+local function SteerWanted()
+  if type(UnrealUIDiagDB) == "table" and UnrealUIDiagDB.autoRunStickOff then
+    return false
+  end
+  return AutoRunning()
+end
+
+-- Trace for /dump UnrealUIDiagDB.autoRunStick: the client showing the stick
+-- (OnShow), the per-frame re-hide catching it visible, the stick receiving a
+-- move, auto-run starting or ending, and each quarter-second the facing turns
+-- while auto-running, each with the stick's state then. Last traceMax kept.
+cam.traceMax = 120
+cam.moveGap = 0.5       -- seconds between two logged stick moves
+cam.showGap = 5         -- seconds between two logged client re-shows
+
+local function StickState(native)
+  local _, shown = Call(native, "IsShown")
+  local _, mouse = Call(native, "IsMouseEnabled")
+  return shown and true or false, mouse and true or false
+end
+
+function cam.Trace(ev, extra)
+  if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
+  local log = UnrealUIDiagDB.autoRunStick
+  if type(log) ~= "table" or log.version ~= 1 then
+    log = { version = 1, entries = {} }
+    UnrealUIDiagDB.autoRunStick = log
+  end
+  local entry = extra or {}
+  entry.ev = ev
+  entry.t = math.floor(Now() * 100) / 100
+  entry.auto = AutoRunning()
+  entry.steering = cam.steering and true or false
+  if cam.native then entry.shown, entry.mouse = StickState(cam.native) end
+  table.insert(log.entries, entry)
+  while table.getn(log.entries) > cam.traceMax do table.remove(log.entries, 1) end
+end
+
+-- Quarter-second: a facing change while auto-running, and auto-run edges.
+local lastFacing
+local wasAuto = false
+function cam.TraceTurn()
+  local auto = AutoRunning()
+  if auto ~= wasAuto then
+    wasAuto = auto
+    cam.Trace(auto and "autorun on" or "autorun off")
+  end
+  if not auto or type(GetPlayerFacing) ~= "function" then
+    lastFacing = nil
+    return
+  end
+  local ok, facing = pcall(GetPlayerFacing)
+  facing = ok and tonumber(facing)
+  if not facing then return end
+  if lastFacing then
+    local d = facing - lastFacing
+    if d > math.pi then d = d - 2 * math.pi elseif d < -math.pi then d = d + 2 * math.pi end
+    if d > 0.02 or d < -0.02 then
+      cam.Trace("turn", { d = math.floor(d * 1000) / 1000 })
+    end
+  end
+  lastFacing = facing
+end
+
+-- While auto-running the stick covers the steering area, so a camera drag
+-- anywhere there starts on it (a touch belongs to the frame it began on: the
+-- stick cannot jump under a finger already down). Its own units: scale 1,
+-- parent ~1371 x 771 at 2560 x 1440 (MuMu 2026-12-07). Grown step by step
+-- without a strata change (26%, 48% x 69%, then 65% x 100%: no crash); the
+-- earlier 55% x 100% + BACKGROUND strata probe crashed, so the strata stays.
+-- left, bottom, right, top as shares of the stick's parent; the left part
+-- stays free for the movement stick.
+cam.steerArea = { 0.35, 0, 1, 1 }
+cam.releaseGap = 0.2    -- seconds without a stick move that end a touch
+cam.settle = 0.1        -- seconds after touch-down the stick may re-centre
+cam.catchScale = 0.7    -- caught stick vs its own size: full turn with less travel
+
+local function Rect(native)
+  local _, left = Call(native, "GetLeft")
+  local _, bottom = Call(native, "GetBottom")
+  local _, width = Call(native, "GetWidth")
+  local _, height = Call(native, "GetHeight")
+  return { left = left, bottom = bottom, width = width, height = height }
+end
+
+-- The stick's parent and its size, in the stick's units.
+local function Parent(native)
+  local okParent, parent = pcall(native.GetParent, native)
+  if not okParent or not parent then return nil end
+  local _, pw = Call(parent, "GetWidth")
+  local _, ph = Call(parent, "GetHeight")
+  pw, ph = tonumber(pw), tonumber(ph)
+  if not pw or not ph or pw <= 0 or ph <= 0 then return nil end
+  return parent, pw, ph
+end
+
+local function Place(native, parent, point, x, y, w, h)
+  Call(native, "ClearAllPoints")
+  pcall(native.SetPoint, native, point, parent, "BOTTOMLEFT", x, y)
+  Call(native, "SetWidth", w)
+  Call(native, "SetHeight", h)
+end
+
+-- Over the whole steering area, waiting for a touch-down.
+function cam.Grow(native)
+  local parent, pw, ph = Parent(native)
+  if not parent then return end
+  if not cam.home then
+    local ok, point, rel, relPoint, x, y = pcall(native.GetPoint, native, 1)
+    local _, w = Call(native, "GetWidth")
+    local _, h = Call(native, "GetHeight")
+    cam.home = { point = ok and point or nil, rel = rel, relPoint = relPoint,
+                 x = x, y = y, w = tonumber(w), h = tonumber(h) }
+  end
+  local a = cam.steerArea
+  Place(native, parent, "BOTTOMLEFT", a[1] * pw, a[2] * ph,
+        (a[3] - a[1]) * pw, (a[4] - a[2]) * ph)
+  cam.grown, cam.catching = true, true
+end
+
+-- The stick's centre is fixed (MuMu 2026-12-07: a touch-down 0.95 of the
+-- half-width from it read magnitude 0.94 at once), so a grown stick would
+-- turn the character at the touch-down. On the first move of a touch it is
+-- put back to its own size (x cam.catchScale), centred on the finger; the finger keeps the stick
+-- (it owns the touch), and it then deflects from where it came down, as the
+-- native stick does. The finger is the centre plus magnitude x half-width
+-- along the angle (compass bearing: 0 = up, clockwise).
+function cam.Catch(native, angle, magnitude)
+  local home, parent = cam.home, Parent(native)
+  if not parent or not home or not home.w or not home.h then return end
+  local okL, left = pcall(native.GetLeft, native)
+  local okB, bottom = pcall(native.GetBottom, native)
+  local okPL, pl = pcall(parent.GetLeft, parent)
+  local okPB, pb = pcall(parent.GetBottom, parent)
+  local _, w = Call(native, "GetWidth")
+  local _, h = Call(native, "GetHeight")
+  left, bottom, w, h = tonumber(left), tonumber(bottom), tonumber(w), tonumber(h)
+  if not okL or not okB or not left or not bottom or not w or not h then return end
+  pl = okPL and tonumber(pl) or 0
+  pb = okPB and tonumber(pb) or 0
+  local r = (tonumber(magnitude) or 0) * w / 2
+  local a = math.rad(tonumber(angle) or 0)
+  local x = left - pl + w / 2 + r * math.sin(a)
+  local y = bottom - pb + h / 2 + r * math.cos(a)
+  Place(native, parent, "CENTER", x, y, home.w * cam.catchScale, home.h * cam.catchScale)
+  cam.catching = false
+  cam.Trace("catch", { x = math.floor(x), y = math.floor(y),
+                       mag = math.floor((tonumber(magnitude) or 0) * 100) / 100 })
+end
+
+-- Back to the client's own place and size.
+function cam.Shrink(native)
+  local home = cam.home
+  if not cam.grown or not home then return end
+  cam.grown, cam.catching = false, false
+  if home.point then
+    Call(native, "ClearAllPoints")
+    pcall(native.SetPoint, native, home.point, home.rel, home.relPoint, home.x, home.y)
+  end
+  if home.w then Call(native, "SetWidth", home.w) end
+  if home.h then Call(native, "SetHeight", home.h) end
+end
+
 -- Hides the right stick (and keeps it hidden if the client shows it again)
 -- so its corner takes the same camera drag as the rest of the right half.
 -- After a fresh client start the client re-shows it, and hiding it only on
 -- the quarter-second pass let it draw in between (a blink, user report
 -- 2026-12-01). So its art is also blanked once, like the left stick's
 -- (mobile/movestick.lua), it is hidden again from its own OnShow (wrapped,
--- never replaced), and the check runs every frame.
+-- never replaced), and the check runs every frame. While auto-running it is
+-- handed back instead (see above).
 function cam.Suppress()
   local native = cam.native or Global("RightThumbstick")
   if not native then return end
@@ -337,12 +519,97 @@ function cam.Suppress()
     local _, original = Call(native, "GetScript", "OnShow")
     pcall(native.SetScript, native, "OnShow", function(a, b, c)
       if original then original(a, b, c) end
+      if cam.steering then return end
+      -- The client shows it ~10 times a second (MuMu 2026-12-07): one entry
+      -- per cam.showGap, counting the shows in between.
+      local now = Now()
+      cam.shows = (cam.shows or 0) + 1
+      if not cam.shownAt or now - cam.shownAt >= cam.showGap then
+        cam.shownAt = now
+        cam.Trace("onshow", { n = cam.shows })
+        cam.shows = 0
+      end
       Call(native, "EnableMouse", false)
       Call(native, "Hide")
     end)
+    -- The client's move handler may set a knob texture again; keep it blank.
+    local _, onMove = Call(native, "GetScript", "OnThumbstickMove")
+    pcall(native.SetScript, native, "OnThumbstickMove", function(a, b, c, d, e)
+      -- (self, angle, magnitude) or (angle, magnitude), as in movestick.lua.
+      local angle, magnitude = a, b
+      if type(a) ~= "number" then angle, magnitude = b, c end
+      local now = Now()
+      -- The first move of a touch (after a pause) always: its magnitude says
+      -- whether the stick centres on the finger or keeps its own centre.
+      local first = not cam.lastMove or now - cam.lastMove > cam.releaseGap
+      cam.lastMove = now
+      if first then cam.touchAt, cam.catches = now, 0 end
+      -- Magnitude stops at 1, so a touch-down beyond the grown stick's
+      -- half-width is placed short of the finger: the first moves after it
+      -- re-centre again from the small stick's reading (cam.settle).
+      local settling = cam.touchAt and now - cam.touchAt < cam.settle and
+                       (tonumber(magnitude) or 0) > 0.05 and cam.catches < 4
+      local catch = cam.steering and (cam.catching or settling)
+      -- A catching move is the finger's distance from the wrong centre: the
+      -- client's handler does not get it (it would jolt the turn).
+      if onMove and not catch then onMove(a, b, c, d, e) end
+      if M.moveStick and M.moveStick.blankPath then
+        Call(native, "SetCursorTexture", M.moveStick.blankPath)
+      end
+      if catch then
+        cam.catches = cam.catches + 1
+        local ok, err = pcall(cam.Catch, native, angle, magnitude)
+        if not ok then
+          cam.catching = false
+          cam.Trace("catch error", { err = tostring(err) })
+        end
+      end
+      if first or not cam.movedAt or now - cam.movedAt >= cam.moveGap then
+        cam.movedAt = now
+        cam.Trace(first and "touch" or "move", {
+          angle = tonumber(angle) and math.floor(angle) or nil,
+          mag = tonumber(magnitude) and math.floor(magnitude * 100) / 100 or nil })
+      end
+    end)
   end
+
+  if SteerWanted() then
+    local shown = StickState(native)
+    if not cam.steering then
+      cam.steering = true
+      -- Re-strip: art the client made since (a tap badge) stays hidden.
+      if M.moveStick and M.moveStick.StripNative then
+        pcall(M.moveStick.StripNative, native, "RightThumbstick")
+      end
+      cam.Grow(native)
+      Call(native, "Show")
+      Call(native, "EnableMouse", true)
+      cam.Trace("steer on", Rect(native))
+    elseif not shown then
+      -- The client hid it during auto-run: hand it back again.
+      Call(native, "Show")
+      Call(native, "EnableMouse", true)
+      cam.Trace("reshow")
+    elseif not cam.catching and (not cam.lastMove or Now() - cam.lastMove > cam.releaseGap) then
+      -- Released (OnThumbstickMove fires every frame while held, even at
+      -- rest): wait over the whole area for the next touch-down.
+      cam.Grow(native)
+      cam.Trace("release")
+    end
+    return
+  end
+  if cam.steering then
+    cam.steering = false
+    Call(native, "EnableMouse", false)
+    Call(native, "Hide")
+    cam.Shrink(native)
+    cam.Trace("steer off", Rect(native))
+    return
+  end
+
   local _, visible = Call(native, "IsVisible")
   if not visible then return end
+  cam.Trace("rehide")
   Call(native, "EnableMouse", false)
   Call(native, "Hide")
 end
@@ -386,6 +653,7 @@ anchor:SetScript("OnUpdate", function()
   cam.Suppress()
   if waited >= 0.25 then
     waited = 0
+    cam.TraceTurn()
     if not cleaned then
       cleaned = true
       if type(UnrealUIDiagDB) == "table" then UnrealUIDiagDB.cameraTouch = nil end

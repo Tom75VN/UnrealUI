@@ -7,8 +7,15 @@
 --
 -- The bar is the native MainMenuExpBar (StatusBar, 1280 wide at the bottom
 -- centre): UnrealRuntimeProbe mobilehud dump. Its fill takes our material and
--- colour; height, values and text stay native. It is drawn half as wide at the
--- top centre of the screen (user request, 2026-12-04).
+-- colour; values and text stay native. It is drawn half as wide at the top
+-- centre of the screen (user request, 2026-12-04).
+--
+-- It rests on an Edit Mode anchor, moved and scaled there (user request,
+-- 2026-12-08). Scale resizes the bar and its art; the client's text keeps its
+-- size. Its panel adds a reputation bar (off) for the tracked faction, drawn
+-- by the addon under the XP bar, or above it in the lower half of the screen.
+-- A faction is tracked from the mobile Reputation page (characterpages.lua).
+-- GetFactionInfo's isWatched is modules/xpbar.lua's WORKING_SOURCE recipe.
 --
 -- The frame and the rested band are drawn on an addon child frame above the
 -- fill, the band only past the earned XP. The dark bed is the client's own.
@@ -27,6 +34,10 @@ local xp = {
   elapsed = 0,
   dwarf = 5,      -- MainMenuXPBarTexture0-4
   widthShare = 0.5,  -- of the client's own width
+  factor = 1,        -- Edit Mode's scale
+  moverId = "mobilexpbar",
+  anchorName = "UnrealUIMobileXPBarAnchor",
+  white = "Interface\\Buttons\\WHITE8X8",
 }
 UnrealUIMobile.xpBar = xp
 
@@ -74,14 +85,12 @@ function xp.Build(bar)
   Call(rested, "Hide")
 
   Texture(left, media.modernWow.texture.xpBorder)
-  Call(left, "SetPoint", "LEFT", art, "LEFT", -style.borderOverhang, 0)
   Texture(right, media.modernWow.texture.xpBorder)
-  Call(right, "SetPoint", "RIGHT", art, "RIGHT", style.borderOverhang, 0)
   pcall(right.SetTexCoord, right, 1, 0, 0, 1)
 
   xp.bar, xp.art, xp.rested, xp.left, xp.right = bar, art, rested, left, right
   xp.width, xp.height = nil, nil
-  xp.fullWidth = nil
+  xp.fullWidth, xp.fullHeight = nil, nil
   return true
 end
 
@@ -94,19 +103,62 @@ function xp.Levels(bar)
   Call(Global("MainMenuBarOverlayFrame"), "SetFrameLevel", level + 2)
 end
 
--- Half the client's width, the whole frame art just inside the screen top.
--- Reasserted every pass, in case the client lays its HUD out again.
+function xp.Config()
+  if not U.db or type(U.ModuleConfig) ~= "function" then return nil end
+  return U.ModuleConfig("mobileXPBar", { reputation = false })
+end
+
+function xp.ReputationOn()
+  local config = xp.Config()
+  return config and config.reputation and true or false
+end
+
+-- A frame's effective scale against UIParent's.
+function xp.Ratio(frame)
+  local _, scale = Call(frame, "GetEffectiveScale")
+  local _, ui = Call(UIParent, "GetEffectiveScale")
+  scale, ui = tonumber(scale), tonumber(ui)
+  if not scale or not ui or scale <= 0 or ui <= 0 then return 1 end
+  return scale / ui
+end
+
+-- Half the client's width, on the Edit Mode anchor; by default the whole frame
+-- art is just inside the screen top. Reasserted every pass, in case the client
+-- lays its HUD out again.
 function xp.Place(bar)
   if not xp.fullWidth then
     local _, width = Call(bar, "GetWidth")
-    width = tonumber(width)
-    if not width or width <= 0 then return end
-    xp.fullWidth = width
+    local _, height = Call(bar, "GetHeight")
+    width, height = tonumber(width), tonumber(height)
+    if not width or not height or width <= 0 or height <= 0 then return end
+    xp.fullWidth, xp.fullHeight = width, height
   end
-  Call(bar, "SetWidth", xp.fullWidth * xp.widthShare)
+  local width = xp.fullWidth * xp.widthShare
+  xp.Register(bar, width, xp.fullHeight)
+  Call(bar, "SetWidth", width * xp.factor)
+  Call(bar, "SetHeight", xp.fullHeight * xp.factor)
   Call(bar, "ClearAllPoints")
-  Call(bar, "SetPoint", "TOP", UIParent, "TOP", 0,
-       -media.modernWow.xpbar.borderHeightExtra / 2)
+  if xp.anchor then
+    Call(bar, "SetPoint", "CENTER", xp.anchor, "CENTER", 0, 0)
+  else
+    Call(bar, "SetPoint", "TOP", UIParent, "TOP", 0,
+         -media.modernWow.xpbar.borderHeightExtra / 2)
+  end
+end
+
+-- The two mirrored border halves around a bar of this size.
+function xp.Border(art, left, right, width, height, factor)
+  local style = media.modernWow.xpbar
+  local half = width / 2 + style.borderWidthExtra * factor
+  local tall = height + style.borderHeightExtra * factor
+  Call(left, "ClearAllPoints")
+  Call(left, "SetPoint", "LEFT", art, "LEFT", -style.borderOverhang * factor, 0)
+  Call(left, "SetWidth", half)
+  Call(left, "SetHeight", tall)
+  Call(right, "ClearAllPoints")
+  Call(right, "SetPoint", "RIGHT", art, "RIGHT", style.borderOverhang * factor, 0)
+  Call(right, "SetWidth", half)
+  Call(right, "SetHeight", tall)
 end
 
 function xp.Layout(bar)
@@ -116,14 +168,189 @@ function xp.Layout(bar)
   if not width or not height or width <= 0 or height <= 0 then return end
   if width == xp.width and height == xp.height then return end
   xp.width, xp.height = width, height
+  xp.Border(xp.art, xp.left, xp.right, width, height, xp.factor)
+end
 
-  local style = media.modernWow.xpbar
-  local half = width / 2 + style.borderWidthExtra
-  local tall = height + style.borderHeightExtra
-  Call(xp.left, "SetWidth", half)
-  Call(xp.left, "SetHeight", tall)
-  Call(xp.right, "SetWidth", half)
-  Call(xp.right, "SetHeight", tall)
+-- Edit Mode ----------------------------------------------------------------
+
+function xp.Rescale(factor)
+  xp.factor = factor
+  if not xp.registering then xp.Apply() end
+end
+
+-- The reputation bar beyond the anchor, for Edit Mode's handle and magnet:
+-- left, right, bottom, top.
+function xp.Outline()
+  if not xp.ReputationOn() or not xp.gap then return 0, 0, 0, 0 end
+  if xp.above then return 0, 0, 0, xp.gap end
+  return 0, 0, xp.gap, 0
+end
+
+function xp.RefreshOutline()
+  if type(U.RefreshMoverOutline) == "function" then
+    U.RefreshMoverOutline(xp.moverId)
+  end
+end
+
+function xp.SetReputation(value)
+  local config = xp.Config()
+  if not config then return end
+  config.reputation = value and true or false
+  xp.Apply()
+  xp.RefreshOutline()
+end
+
+function xp.BuildPanel(frame, contentTop)
+  local M = UnrealUIMobile
+  local check = U.CreateCheckbox(frame, {
+    name = "UnrealUIMobileXPBarReputation",
+    text = M.L("HUD_REP_BAR"),
+    hint = M.L("HUD_REP_BAR_HINT"), card = true,
+    value = xp.ReputationOn(),
+    onChange = xp.SetReputation,
+  })
+  check.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop)
+  return { check }, function() check.SetValue(xp.ReputationOn()) end
+end
+
+-- Registered once the profile is loaded and the bar's size is read.
+function xp.Register(bar, width, height)
+  if xp.anchor or not U.db or type(U.RegisterMover) ~= "function" then return end
+  local ok, anchor = pcall(CreateFrame, "Frame", xp.anchorName, UIParent)
+  if not ok or not anchor then return end
+  local M = UnrealUIMobile
+  local ratio = xp.Ratio(bar)
+  local y = -media.modernWow.xpbar.borderHeightExtra / 2 * ratio
+  anchor:SetWidth(width * ratio)
+  anchor:SetHeight(height * ratio)
+  anchor:SetPoint("TOP", UIParent, "TOP", 0, y)
+  xp.anchor, xp.ratio = anchor, ratio
+  xp.gap = media.modernWow.xpbar.barSeparation * ratio
+  xp.registering = true
+  U.RegisterMover(xp.moverId, anchor, {
+    label = M.L("HUD_XP_BAR"),
+    default = { point = "TOP", relativePoint = "TOP", x = 0, y = y },
+    inputStrata = "HIGH",
+    scalable = true,
+    onScale = xp.Rescale,
+    outline = xp.Outline,
+    resettable = true,
+  })
+  xp.registering = nil
+  if type(U.RegisterMoverPanel) == "function" then
+    U.RegisterMoverPanel(xp.moverId, {
+      name = "UnrealUIMobileXPBarMoverSettings",
+      width = 220 + U.MoverPanelPad() * 2,
+      height = 40,
+      build = xp.BuildPanel,
+      title = function() return M.L("HUD_XP_BAR") end,
+    })
+  end
+end
+
+-- Reputation bar -------------------------------------------------------------
+
+function xp.BuildReputation(bar)
+  if xp.rep then return xp.rep end
+  local ok, frame = pcall(CreateFrame, "Frame", nil, UIParent)
+  if not ok or not frame then return nil end
+  local _, strata = Call(bar, "GetFrameStrata")
+  if strata then Call(frame, "SetFrameStrata", strata) end
+  local rep = { frame = frame, share = 0 }
+  local _
+  _, rep.bed = Call(frame, "CreateTexture", nil, "BACKGROUND")
+  _, rep.fill = Call(frame, "CreateTexture", nil, "ARTWORK")
+  _, rep.left = Call(frame, "CreateTexture", nil, "OVERLAY")
+  _, rep.right = Call(frame, "CreateTexture", nil, "OVERLAY")
+  if not (rep.bed and rep.fill and rep.left and rep.right) then return nil end
+  Texture(rep.bed, xp.white)
+  Color(rep.bed, "SetVertexColor", media.modernWow.xpbar.background)
+  Call(rep.bed, "SetAllPoints", frame)
+  Texture(rep.fill, media.modernWow.texture.xpFill)
+  Call(rep.fill, "SetPoint", "TOPLEFT", frame, "TOPLEFT", 0, 0)
+  Texture(rep.left, media.modernWow.texture.xpBorder)
+  Texture(rep.right, media.modernWow.texture.xpBorder)
+  pcall(rep.right.SetTexCoord, rep.right, 1, 0, 0, 1)
+  xp.rep = rep
+  return rep
+end
+
+-- The tracked faction's share and standing. nil with none tracked; false when
+-- one is tracked but its row is folded away (the bar then keeps what it had).
+function xp.Watched()
+  if type(GetFactionInfo) ~= "function" then return nil end
+  local i
+  for i = 1, 99 do
+    local ok, name, _, standing, low, high, value, _, _, _, _, watched =
+      pcall(GetFactionInfo, i)
+    if not ok or name == nil then break end
+    if watched and watched ~= 0 then
+      low, high, value = tonumber(low) or 0, tonumber(high) or 0, tonumber(value) or 0
+      local share = high > low and (value - low) / (high - low) or 1
+      return math.max(0, math.min(1, share)), tonumber(standing)
+    end
+  end
+  if type(GetWatchedFactionInfo) == "function" then
+    local ok, name = pcall(GetWatchedFactionInfo)
+    if ok and name then return false end
+  end
+  return nil
+end
+
+-- Away from the nearer screen edge, so it is never off screen.
+function xp.Side()
+  local _, _, y = Call(xp.anchor, "GetCenter")
+  local _, _, middle = Call(UIParent, "GetCenter")
+  y, middle = tonumber(y), tonumber(middle)
+  if not y or not middle then return end
+  local above = y * xp.Ratio(xp.anchor) < middle
+  if above == xp.above then return end
+  xp.above = above
+  xp.RefreshOutline()
+end
+
+function xp.Reputation(bar)
+  local on = xp.anchor and xp.ReputationOn()
+  -- The client's own reputation bar would draw over ours; given back when off.
+  local native = Global("ReputationWatchBar")
+  if native and (on or xp.hidNative) then
+    Call(native, "SetAlpha", on and 0 or 1)
+    xp.hidNative = on or nil
+  end
+  if not on then
+    if xp.rep then Call(xp.rep.frame, "Hide") end
+    return
+  end
+  local rep = xp.BuildReputation(bar)
+  if not rep then return end
+  xp.Side()
+
+  local f = xp.factor
+  local width = xp.fullWidth * xp.widthShare * xp.ratio * f
+  local height = xp.fullHeight * xp.ratio * f
+  local offset = xp.gap * f
+  Call(rep.frame, "ClearAllPoints")
+  Call(rep.frame, "SetPoint", "CENTER", xp.anchor, "CENTER", 0,
+       xp.above and offset or -offset)
+  Call(rep.frame, "SetWidth", width)
+  Call(rep.frame, "SetHeight", height)
+  xp.Border(rep.frame, rep.left, rep.right, width, height, xp.ratio * f)
+
+  local share, standing = xp.Watched()
+  if share ~= false then
+    rep.share = share or 0
+    local colors = media.modernWow.xpbar.reputation
+    Color(rep.fill, "SetVertexColor", colors[standing or 4] or colors[4])
+  end
+  if rep.share > 0 then
+    Call(rep.fill, "SetWidth", width * rep.share)
+    Call(rep.fill, "SetHeight", height)
+    pcall(rep.fill.SetTexCoord, rep.fill, 0, rep.share, 0, 1)
+    Call(rep.fill, "Show")
+  else
+    Call(rep.fill, "Hide")
+  end
+  Call(rep.frame, "Show")
 end
 
 local function Number(fn, unit)
@@ -164,6 +391,7 @@ function xp.Apply()
   xp.Levels(bar)
   xp.Place(bar)
   xp.Layout(bar)
+  if xp.fullWidth then xp.Reputation(bar) end
   Color(bar, "SetStatusBarColor", media.modernWow.xpbar.xp)
   xp.Rested(bar)
 
@@ -186,6 +414,7 @@ Watch("PLAYER_XP_UPDATE")
 Watch("PLAYER_LEVEL_UP")
 Watch("UPDATE_EXHAUSTION")
 Watch("PLAYER_UPDATE_RESTING")
+Watch("UPDATE_FACTION")
 driver:SetScript("OnEvent", function()
   -- The client's own handlers may run after this one: repaint next frame too.
   xp.elapsed = xp.period

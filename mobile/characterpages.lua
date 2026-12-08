@@ -9,6 +9,9 @@
 --     (mobile/scroll.lua): its Section header with the fold mark (a tap folds
 --     it in the client's list too), striped rows with the Stats page's label
 --     colour, a bar at the right, and the journal's MinimalScrollBar.
+--     A tap on a faction tracks it (green name) for the HUD's reputation bar
+--     (mobile/xpbar.lua); another tap stops (SetWatchedFactionIndex,
+--     DOCUMENTED_NOT_RUNTIME_VERIFIED).
 --   Honor: the Stats page's three columns of sections; the rank's badge sits
 --     at the Rank title's right.
 --
@@ -99,7 +102,8 @@ function P.ReadFactions()
   local nth = 0
   local i
   for i = 1, count do
-    local okRow, name, _, standing, low, high, value, atWar, _, header, collapsed = CH.Call("GetFactionInfo", i)
+    local okRow, name, _, standing, low, high, value, atWar, _, header, collapsed, watched =
+      CH.Call("GetFactionInfo", i)
     if okRow and type(name) == "string" and name ~= "" then
       if P.Flag(header) then
         nth = 0
@@ -116,10 +120,12 @@ function P.ReadFactions()
           share = (value - low) / span
           text = text .. "   " .. P.Count(value - low) .. " / " .. P.Count(span)
         end
+        watched = P.Flag(watched)
         table.insert(list, {
           kind = "entry", nth = nth, name = name, share = share, text = text,
           barColor = P.STANDING_COLOR[standing],
-          color = P.Flag(atWar) and CH.COLOR.down or nil,
+          color = watched and CH.COLOR.up or P.Flag(atWar) and CH.COLOR.down or nil,
+          faction = i, watched = watched,
         })
       end
     end
@@ -247,8 +253,8 @@ function P.BuildBar(owner)
 end
 
 -- `entry.share` of the bar filled in `entry.barColor`, `entry.text` on it;
--- no share hides the bar.
-function P.DrawBar(bar, owner, x, y, entry)
+-- no share hides the bar. Its size is a list row's unless given.
+function P.DrawBar(bar, owner, x, y, entry, width, height)
   local s, f = P.SPEC, P.FRAME
   local shown = entry.share ~= nil
   local parts = { bar.bed, bar.fill, bar.left, bar.middle, bar.right, bar.text }
@@ -257,7 +263,7 @@ function P.DrawBar(bar, owner, x, y, entry)
     if parts[n] then CH.Show(parts[n], shown) end
   end
   if not shown then return end
-  local width, height = s.BAR_WIDTH, s.BAR_HEIGHT
+  width, height = width or s.BAR_WIDTH, height or s.BAR_HEIGHT
   local k = height / (f.bottom - f.top)
   local cap = f.cap * k
   CH.At(bar.left, x, y, cap, height, owner)
@@ -379,6 +385,7 @@ function P.List:Row(kind, n, body)
     CH.Cover(row.stripe, row)
     row.label = CH.Label(row)
     row.bar = P.BuildBar(row)
+    row.uuiAction = "page"
   end
   return row
 end
@@ -407,6 +414,8 @@ function P.List:DrawEntry(ch, row, entry, top)
   CH.Fit(row.label, entry.name, s.ROW_SIZE, right - s.ROW_TEXT_X - 20, entry.color or CH.COLOR.label)
   CH.Pin(row.label, "LEFT", row, "LEFT", s.ROW_TEXT_X, 0)
   P.DrawBar(row.bar, row, barX, (s.ROW - s.BAR_HEIGHT) / 2, entry)
+  row.uuiSubject = entry.faction and
+    { kind = "watch", index = entry.faction, watched = entry.watched } or nil
 end
 
 function P.List:Draw(ch)
@@ -495,6 +504,12 @@ function P.List:OnTap(ch, subject)
   elseif subject.kind == "fold" and subject.index then
     if self.list:TapBlocked() then return false end
     self.Toggle(subject.index, subject.collapsed)
+    return true
+  elseif subject.kind == "watch" then
+    if self.list:TapBlocked() then return false end
+    CH.Call("SetWatchedFactionIndex", subject.watched and 0 or subject.index)
+    local xp = UnrealUIMobile.xpBar
+    if xp then pcall(xp.Apply) end
     return true
   end
   return false

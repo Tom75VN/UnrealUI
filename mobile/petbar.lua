@@ -52,6 +52,7 @@ pet.haloShare = 0.62        -- disc radius in qa-active-halo (quickactions.lua)
 pet.haloPath = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\qa-active-halo"
 pet.period = 0.5
 pet.settle = 3
+pet.settlePeriod = 0.1
 pet.settleUntil = 0
 pet.state = {}
 
@@ -88,10 +89,15 @@ local function PetInfo(i)
   local ok, name, _, tex, isToken, _, allowed, enabled = pcall(GetPetActionInfo, i)
   if not ok or not name then return nil end
   if isToken and type(tex) == "string" then tex = Global(tex) or tex end
-  local usable = true
-  if type(GetPetActionsUsable) == "function" then
-    local okU, value = pcall(GetPetActionsUsable)
-    usable = not okU or (value and true or false)
+  -- One read per ApplyAll pass (pet.usable), not one per button per call.
+  local usable = pet.usable
+  if usable == nil then
+    usable = true
+    if type(GetPetActionsUsable) == "function" then
+      local okU, value = pcall(GetPetActionsUsable)
+      usable = not okU or (value and true or false)
+    end
+    if pet.busy then pet.usable = usable end
   end
   return tex or "", allowed, enabled, usable
 end
@@ -281,16 +287,17 @@ function pet.StanceToggleIcon()
   return first, false
 end
 
--- The square border left around the round toggle (user screenshot
--- 2026-12-03) moved with it, so it is a frame of its own, as on the quick
+-- The square border left around a round toggle (stance: user screenshot
+-- 2026-12-03; pet: 2026-12-08) moved with it, so it is a frame of its own, as on the quick
 -- action slots (quickactions.lua: unnamed sibling Frame, one UI-Quickslot2
 -- texture, same centre). Hidden: a quickslot-art child of the toggle, and,
 -- among the parent's children, a plain Frame of the toggle's size on its
 -- centre whose texture is quickslot art. The parent walk stops once one is
 -- found (then only re-hidden) or after a few tries; what was near is kept in
--- UnrealUIDiagDB.mobileStanceBezel.
+-- UnrealUIDiagDB.mobileStanceBezel / mobilePetBezel.
 pet.stanceArtName = "UnrealUIMobileStanceToggleArt"
-pet.stanceBezelTries = 0
+pet.stanceBezel = { tries = 0, log = "mobileStanceBezel" }
+pet.toggleBezel = { tries = 0, log = "mobilePetBezel" }
 
 local function IsQuickslotFrame(f)
   local _, kind = Call(f, "GetObjectType")
@@ -307,7 +314,7 @@ local function IsQuickslotFrame(f)
   return false
 end
 
-function pet.HideStanceBezel(frame)
+function pet.HideBezel(frame, state)
   -- Only quickslot art: ShapeshiftButton1-10 may be the toggle's children.
   local _, child
   for _, child in ipairs(Children(frame)) do
@@ -318,7 +325,7 @@ function pet.HideStanceBezel(frame)
     end
   end
 
-  local bezel = pet.stanceBezel
+  local bezel = state.frame
   if bezel then
     local _, shown = Call(bezel, "IsShown")
     if shown then Call(bezel, "Hide") end
@@ -328,9 +335,9 @@ function pet.HideStanceBezel(frame)
   -- form at any level); after 10 walks it keeps looking every 30 s.
   local _, toggleShown = Call(frame, "IsVisible")
   if not toggleShown then return end
-  if GetTime() < (pet.stanceBezelNext or 0) then return end
-  pet.stanceBezelTries = pet.stanceBezelTries + 1
-  if pet.stanceBezelTries >= 10 then pet.stanceBezelNext = GetTime() + 30 end
+  if GetTime() < (state.next or 0) then return end
+  state.tries = state.tries + 1
+  if state.tries >= 10 then state.next = GetTime() + 30 end
   local _, bx, by = Call(frame, "GetCenter")
   local beff = Num(frame, "GetEffectiveScale")
   local bw = Num(frame, "GetWidth")
@@ -338,12 +345,13 @@ function pet.HideStanceBezel(frame)
   bx, by, bw = bx * beff, by * beff, bw * beff
   local log = { near = {} }
   local _, parent = Call(frame, "GetParent")
+  local _, own = Call(frame, "GetName")
   for _, child in ipairs(Children(parent)) do
     local _, name = Call(child, "GetName")
     local _, cx, cy = Call(child, "GetCenter")
     local eff = Num(child, "GetEffectiveScale")
     local w = Num(child, "GetWidth")
-    if name ~= pet.stanceToggleName and tonumber(cx) and tonumber(cy) and eff and w then
+    if child ~= frame and (not own or name ~= own) and tonumber(cx) and tonumber(cy) and eff and w then
       cx, cy, w = cx * eff, cy * eff, w * eff
       if math.abs(cx - bx) < bw * 0.2 and math.abs(cy - by) < bw * 0.2 then
         local quick = IsQuickslotFrame(child)
@@ -352,7 +360,7 @@ function pet.HideStanceBezel(frame)
         -- the client's size (warrior, emulator 2026-12-03: 97.6 wide, refused
         -- at 1.8x, so the square stayed).
         if quick and w > bw * 0.7 and w < bw * 3 then
-          pet.stanceBezel = child
+          state.frame = child
           Call(child, "Hide")
           log.found = name or "?"
         end
@@ -360,7 +368,7 @@ function pet.HideStanceBezel(frame)
     end
   end
   if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
-  UnrealUIDiagDB.mobileStanceBezel = log
+  UnrealUIDiagDB[state.log] = log
 end
 
 -- Once, before anything is changed: the toggle's art, for the next check
@@ -403,7 +411,8 @@ function pet.StyleStanceToggle(frame)
     art:EnableMouse(false)
     local _, level = Call(frame, "GetFrameLevel")
     if tonumber(level) then Call(art, "SetFrameLevel", level + 2) end
-    st = { frame = frame, art = art, strips = {}, inDisc = {}, disc = round.ringDisc }
+    st = { frame = frame, art = art, strips = {}, inDisc = {}, disc = round.stripDisc,
+      view = round.ringView }
     local n
     for n = 1, round.strips do
       st.strips[n] = art:CreateTexture(nil, "BACKGROUND")
@@ -439,7 +448,7 @@ function pet.StyleStanceToggle(frame)
     Call(tex, "SetAlpha", 0)
     Call(tex, "Hide")
   end
-  pet.HideStanceBezel(frame)
+  pet.HideBezel(frame, pet.stanceBezel)
 
   round.Layout(frame, st)
   local width = Num(frame, "GetWidth")
@@ -464,6 +473,50 @@ function pet.StyleStanceToggle(frame)
   end
 end
 
+-- /uui petcast: draws the pet spells that allow autocast as if it were on
+-- (halo and sparkles), without casting or toggling anything. This session
+-- only. The sparkles are the client's autocast particle model, drawn on a
+-- Model of our own over the client's slot for it (knowledge
+-- rendering.model_m2_spell_fx_in_ui: it ignores SetAlpha, Hide works).
+pet.sparkleModel = "Interface\\Buttons\\UI-AutoCastButton.mdx"
+pet.sparkles = {}   -- button name -> our Model
+
+function pet.Sparkle(name, on)
+  local model = pet.sparkles[name]
+  if not on then
+    if model then Call(model, "Hide") end
+    return
+  end
+  if not model then
+    local button = Global(name)
+    local ok, made = pcall(CreateFrame, "Model", nil, button)
+    if not ok or not made then return end
+    model = made
+    pet.sparkles[name] = model
+    pcall(model.SetAllPoints, model, Global(name .. "AutoCast") or button)
+    pcall(model.SetModel, model, pet.sparkleModel)
+  end
+  Call(model, "Show")
+end
+
+function pet.Simulate(name, path, allowed, enabled)
+  local on = (pet.simulate and path and allowed) and true or false
+  pet.Sparkle(name, on)
+  return on or enabled
+end
+
+-- Returns the new state and how many pet slots allow autocast.
+function pet.ToggleSimulate()
+  pet.simulate = not pet.simulate
+  local count, i = 0, nil
+  for i = 1, pet.count do
+    local _, allowed = PetInfo(i)
+    if allowed then count = count + 1 end
+  end
+  pet.Apply()
+  return pet.simulate, count
+end
+
 -- Round icon, round state art and the autocast halo; safe in combat (own
 -- textures and state art only).
 function pet.Style(bar, i)
@@ -474,6 +527,7 @@ function pet.Style(bar, i)
   round.Layout(button, st)
 
   local path, allowed, enabled, usable = bar.info(i)
+  enabled = pet.Simulate(name, path, allowed, enabled)
   Call(Global(name .. "Icon"), "Hide")
   Call(Global(name .. "HotKey"), "Hide")
   Call(button, "SetNormalTexture", "")
@@ -598,8 +652,9 @@ function pet.Fit(n, sy, sw, outer, chatBottom)
   return rings, size
 end
 
--- Scale to `size` UIParent units wide, centre at (x, y) from bottom-left.
-function pet.Place(button, size, x, y, uiEff)
+-- Scale to `size` UIParent units wide, centre at (x, y) from the screen's
+-- bottom-left, or from the centre of `anchor` (petbarmove.lua).
+function pet.Place(button, size, x, y, uiEff, anchor)
   local width = Num(button, "GetWidth")
   local scale = Num(button, "GetScale")
   local eff = Num(button, "GetEffectiveScale")
@@ -608,19 +663,27 @@ function pet.Place(button, size, x, y, uiEff)
   if math.abs(scale - want) > 0.001 then
     Call(button, "SetScale", want)
     eff = eff / scale * want
+    round.Relayout(button)
   end
   local r = eff / uiEff
   local ox, oy = x / r, y / r
+  local target = anchor or UIParent
+  local corner = anchor and "CENTER" or "BOTTOMLEFT"
   local okN, count = Call(button, "GetNumPoints")
   if okN and count == 1 then
     local ok, point, rel, relPoint, px, py = Call(button, "GetPoint", 1)
-    if ok and point == "CENTER" and rel == UIParent and relPoint == "BOTTOMLEFT"
+    -- GetPoint may hand the relative frame back by name.
+    if anchor and type(rel) == "string" then
+      local _, own = Call(anchor, "GetName")
+      if rel == own then rel = anchor end
+    end
+    if ok and point == "CENTER" and rel == target and relPoint == corner
       and math.abs((px or 0) - ox) < 0.5 and math.abs((py or 0) - oy) < 0.5 then
       return
     end
   end
   Call(button, "ClearAllPoints")
-  Call(button, "SetPoint", "CENTER", UIParent, "BOTTOMLEFT", ox, oy)
+  Call(button, "SetPoint", "CENTER", target, corner, ox, oy)
 end
 
 -- Bottom of the chat window, UIParent units, when it is shown.
@@ -695,6 +758,9 @@ function pet.Layout()
   for i = 1, table.getn(later) do
     table.insert(placed, later[i])
   end
+  -- Placed on their Edit Mode anchors: the arc is left to the stances.
+  local move = M.petMove
+  if move and move.Layout(sx, sy, sw, outer, uiEff) then placed = {} end
   local stanceToggle = Global(pet.stanceToggleName)
   if stanceToggle then
     local _, shown = Call(stanceToggle, "IsShown")
@@ -737,7 +803,8 @@ end
 function pet.StyleToggle(toggle)
   local st = pet.toggleState
   if not st or st.frame ~= toggle then
-    st = { frame = toggle, strips = {}, inDisc = {}, disc = round.ringDisc, own = {} }
+    st = { frame = toggle, strips = {}, inDisc = {}, disc = round.stripDisc,
+      view = round.ringView, own = {} }
     local n
     for n = 1, round.strips do
       st.strips[n] = toggle:CreateTexture(nil, "BACKGROUND")
@@ -785,6 +852,17 @@ function pet.StyleToggle(toggle)
     if not button and not st.keep[child] then Call(child, "SetAlpha", 0) end
   end
 
+  pet.HideBezel(toggle, pet.toggleBezel)
+
+  -- The other slots' press burst (user request 2026-12-08). Its frame is a
+  -- child of the toggle, so the walk above may have just faded it.
+  local _, toggleName = Call(toggle, "GetName")
+  if toggleName then
+    round.burst.Install(toggleName)
+    local burst = round.burst.state[toggleName]
+    if burst and burst.frame then Call(burst.frame, "SetAlpha", 1) end
+  end
+
   round.Layout(toggle, st)
   local width = Num(toggle, "GetWidth")
   if width and width ~= st.dotsFor then
@@ -808,7 +886,26 @@ function pet.StyleToggle(toggle)
   end
 end
 
+-- The dark rectangle behind the opened second row: the client's plate, sized
+-- for its own square row, so it sits empty once the buttons are on the arc
+-- (found on MuMu 2026-12-08: PetActionMorePlate < PetActionMoreFrame). Only
+-- its regions are hidden, never the frame.
+pet.plateName = "PetActionMorePlate"
+
+function pet.HidePlate()
+  local plate = Global(pet.plateName)
+  if not plate then return end
+  local ok, regions = pcall(function() return { plate:GetRegions() } end)
+  if not ok then return end
+  local _, region
+  for _, region in ipairs(regions) do
+    local _, shown = Call(region, "IsShown")
+    if shown then Call(region, "Hide") end
+  end
+end
+
 local function ApplyAll()
+  pet.HidePlate()
   local b, i
   for b = 1, table.getn(pet.bars) do
     local bar = pet.bars[b]
@@ -829,8 +926,10 @@ end
 function pet.Apply()
   if pet.busy then return end
   pet.busy = true
+  pet.usable = nil
   local ok, err = pcall(ApplyAll)
   pet.busy = false
+  pet.usable = nil
   if not ok and type(UnrealUIDiagDB) == "table" then
     UnrealUIDiagDB.mobilePetError = tostring(err)
   end
@@ -840,9 +939,17 @@ local function OnMoved()
   if not pet.busy then pet.Apply() end
 end
 
+-- As in hudarc.lua: a button showing asks for one pass on
+-- the next frame. Every button's OnShow fires when the HUD comes back (an
+-- NPC window closing), and each ran the whole layout, then re-placed the bar
+-- every frame for pet.settle seconds.
+pet.pending = false
+function pet.Request()
+  pet.pending = true
+end
+
 local function OnShown()
-  pet.settleUntil = GetTime() + pet.settle
-  pet.Apply()
+  pet.Request()
 end
 
 -- Same hooks as hudarc.lua: re-place right after a client SetPoint / SetScale
@@ -866,6 +973,11 @@ function pet.Hook()
         Call(button, "HookScript", "OnShow", OnShown)
       end
     end
+  end
+  local plate = Global(pet.plateName)
+  if plate and not pet.buttonHooked[pet.plateName] then
+    pet.buttonHooked[pet.plateName] = true
+    Call(plate, "HookScript", "OnShow", pet.HidePlate)
   end
   local stanceToggle = Global(pet.stanceToggleName)
   if stanceToggle and not pet.buttonHooked[pet.stanceToggleName] then
@@ -903,8 +1015,33 @@ driver:SetScript("OnUpdate", function()
   local now = GetTime()
   if lastTick then elapsed = elapsed + (now - lastTick) end
   lastTick = now
-  if now >= pet.settleUntil and elapsed < pet.period then return end
+  -- Settling re-places at settlePeriod, not every frame: the SetPoint /
+  -- SetScale / OnShow hooks already catch the client's own moves at once.
+  local period = now < pet.settleUntil and pet.settlePeriod or pet.period
+  if elapsed < period and not pet.pending then return end
   elapsed = 0
+  pet.pending = false
   pet.Hook()
   pet.Apply()
 end)
+
+-- TEMP PROBE big model (remove): is the sparkle particle model drawn at all?
+do
+  local f = CreateFrame("Frame", nil, UIParent)
+  local at
+  f:SetScript("OnUpdate", function()
+    at = at or (GetTime() + 10)
+    if GetTime() < at then return end
+    f:SetScript("OnUpdate", nil)
+    local function Make(x, y, size, path)
+      local m = CreateFrame("Model", nil, UIParent)
+      m:SetWidth(size)
+      m:SetHeight(size)
+      m:SetPoint("CENTER", UIParent, "CENTER", x, y)
+      pcall(m.SetModel, m, path)
+      m:Show()
+    end
+    Make(150, 100, 300, "Interface\\Buttons\\UI-AutoCastButton.mdx")
+    Make(-300, 100, 90, "Interface\\Buttons\\UI-AutoCastButton.mdx")
+  end)
+end

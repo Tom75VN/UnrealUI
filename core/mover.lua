@@ -157,10 +157,10 @@ local MAGNET_DISTANCE = 8
 local ALIGNMENT_EPSILON = 0.01
 -- Reach between anchors of one alignGroup (RegisterMover): the mobile HUD's
 -- buttons, placed with a finger, line up from twice as far (user report
--- 2026-12-07, an extra button left a few units off its column). Magnet on
--- only on mobile: see `hint`.
+-- 2026-12-07, an extra button left a few units off its column). Not used on
+-- mobile: see `hint`.
 local GROUP_ALIGN_DISTANCE = 16
--- Mobile with Magnet off (user request 2026-12-07: a bar could not be set
+-- Mobile has no Magnet (user request 2026-12-07: a bar could not be set
 -- midway between two others, the group alignment kept pulling it): nothing
 -- pulls an anchor while it is dragged. The red guides only show a line, or
 -- equal gaps to the neighbours either side, within TOL UIParent units of the
@@ -175,7 +175,6 @@ local function MoverConfig()
   if type(saved) == "table" and type(saved.gridShown) == "boolean" and
      type(saved.gridSize) == type(DEFAULT_GRID_SIZE) and
      type(saved.magnet) == "boolean" and
-     type(saved.mobileMagnet) == "boolean" and
      type(saved.groupTouching) == "boolean" and
      type(saved.anchorEnabled) == "table" and type(saved.scales) == "table" and
      saved.gridMagnetic == true then
@@ -185,9 +184,7 @@ local function MoverConfig()
     gridShown = true,
     gridSize = DEFAULT_GRID_SIZE,
     magnet = true,
-    -- The mobile client's own Magnet, off by default there (user request
-    -- 2026-12-07); `magnet` stays the desktop one. Read through MagnetOn.
-    mobileMagnet = false,
+    -- Desktop only. Read through MagnetOn.
     -- Anchors that touch travel as one block. Off moves the anchor under the
     -- cursor and nothing else, for placing a single element out of a stack.
     -- Off by default.
@@ -205,11 +202,10 @@ local function MoverConfig()
   return config
 end
 
--- Magnet for this client: desktop and mobile share the profile but not it.
+-- Never on mobile, which has no Magnet option (user request 2026-12-08).
 local function MagnetOn()
-  local config = MoverConfig()
-  if U.mobile then return config.mobileMagnet and true or false end
-  return config.magnet and true or false
+  if U.mobile then return false end
+  return MoverConfig().magnet and true or false
 end
 
 local function GridSize()
@@ -1190,7 +1186,7 @@ local function IsFollower(entry, other)
 end
 
 function hint.Free()
-  return U.mobile and not MagnetOn()
+  return U.mobile and true or false
 end
 
 -- The smaller move of `best` and putting `value` on `line`, within TOL.
@@ -2494,12 +2490,13 @@ end
 
 -- The anchor under a screen point. `hovered` is the client's own hit test, so a
 -- window over an anchor keeps the finger; the rect check drops a stale one.
+-- A `touchRect` anchor is taken by its rect alone.
 function touchDrag.Under(x, y)
   local i
   for i = 1, table.getn(moverOrder) do
     local entry = movers[moverOrder[i]]
-    local input = entry and entry.handleShown and entry.hovered and
-                  entry.dragInput
+    local input = entry and entry.handleShown and
+                  (entry.hovered or entry.touchRect) and entry.dragInput
     if input then
       local ok, scale = pcall(input.GetEffectiveScale, input)
       scale = ok and tonumber(scale) or nil
@@ -3195,11 +3192,8 @@ function editOptions.SetGrid(value)
   if value then U.ShowAlignmentGrid() else U.HideAlignmentGrid() end
 end
 
-function editOptions.Magnet() return MagnetOn() end
-
 function editOptions.SetMagnet(value)
-  value = value and true or false
-  if U.mobile then MoverConfig().mobileMagnet = value else MoverConfig().magnet = value end
+  MoverConfig().magnet = value and true or false
 end
 
 function editOptions.SetGroupTouching(value)
@@ -4207,6 +4201,8 @@ function U.RegisterMover(id, frame, options)
     -- Optional edit-mode-only input override for a native target whose own
     -- children otherwise sit above the transparent drag/click Button.
     inputStrata = options.inputStrata,
+    -- Mobile: dragged from its rect, for an anchor a swipe gets no hover on.
+    touchRect = options.touchRect,
     -- "BOTTOM" for a window that changes height with its content: it is then
     -- always held by its bottom edge and grows upwards. See NormaliseAnchorEdge.
     anchorEdge = options.anchorEdge,

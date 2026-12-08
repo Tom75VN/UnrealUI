@@ -983,8 +983,9 @@ function qa.StyleRound(st, button, name, path)
     icon:SetTexture(path.full)
     st.size = nil
   end
-  if st.size ~= size then
-    st.size = size
+  local scale = round.Scale(button)
+  if st.size ~= size or st.scale ~= scale then
+    st.size, st.scale = size, scale
     local S = size * round.iconShare
     st.ring:SetWidth(S)
     st.ring:SetHeight(S)
@@ -1009,29 +1010,95 @@ qa.menuPath = { key = "hud-quick-menu", full = TEXTURES .. "hud-quick-menu" }
 
 -- Under the minimap (user request 2026-12-01): the centre's distance from the
 -- screen's right and top edges, in pixels of a reference screenshot 888 high.
+-- That is its default; Edit Mode moves and scales it (user request
+-- 2026-12-08).
 qa.menuRight, qa.menuTop, qa.menuScreen = 63, 335, 888
+qa.menuMoverId = "mobilequickmenu"
+qa.menu.factor = 1
+
+-- The button at Edit Mode's scale; its ring and icon follow its width
+-- (qa.StyleRound).
+function qa.SizeMenu(button)
+  local base = qa.menu.base
+  if not base then return end
+  local w, h = base.w * qa.menu.factor, base.h * qa.menu.factor
+  if math.abs((tonumber(button:GetWidth()) or 0) - w) < 0.5
+    and math.abs((tonumber(button:GetHeight()) or 0) - h) < 0.5 then
+    return
+  end
+  button:SetWidth(w)
+  button:SetHeight(h)
+end
+
+function qa.RescaleMenu(factor)
+  qa.menu.factor = factor
+  local button = Global("QuickActionsButton")
+  if not button then return end
+  pcall(qa.SizeMenu, button)
+  pcall(qa.StyleRound, qa.menu, button, "QuickActionsButton", qa.menuPath)
+end
+
+-- The Edit Mode anchor, once the profile is loaded and the size is read.
+-- x, y: the default place; r: the button's scale against UIParent's.
+function qa.MenuAnchor(x, y, r)
+  local U, base = UnrealUI, qa.menu.base
+  if qa.menu.anchor or not base or not U or not U.db
+    or type(U.RegisterMover) ~= "function" then
+    return qa.menu.anchor
+  end
+  local anchor = CreateFrame("Frame", "UnrealUIMobileQuickMenuAnchor", UIParent)
+  anchor:SetWidth(base.w * r)
+  anchor:SetHeight(base.h * r)
+  anchor:SetPoint("CENTER", UIParent, "TOPRIGHT", x, y)
+  qa.menu.anchor = anchor
+  U.RegisterMover(qa.menuMoverId, anchor, {
+    label = M.L("QUICK_MENU"),
+    default = { point = "CENTER", relativePoint = "TOPRIGHT", x = x, y = y },
+    visible = function() return not qa.PadHidden() end,
+    inputStrata = "HIGH",
+    -- A swipe on it moved nothing (user report and emulator 2026-12-08).
+    touchRect = true,
+    scalable = true,
+    onScale = qa.RescaleMenu,
+    resettable = true,
+  })
+  return anchor
+end
 
 function qa.PlaceMenu(button)
   if type(InCombatLockdown) == "function" then
     local ok, locked = pcall(InCombatLockdown)
     if ok and locked and locked ~= 0 then return end
   end
-  -- UIParent units to the button's own.
   local r = Scale(button) / Scale(UIParent)
-  local unit = qa.ScreenHeight() / qa.menuScreen / r
+  if not qa.menu.base then
+    local w, h = tonumber(button:GetWidth()), tonumber(button:GetHeight())
+    if w and h and w > 0 and h > 0 then qa.menu.base = { w = w, h = h } end
+  end
+  -- Read before the first move: the client's bezel is drawn there.
+  if not qa.menu.homeX then
+    qa.menu.homeX, qa.menu.homeY = ScreenCentre(button)
+  end
+  local unit = qa.ScreenHeight() / qa.menuScreen
   local x, y = -qa.menuRight * unit, -qa.menuTop * unit
+  local anchor = qa.MenuAnchor(x, y, r)
+  local to, toPoint = UIParent, "TOPRIGHT"
+  if anchor then
+    qa.SizeMenu(button)
+    to, toPoint, x, y = anchor, "CENTER", 0, 0
+  else
+    -- UIParent units to the button's own.
+    x, y = x / r, y / r
+  end
   if button:GetNumPoints() == 1 then
     local point, rel, relPoint, px, py = button:GetPoint(1)
-    if point == "CENTER" and rel == UIParent and relPoint == "TOPRIGHT"
+    if point == "CENTER" and rel == to and relPoint == toPoint
       and px and py and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5 then
       return
     end
   end
-  if not qa.menu.homeX then
-    qa.menu.homeX, qa.menu.homeY = ScreenCentre(button)
-  end
   button:ClearAllPoints()
-  button:SetPoint("CENTER", UIParent, "TOPRIGHT", x, y)
+  button:SetPoint("CENTER", to, toPoint, x, y)
 end
 
 -- While the pad is the input in use (bar.active, not just connected; a touch
@@ -1052,10 +1119,25 @@ function qa.PadHide(st, button)
   pcall(button.EnableMouse, button, not hide)
 end
 
+-- In Edit Mode a tap on the button selects its anchor: the button took the tap
+-- and opened the menu (user report 2026-12-08). Held off on every tick, as
+-- qa.PadHide may turn the mouse back on.
+function qa.EditMouse(button)
+  local U = UnrealUI
+  local editing = U and U.IsUnlocked and U.IsUnlocked() and true or false
+  if editing then
+    pcall(button.EnableMouse, button, false)
+  elseif qa.menu.editing then
+    pcall(button.EnableMouse, button, not qa.PadHidden())
+  end
+  qa.menu.editing = editing
+end
+
 function qa.StyleMenu()
   local button = Global("QuickActionsButton")
   if not button then return end
   qa.PadHide(qa.menu, button)
+  qa.EditMouse(button)
   local ok, handler = pcall(button.GetScript, button, "OnClick")
   if ok and handler ~= qa.Toggle then button:SetScript("OnClick", qa.Toggle) end
   -- Styled first: the bezel is matched at the native place.

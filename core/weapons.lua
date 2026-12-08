@@ -61,11 +61,28 @@ function U.HasBowOrGun()
   return type(subType) == "string" and W.projectiles[string.lower(subType)] == true
 end
 
+-- Drops the last scan's result. Spell names stay cached: a slot's name only
+-- changes with its content (U.ForgetRangedActionName). Re-reading every name
+-- through the tooltip after each invalidation was a one-frame spike on every
+-- bar page change (mobile page buttons, user report 2026-12-08).
 function U.InvalidateRangedAttack()
   W.slot = nil
   W.autoShot = false
-  W.actionNames = {}
   W.nextScan = 0
+  W.pass = nil
+end
+
+-- ACTIONBAR_SLOT_CHANGED / PLAYER_ENTERING_WORLD handler: the named slot's
+-- cached name goes, or every name when no single slot 1-120 is named (0 or
+-- no argument), then the result is dropped as above.
+function U.ForgetRangedActionName(event, slot)
+  slot = tonumber(slot)
+  if slot and slot >= 1 and slot <= 120 and math.floor(slot) == slot then
+    W.actionNames[slot] = nil
+  else
+    W.actionNames = {}
+  end
+  U.InvalidateRangedAttack()
 end
 
 -- These are client spell identities, not the selected UnrealUI UI language.
@@ -112,44 +129,87 @@ local function TextureKey(texture)
   return string.lower(string.gsub(texture, "/", "\\"))
 end
 
-local function FindRangedSlot()
-  local now = tonumber((Call("GetTime"))) or 0
-  if now < W.nextScan then return W.slot end
-  W.nextScan = now + 1
-  W.slot = nil
-  W.autoShot = false
-  if not U.HasRangedWeapon() then return nil end
+-- One action slot of a scan pass; findings accumulate into `pass`.
+local function ScanSlot(pass, slot)
+  -- An empty slot can hold none of the three. HasAction is the call the
+  -- spellbook round trip and autoshotslot.v2 already rely on; an unreadable
+  -- answer scans the slot as before.
+  local has, hasRead = Call("HasAction", slot)
+  if hasRead and not Truthy(has) then return end
 
-  local weaponTexture = TextureKey(Call("GetInventoryItemTexture", "player", 18))
-  local activeSlot, shootSlot, autoShotSlot
-  local slot
-  for slot = 1, 120 do
-    local repeating, readable = Call("IsAutoRepeatAction", slot)
-    if readable and Truthy(repeating) then
-      activeSlot = activeSlot or slot
-    end
-    -- false/nil are idle state, not the identity of the spell. Identify Auto
-    -- Shot even when inactive, independently of its icon or repetition flag.
-    local macro, macroRead = Call("GetActionText", slot)
-    if readable and macroRead and not Truthy(macro) then
-      local attack, spellRead = Call("IsAttackAction", slot)
-      if spellRead and attack ~= nil and not Truthy(attack) then
-        local name = ActionName(slot)
-        if name and W.autoShotNames[name] then
-          autoShotSlot = autoShotSlot or slot
-        end
-        -- Keep generic Shoot as a fallback, but scan all slots for Auto Shot
-        -- first: a hunter can have both actions on the bars.
-        if weaponTexture and repeating ~= nil and
-           TextureKey(Call("GetActionTexture", slot)) == weaponTexture then
-          shootSlot = shootSlot or slot
-        end
+  local repeating, readable = Call("IsAutoRepeatAction", slot)
+  if readable and Truthy(repeating) then
+    pass.active = pass.active or slot
+  end
+  -- false/nil are idle state, not the identity of the spell. Identify Auto
+  -- Shot even when inactive, independently of its icon or repetition flag.
+  local macro, macroRead = Call("GetActionText", slot)
+  if readable and macroRead and not Truthy(macro) then
+    local attack, spellRead = Call("IsAttackAction", slot)
+    if spellRead and attack ~= nil and not Truthy(attack) then
+      local name = ActionName(slot)
+      if name and W.autoShotNames[name] then
+        pass.autoShot = pass.autoShot or slot
+      end
+      -- Keep generic Shoot as a fallback, but scan all slots for Auto Shot
+      -- first: a hunter can have both actions on the bars.
+      if pass.weapon and repeating ~= nil and
+         TextureKey(Call("GetActionTexture", slot)) == pass.weapon then
+        pass.shoot = pass.shoot or slot
       end
     end
   end
-  W.slot = activeSlot or autoShotSlot or shootSlot
-  W.autoShot = W.slot ~= nil and W.slot == autoShotSlot
-  W.autoShotSlot = autoShotSlot
+end
+
+-- The once-a-second recheck walks the 120 slots in SCAN_CHUNK pieces, one per
+-- caller poll, and keeps the last result until the pass completes: the whole
+-- walk in one call was a periodic spike that could share a render tick with
+-- unrelated 1s updaters. A pass still open at its deadline finishes at once,
+-- so a rare poller is never left with a result older than before. After an
+-- invalidation (bar, page, equipment, auto-repeat events, EnsureAutoShotAction)
+-- there is no trusted result, so that scan stays synchronous.
+W.SCAN_PERIOD = 1
+W.SCAN_CHUNK = 30
+W.SCAN_LAST_SLOT = 120
+
+local function FindRangedSlot()
+  local now = tonumber((Call("GetTime"))) or 0
+  local pass = W.pass
+  if not pass then
+    if now < W.nextScan then return W.slot end
+    local full = W.nextScan == 0
+    W.nextScan = now + W.SCAN_PERIOD
+    if not U.HasRangedWeapon() then
+      W.slot = nil
+      W.autoShot = false
+      W.autoShotSlot = nil
+      return nil
+    end
+    pass = {
+      nextSlot = 1,
+      full = full,
+      deadline = now + W.SCAN_PERIOD * 0.5,
+      weapon = TextureKey(Call("GetInventoryItemTexture", "player", 18)),
+    }
+    W.pass = pass
+  end
+
+  local last = W.SCAN_LAST_SLOT
+  if not pass.full and now < pass.deadline then
+    last = pass.nextSlot + W.SCAN_CHUNK - 1
+    if last > W.SCAN_LAST_SLOT then last = W.SCAN_LAST_SLOT end
+  end
+  local slot
+  for slot = pass.nextSlot, last do
+    ScanSlot(pass, slot)
+  end
+  pass.nextSlot = last + 1
+  if last < W.SCAN_LAST_SLOT then return W.slot end
+
+  W.pass = nil
+  W.slot = pass.active or pass.autoShot or pass.shoot
+  W.autoShot = W.slot ~= nil and W.slot == pass.autoShot
+  W.autoShotSlot = pass.autoShot
   return W.slot
 end
 
@@ -247,7 +307,7 @@ function U.EnsureAutoShotAction()
   pcall(place, target)
   if Truthy((Call("CursorHasSpell"))) then Call("ClearCursor") end
 
-  U.InvalidateRangedAttack()
+  U.ForgetRangedActionName(nil, target)
   FindRangedSlot()
   if W.autoShotSlot then W.nextPlaceAt = 0 end
   return W.autoShotSlot

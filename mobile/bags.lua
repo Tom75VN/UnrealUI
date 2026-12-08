@@ -264,6 +264,50 @@ function bw.Rule(owner, y, fromBottom)
   return rule
 end
 
+-- Text on a gold face, as the quest journal's "Follow Quest".
+bw.ink = { 0.20, 0.12, 0.04 }
+bw.goldFonts = {}
+
+-- Only a private Font is verified to draw without a shadow
+-- (chat.native_private_font_removes_shadow), one per size.
+function bw.GoldFont(size)
+  local font = bw.goldFonts[size]
+  if font ~= nil then return font end
+  bw.goldFonts[size] = false
+  if type(CreateFont) ~= "function" then return false end
+  local ok, made = pcall(CreateFont, "UnrealUIMobileGoldFont" .. size)
+  if not ok or not made or not pcall(made.SetFont, made, bw.FontRecord().path, size) then
+    return false
+  end
+  pcall(made.SetShadowOffset, made, 0, 0)
+  -- A fresh Font draws uncoloured text black (chat.private_font_default_colour_black).
+  pcall(made.SetTextColor, made, 1, 1, 1)
+  bw.goldFonts[size] = made
+  return made
+end
+
+-- Colours the label of any button: dark and bare on gold, else `color` with the
+-- shadowed face bw.Text gave it.
+function bw.Label(label, gold, color)
+  if gold then
+    local font = bw.GoldFont(label.uuiPx)
+    if font then pcall(label.SetFontObject, label, font) end
+    pcall(label.SetShadowOffset, label, 0, 0)
+    pcall(label.SetShadowColor, label, 0, 0, 0, 0)
+    label.uuiGold = true
+    color = bw.ink
+  elseif label.uuiGold then
+    label.uuiGold = nil
+    local object = M.G("GameFontNormal")
+    if object then pcall(label.SetFontObject, label, object) end
+    pcall(label.SetFont, label, bw.FontRecord().path, label.uuiPx)
+    pcall(label.SetShadowColor, label, 0, 0, 0, 1)
+    pcall(label.SetShadowOffset, label, 1, -1)
+  end
+  pcall(label.SetJustifyH, label, "LEFT")
+  bw.Color(label, color)
+end
+
 -- A labelled button; `icon` is one of the bags folder's Icon_ glyphs.
 function bw.Button(parent, width, height, label, icon, onClick, size)
   local b = CreateFrame("Button", nil, parent)
@@ -289,9 +333,10 @@ function bw.Button(parent, width, height, label, icon, onClick, size)
                      (b.labelY or 0) * bw.k)
   end
   function b.Paint()
-    bw.Color(b.label, b.on and bw.light or bw.off)
+    local gold = b.on and b.down and true or false
+    bw.Label(b.label, gold, b.on and bw.light or bw.off)
     if b.icon then b.icon:SetAlpha(b.on and 1 or 0.35) end
-    bw.SetSlices(b.face, b.on and b.down and "Button_Gold" or "Button_Dark")
+    bw.SetSlices(b.face, gold and "Button_Gold" or "Button_Dark")
   end
   function b.SetOn(on)
     on = on and true or false
@@ -311,8 +356,9 @@ function bw.Button(parent, width, height, label, icon, onClick, size)
   b:SetScript("OnMouseUp", Up)
   b:SetScript("OnLeave", Up)
   b:SetScript("OnHide", Up)
+  -- `b.onOff`, when a caller sets it, answers a tap on a button that is off.
   b:SetScript("OnClick", function()
-    if b.on then onClick(b) end
+    if b.on then onClick(b) elseif b.onOff then b.onOff(b) end
   end)
   b.SetText(label)
   return b
@@ -1554,7 +1600,7 @@ function bw.Build()
     end
   end
   more.SetOpen(false)
-  more:SetFrameLevel(frame:GetFrameLevel() + 31) -- over the menu's catcher
+  more:SetFrameLevel(frame:GetFrameLevel() + 31)
   more:SetScript("OnClick", function() bw.ToggleMenu() end)
   bw.stack = bw.Button(frame, 160, 50, M.L("BAGS_STACK_SHORT"), "Stack", bw.Stack)
   bw.stack:SetPoint("RIGHT", more, "LEFT", -10 * k, 0)

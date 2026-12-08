@@ -428,6 +428,9 @@ function EM:BuildScreen(native)
   self.next = Faced("Next", self.panel, "Button_Dark", "next")
   self.pageText = Client.AddMobileJournalLabel(self.panel, "GameFontHighlight")
   self.edit = Faced("Edit", self.panel, "Button_Dark", "edit")
+  -- Gold while editing: a label of its own, without the shadow.
+  self.edit.goldLabel = Client.AddMobileJournalLabel(self.edit, "GameFontNormal")
+  Client.ClearMobileJournalLabelShadow(self.edit.goldLabel)
   self.hint = Client.AddMobileJournalLabel(self.panel, "GameFontHighlight")
 
   pcall(root.SetScript, root, "OnShow", function() EM:Guard(pcall(EM.OnShow, EM)) end)
@@ -541,6 +544,7 @@ function EM:Layout()
   Client.SetObjectSize(self.edit, S(spec.EDIT_WIDTH), S(spec.EDIT_HEIGHT))
   Client.PlaceMobileJournalSlices(self.edit.slices, self.edit, S(spec.EDIT_HEIGHT))
   Pin(self.edit.label, "CENTER", self.edit, "CENTER", 0, 0)
+  Pin(self.edit.goldLabel, "CENTER", self.edit, "CENTER", 0, 0)
   Pin(self.hint, "RIGHT", self.panel, "BOTTOMRIGHT", -spec.GRID_PAD, middle)
 end
 
@@ -623,7 +627,10 @@ function EM:Draw()
   Fit(self.next.label, ">", spec.PAGE_SIZE + 8, 50, Color(self.page < pages and "heading" or "muted"))
 
   SetFamily(self.edit, self.editing and "Button_Gold" or "Button_Dark", spec.EDIT_HEIGHT)
-  Fit(self.edit.label, M.L(self.editing and "MOBILE_EMOTES_DONE" or "MOBILE_EMOTES_EDIT"),
+  Show(self.edit.label, not self.editing)
+  Show(self.edit.goldLabel, self.editing)
+  Fit(self.editing and self.edit.goldLabel or self.edit.label,
+    M.L(self.editing and "MOBILE_EMOTES_DONE" or "MOBILE_EMOTES_EDIT"),
     spec.EDIT_SIZE, spec.EDIT_WIDTH - 40, Color(self.editing and "dark" or "cream"))
   Show(self.hint, self.editing)
   if self.editing then

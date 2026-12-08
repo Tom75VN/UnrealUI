@@ -389,6 +389,9 @@ function B.BuildPanel(n, frame, contentTop)
       text = M.L("HUD_CHOOSE_SPELL"), onClick = function() B.ChooseSpell(n) end })
     table.insert(widgets, choose)
   end
+  -- The selected button filled: Clear slot on a line of its own.
+  local clear = M.hudExtra and M.hudExtra.ClearButton(frame, function() return B.CellAction(n) end)
+  if clear then table.insert(widgets, clear) end
   -- On every bar's panel (user request 2026-12-07).
   local free = Check("FreeMode", M.L("HUD_FREE_MODE"), M.L("HUD_FREE_MODE_HINT"), arc.Free(),
     function(value) arc.SetFree(value) end)
@@ -450,6 +453,7 @@ function B.BuildPanel(n, frame, contentTop)
     if type(choose) == "table" then
       choose.text = string.format(M.L("HUD_BAR_CHOOSE"), B.cells[n])
     end
+    if clear then clear.Update() end
     free.SetValue(arc.Free())
     layout.SetValue(arc.Bar())
     styled.SetValue(B.Styled())
@@ -463,6 +467,19 @@ function B.BuildPanel(n, frame, contentTop)
     for j = 1, B.count do enable[j].SetValue(B.Get(j, "Enabled")) end
     for key in pairs(sliders) do sliders[key].SetValue(B.Get(n, key)) end
   end
+end
+
+-- Action slot of bar `n`'s selected button, as B.ChooseSpell picks it (bar 1
+-- on the page shown).
+function B.CellAction(n)
+  local arc, pins, extra = M.hudArc, M.hudPins, M.hudExtra
+  local pos = math.min(B.cells[n] or 1, B.Get(n, "Buttons"))
+  if n == 1 then
+    return extra and extra.PageSlot(arc and arc.Page() or 1, pos) or nil
+  elseif n == 2 then
+    return pins and pins.Slot(pos) or nil
+  end
+  return B.Slot(n, pos)
 end
 
 -- The book for the selected button; back in Edit Mode the bar is selected

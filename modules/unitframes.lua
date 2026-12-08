@@ -1171,8 +1171,10 @@ local classicNative = {
     { id = "targettarget", names = { "TargetofTargetFrame", "TargetofTarget" },
       portraitName = "TargetofTargetPortrait",
       customFallback = true },
+    -- Mobile draws pet buffs under the mana bar (modules/auras.lua).
     { id = "pet",          names = { "PetFrame" },
-      portraitName = "PetPortrait" },
+      portraitName = "PetPortrait",
+      auraBelowAnchorName = U.mobile and "PetFrameManaBar" or nil },
     -- Mobile only: the spec exists there alone, and a root without a built
     -- frame is skipped by Bind.
     { id = "focus",        names = { "FocusFrame" },
@@ -1805,7 +1807,13 @@ function classicNative.SyncNative()
       if classicNative.Following(anchor) then
         classicNative.Anchor(anchor, anchor.classicNativeFrame)
       end
-      classicNative.ApplyCatcher(anchor, classicNative.NativeShown(anchor))
+      local shown = classicNative.NativeShown(anchor)
+      -- A pet summoned after binding had no readable mana bar then: copy its
+      -- numbers once, now that it is drawn (read-only on the native side).
+      if shown and entry.id == "pet" and not anchor.uuiAuraLayout then
+        classicNative.PublishAuraLayout(anchor)
+      end
+      classicNative.ApplyCatcher(anchor, shown)
     end
   end
 end

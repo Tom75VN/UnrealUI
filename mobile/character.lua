@@ -190,6 +190,9 @@ CH.SLOTS = {
 CH.TABS = {
   { key = "character", art = "tabCharacter", micro = "character" },
   { key = "stats", art = "tabStats" },
+  -- Only while the client would show its own Pet tab (HasPetUI); drawn by
+  -- mobile/characterpet.lua. Icon: the pet's portrait until gold art exists.
+  { key = "pet", portrait = "pet", native = "PetPaperDollFrame", needsPet = true },
   { key = "reputation", art = "tabReputation", native = "ReputationFrame" },
   { key = "skills", art = "tabSkills", micro = "skills", native = "SkillFrame" },
   { key = "honor", art = "tabHonor", native = "HonorFrame" },
@@ -210,8 +213,9 @@ CH.dirty = false
 CH.opens = 0
 CH.errors = 0
 -- Pages drawn by other files, by tab key (mobile/characterpages.lua:
--- Reputation, Skills, Honor). Each has Build, Layout, Show, Draw, OnTap and,
--- for a list, Step (every frame). A tab whose page did not build opens the
+-- Reputation, Skills, Honor; mobile/characterpet.lua: Pet). Each has Build,
+-- Layout, Show, Draw, OnTap and, for a list, Step (every frame); a page with a
+-- model has dragArea and Rotate. A tab whose page did not build opens the
 -- client's own Character window on that page instead.
 CH.PAGES = {}
 
@@ -357,14 +361,16 @@ function CH.Stat(index)
   return tostring(math.floor(CH.Number(effective))), CH.Tint(plus, minus)
 end
 
-function CH.Armor()
-  local ok, _, effective, _, plus, minus = CH.Call("UnitArmor", "player")
+-- The reads below take the Pet page's unit (mobile/characterpet.lua); without
+-- one they read the player.
+function CH.Armor(unit)
+  local ok, _, effective, _, plus, minus = CH.Call("UnitArmor", unit or "player")
   if not ok or not effective then return "-", CH.COLOR.value end
   return tostring(math.floor(CH.Number(effective))), CH.Tint(plus, minus)
 end
 
-function CH.AttackPower(ranged)
-  local ok, base, plus, minus = CH.Call(ranged and "UnitRangedAttackPower" or "UnitAttackPower", "player")
+function CH.AttackPower(ranged, unit)
+  local ok, base, plus, minus = CH.Call(ranged and "UnitRangedAttackPower" or "UnitAttackPower", unit or "player")
   if not ok or not base then return "-", CH.COLOR.value end
   local total = CH.Number(base) + CH.Number(plus) + CH.Number(minus)
   if total < 0 then total = 0 end
@@ -376,45 +382,45 @@ function CH.HasRanged()
   return ok and texture and true or false
 end
 
-function CH.Damage(ranged)
+function CH.Damage(ranged, unit)
   local ok, low, high
   if ranged then
     if not CH.HasRanged() then return CH.L("NA") end
     local _
     ok, _, low, high = CH.Call("UnitRangedDamage", "player")
   else
-    ok, low, high = CH.Call("UnitDamage", "player")
+    ok, low, high = CH.Call("UnitDamage", unit or "player")
   end
   if not ok or not low or not high then return "-" end
   return math.floor(CH.Number(low)) .. " - " .. math.ceil(CH.Number(high))
 end
 
-function CH.Speed(ranged)
+function CH.Speed(ranged, unit)
   local ok, speed
   if ranged then
     if not CH.HasRanged() then return CH.L("NA") end
     ok, speed = CH.Call("UnitRangedDamage", "player")
   else
-    ok, speed = CH.Call("UnitAttackSpeed", "player")
+    ok, speed = CH.Call("UnitAttackSpeed", unit or "player")
   end
   if not ok or not tonumber(speed) then return "-" end
   return string.format("%.2f", speed)
 end
 
-function CH.Skill(ranged)
+function CH.Skill(ranged, unit)
   local ok, base, mod
   if ranged then
     if not CH.HasRanged() then return CH.L("NA"), CH.COLOR.value end
     ok, base, mod = CH.Call("UnitRangedAttack", "player")
   else
-    ok, base, mod = CH.Call("UnitAttackBothHands", "player")
+    ok, base, mod = CH.Call("UnitAttackBothHands", unit or "player")
   end
   if not ok or not base then return "-", CH.COLOR.value end
   return tostring(CH.Number(base) + CH.Number(mod)), CH.Tint(mod, mod)
 end
 
-function CH.Defense()
-  local ok, base, mod = CH.Call("UnitDefense", "player")
+function CH.Defense(unit)
+  local ok, base, mod = CH.Call("UnitDefense", unit or "player")
   if not ok or not base then return "-", CH.COLOR.value end
   return tostring(CH.Number(base) + CH.Number(mod)), CH.Tint(mod, mod)
 end
@@ -1013,7 +1019,13 @@ function CH:DrawHeader(who)
   CH.At(self.crest, (self.W - size) / 2, crest and spec.CREST_Y or (journal.HEADER_HEIGHT - size) / 2, size, size)
 end
 
+function CH.HasPet()
+  local ok, has = CH.Call("HasPetUI")
+  return ok and has and true or false
+end
+
 function CH.TabAvailable(info)
+  if info.needsPet and not (CH.Mine() and CH.HasPet()) then return false end
   if not CH.Mine() then
     return info.key == "character" or (info.key == "honor" and CH.PageFor(info.key) ~= nil)
   end
@@ -1041,6 +1053,10 @@ function CH:DrawTabs()
         local coords = not icon and info.micro and CH.MicroCoords(info.micro)
         if icon then
           CH.SetTexture(tab.icon, icon)
+          self.Client.ShowObject(tab.icon)
+        elseif info.portrait then
+          CH.Call("SetPortraitTexture", tab.icon, info.portrait)
+          self.Client.SetMapDrawerColor(tab.icon, { 1, 1, 1 })
           self.Client.ShowObject(tab.icon)
         elseif coords then
           CH.SetTexture(tab.icon, CH.ART.microIcons, coords)
@@ -1249,6 +1265,8 @@ function CH:Refresh()
   self.refreshedAt = self.Client.Now() or 0
   self.dirty = false
   self:UpdateScale()
+  -- The pet was dismissed or died while its page was up.
+  if self.page == "pet" and not (CH.Mine() and CH.HasPet()) then self.page = "character" end
   local who = CH.Identity()
   self:DrawHeader(who)
   self:DrawTabs()
@@ -1314,16 +1332,28 @@ function CH:StepTouch(now)
   self.cursorX, self.cursorY, self.movedAt = x, y, now
   if first then return end
   if idle then
-    self.touch = { lastX = x, model = self.page == "character"
-      and self.Client.IsCursorOnObject(self.dragArea, x, y) }
+    local page = CH.PageFor(self.page)
+    local area
+    if self.page == "character" then
+      area = self.dragArea
+    elseif page then
+      area = page.dragArea
+    end
+    self.touch = { lastX = x, page = page,
+      model = area and self.Client.IsCursorOnObject(area, x, y) }
     return
   end
   local touch = self.touch
   if not touch or not touch.model then return end
   local scale = self.Client.GetObjectEffectiveScale(self.root) or 1
-  self.rotation = self.rotation + (x - touch.lastX) / scale * CH.ROTATE_SPEED
+  local delta = (x - touch.lastX) / scale * CH.ROTATE_SPEED
   touch.lastX = x
-  self:ApplyRotation()
+  if touch.page then
+    touch.page:Rotate(delta)
+  else
+    self.rotation = self.rotation + delta
+    self:ApplyRotation()
+  end
 end
 
 -- Actions ----------------------------------------------------------------------------
@@ -1482,6 +1512,8 @@ end
 function CH:OnTap(button)
   local action = button and button.uuiAction
   if not action or not self.shown then return end
+  -- Choosing the worn item a kit or an enchant goes on (characterpick.lua).
+  if CH.picker and CH.picker.OnTap(action, button) then return end
   local subject = button.uuiSubject
   if action ~= "slot" and action ~= "stat" and action ~= "inspectItem" then self:HideTooltip() end
   if action == "close" then
@@ -1580,7 +1612,7 @@ CH.EVENTS = {
   "UNIT_INVENTORY_CHANGED", "UNIT_STATS", "UNIT_RESISTANCES", "UNIT_ATTACK_POWER",
   "UNIT_RANGED_ATTACK_POWER", "UNIT_DAMAGE", "UNIT_RANGEDDAMAGE", "UNIT_ATTACK_SPEED",
   "UNIT_DEFENSE", "UNIT_ATTACK", "UNIT_MODEL_CHANGED", "UNIT_PORTRAIT_UPDATE",
-  "PLAYER_LEVEL_UP", "UNIT_MAXHEALTH", "UNIT_MAXMANA",
+  "PLAYER_LEVEL_UP", "UNIT_MAXHEALTH", "UNIT_MAXMANA", "UNIT_PET",
 }
 do
   local n

@@ -1488,8 +1488,8 @@ local function RefreshRow(row, offset)
   local size, spacing, perRow = RowGeometry(row)
   local maxIcons = row.maxIcons or
                    U.GetAuraSetting(row.harmful and "maxIcons" or "maxBuffs")
-  local below = not row.nameplate and not row.beside and
-                U.GetAuraSetting("belowFrame")
+  local below = row.forceBelow or (not row.nameplate and not row.beside and
+                U.GetAuraSetting("belowFrame"))
   local timers = U.GetAuraSetting("showTimers")
 
   PositionRow(row, below, offset)
@@ -1660,9 +1660,15 @@ local function RefreshTarget()
   RefreshRow(rows.target, used > 0 and used + ROW_GAP or 0)
 end
 
+-- Built on mobile only (A:OnEnable).
+local function RefreshPet()
+  if rows.petBuff then RefreshRow(rows.petBuff, 0) end
+end
+
 local function RefreshPrimary()
   RefreshPlayer()
   RefreshTarget()
+  RefreshPet()
 end
 
 local function RefreshPartyUnit(token, clearNames)
@@ -1717,6 +1723,8 @@ end
 local function RefreshUnitToken(token)
   if token == "target" then
     RefreshTarget()
+  elseif token == "pet" then
+    RefreshPet()
   elseif token == "player" then
     RefreshPlayer()
     -- The same auras are drawn twice from one token now: once on the standalone
@@ -1727,8 +1735,8 @@ local function RefreshUnitToken(token)
       RefreshPartyUnit(token, false)
     end
   else
-    -- UNIT_AURA may carry a token for which this module has no row (pet,
-    -- target-of-target, raid). Do not turn that into an eleven-row rescan.
+    -- UNIT_AURA may carry a token for which this module has no row
+    -- (target-of-target, raid). Do not turn that into an eleven-row rescan.
     RefreshPrimary()
   end
 end
@@ -1999,6 +2007,7 @@ local function BuildRow(id, unit, harmful, setting, options)
     row.nameplate = options.nameplate
     row.anchorOffsetY = options.anchorOffsetY
     row.noSample = options.noSample
+    row.forceBelow = options.forceBelow
     row.modernWowAuraChrome = options.modernWowAuraChrome
     row.nativeAuraChrome = options.nativeAuraChrome and
                            anchor.classicNativeFrame and true or false
@@ -2434,6 +2443,15 @@ function A:OnEnable()
            { master = "showOnTargetFrame", nativeAuraChrome = true })
   BuildRow("targetBuff", "target", false, "targetBuffEnabled",
            { master = "showOnTargetFrame", nativeAuraChrome = true })
+
+  -- Mobile: the pet frame's buffs, always under its power bar whatever the
+  -- above/below setting says (user request 2026-12-09). Six 18-unit icons fit
+  -- the 120-unit frame; a dressed theme's uuiAuraLayout resizes and rewraps.
+  if U.mobile then
+    BuildRow("petBuff", "pet", false, nil,
+             { size = 18, perRow = 6, forceBelow = true, noSample = true,
+               nativeAuraChrome = true })
+  end
 
   -- One shape for all five rows in the block, so the player's row is identical
   -- to the four beside it apart from where it reads and what it hangs on.

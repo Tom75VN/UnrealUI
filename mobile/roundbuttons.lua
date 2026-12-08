@@ -26,14 +26,21 @@ local round = {}
 M.roundButtons = round
 
 local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\"
--- Rings from tools/make_mobile_spell_rings.py; disc = icon radius share,
--- just past each ring's measured inner edge (small 0.81-0.84, main 0.79-0.81)
--- so the strips' stepped edge stays under the metal.
+-- Rings from tools/make_mobile_spell_rings.py. ringDisc sizes pre-rounded
+-- icons. The strip discs are wider: every step of the edge must fall between
+-- the ring's inner edge (measured: small up to 0.85, main up to 0.83) and the
+-- end of its solid metal (0.94), so only the ring's smooth edge is seen.
 round.ringPath = TEXTURES .. "small-spell-ring"
 round.ringLargePath = TEXTURES .. "small-spell-ring-large"  -- bigger buttons
 round.ringDisc = 0.875
 round.mainRingPath = TEXTURES .. "main-spell-ring"
-round.mainRingDisc = 0.85
+round.stripDisc = 0.9
+-- The radius the ring leaves visible: the icon is fitted to it, so only the
+-- square's corners are cut (user request 2026-12-08). The strips past it, up
+-- to the disc, hide under the ring and take the icon's trimmed border.
+round.ringView = 0.84
+round.mainRingView = 0.82
+round.mainStripDisc = 0.88
 round.pushedPath = TEXTURES .. "actionbutton-pushed"
 round.highlightPath = TEXTURES .. "actionbutton-highlight"
 round.checkedPath = TEXTURES .. "actionbutton-checked"
@@ -46,6 +53,7 @@ round.crop1 = 0.92
 round.iconShare = 83.04 / 98.16   -- icon side / button side, measured
 round.state = {}
 round.index = {}
+round.laid = {}            -- icon state -> its button, every one ever laid
 
 local function Global(name)
   if getglobal then return getglobal(name) end
@@ -88,7 +96,12 @@ end
 function round.Build(button, name)
   local main = round.index[name] == 1
   local st = { strips = {}, inDisc = {}, size = nil,
-    disc = main and round.mainRingDisc or round.ringDisc }
+    disc = main and round.mainStripDisc or round.stripDisc,
+    view = main and round.mainRingView or round.ringView,
+    -- Template regions, made with the button: looked up once, not on every
+    -- update (round.Refresh runs for each button on every page change).
+    icon = Global(name .. "Icon"), hotKey = Global(name .. "HotKey"),
+    rank = Global(name .. "Rank") }
   local n
   for n = 1, round.strips do
     st.strips[n] = button:CreateTexture(nil, "BACKGROUND")
@@ -111,44 +124,66 @@ function round.Build(button, name)
   return st
 end
 
--- Strip geometry for the button's current size (the client may resize it).
+-- Strip `n` of a disc of radius `r`: its top (from the centre, up), height and
+-- half width. The strips are cut at equal angles, not equal heights, so they
+-- are thin where the circle turns flat and the steps stay small, with the same
+-- number of textures.
+function round.Band(n, r)
+  local step = math.pi / round.strips
+  local top = r * math.cos((n - 1) * step)
+  local bottom = r * math.cos(n * step)
+  local mid = (top + bottom) / 2
+  return top, top - bottom, math.sqrt(r * r - mid * mid)
+end
+
+function round.Scale(button)
+  local ok, scale = Call(button, "GetEffectiveScale")
+  return ok and tonumber(scale) or 1
+end
+
+-- Strip geometry for the button's current size and scale: the client resizes
+-- it, and hudarc.lua / Edit Mode rescale it. Strips hang from the button's
+-- centre, as the ring does, so the two cannot drift apart sideways; points
+-- set at an earlier scale left the icon off the ring (user report 2026-12-08).
 function round.Layout(button, st)
   local ok, size = Call(button, "GetWidth")
   size = ok and tonumber(size) or nil
-  if not size or size <= 0 or size == st.size then return end
-  st.size = size
+  if not size or size <= 0 then return end
+  local scale = round.Scale(button)
+  round.laid[st] = button
+  if not st.stale and size == st.size and scale == st.scale then return end
+  st.stale = nil
+  st.size, st.scale = size, scale
+  st.pass = (st.pass or 0) + 1   -- hudcooldown.lua re-places on a new pass
 
   local S = size * round.iconShare
-  local off = (size - S) / 2
   local half = S / 2
   local r = half * st.disc
-  local h = S / round.strips
-  local c0 = round.crop0
-  local span = round.crop1 - round.crop0
+  local mid = (round.crop0 + round.crop1) / 2
+  -- Texture units per screen unit: the crop spans the visible circle.
+  local per = (round.crop1 - round.crop0) / (S * st.view)
   st.ring:SetWidth(S)
   st.ring:SetHeight(S)
 
   local n
   for n = 1, round.strips do
     local tex = st.strips[n]
-    -- Chord at the strip's middle: its corners stay inside the rim's outer
-    -- edge and its gaps inside the rim's inner edge (the nearest-edge chord
-    -- poked past the rim on the 98-unit button, emulator 2026-11-30).
-    local mid = math.abs((n - 0.5) * h - half)
+    local top, h, hw = round.Band(n, r)
     tex:ClearAllPoints()
-    if mid < r then
-      local hw = math.sqrt(r * r - mid * mid)
-      tex:SetWidth(hw * 2)
-      tex:SetHeight(h)
-      tex:SetPoint("TOPLEFT", button, "TOPLEFT", off + half - hw, -(off + (n - 1) * h))
-      tex:SetTexCoord(
-        c0 + (half - hw) / S * span, c0 + (half + hw) / S * span,
-        c0 + ((n - 1) * h) / S * span, c0 + (n * h) / S * span)
-      st.inDisc[n] = true
-    else
-      st.inDisc[n] = false
-    end
+    tex:SetWidth(hw * 2)
+    tex:SetHeight(h)
+    tex:SetPoint("TOP", button, "CENTER", 0, top)
+    tex:SetTexCoord(mid - hw * per, mid + hw * per,
+      mid - top * per, mid - (top - h) * per)
+    st.inDisc[n] = true
   end
+end
+
+-- Re-lays a built button after a size or scale change.
+function round.Relayout(button)
+  local ok, name = Call(button, "GetName")
+  local st = ok and name and round.state[name]
+  if st then round.Layout(button, st) end
 end
 
 function round.Color(st, r, g, b)
@@ -201,6 +236,7 @@ function round.DrawSquare(button, name, st, path, spec)
     sq.ring:SetVertexColor(0.9, 0.9, 0.9, 1)
     sq.icon:SetTexCoord(round.crop0, round.crop1, round.crop0, round.crop1)
     st.square = sq
+    st.tint = nil   -- the new icon takes the tint (round.Usable)
   end
   if not sq.on then
     sq.on = true
@@ -212,6 +248,7 @@ function round.DrawSquare(button, name, st, path, spec)
     st.ring:Hide()
     local n
     for n = 1, round.strips do st.strips[n]:Hide() end
+    st.stripPath = nil   -- round.Refresh draws the strips again when back
   end
 
   -- Desktop's chrome is 5 units past a 30-unit button; kept in proportion.
@@ -269,15 +306,22 @@ function round.Unsquare(button, name, st)
   st.ring:Show()
 end
 
--- Mirrors ActionButton_UpdateUsable's icon tint from the action API.
-function round.Usable(button, st)
-  local slot = round.Slot(button)
+-- Mirrors ActionButton_UpdateUsable's icon tint from the action API. `slot`
+-- when the caller has just read it.
+function round.Usable(button, st, slot)
+  slot = slot or round.Slot(button)
   if not slot or type(IsUsableAction) ~= "function" then return end
   local ok, usable, noMana = pcall(IsUsableAction, slot)
   if not ok then return end
-  if usable then
+  -- An unchanged tint is not set again: ActionButton_Update and
+  -- ActionButton_UpdateUsable run for every button on each page change.
+  local tint = 3
+  if usable then tint = 1 elseif noMana then tint = 2 end
+  if st.tint == tint then return end
+  st.tint = tint
+  if tint == 1 then
     round.Color(st, 1, 1, 1)
-  elseif noMana then
+  elseif tint == 2 then
     round.Color(st, 0.5, 0.5, 1)
   else
     round.Color(st, 0.4, 0.4, 0.4)
@@ -298,31 +342,36 @@ function round.Refresh(button)
     if okTex then path = value end
   end
 
-  Call(Global(name .. "Icon"), "Hide")
+  Call(st.icon, "Hide")
   Call(button, "SetNormalTexture", "")
   -- Slot number (top right) and spell rank (bottom left) are not shown
   -- (user request 2026-11-30).
-  Call(Global(name .. "HotKey"), "Hide")
-  Call(Global(name .. "Rank"), "Hide")
+  Call(st.hotKey, "Hide")
+  Call(st.rank, "Hide")
 
   local square = round.SquareSpec(name)
   if square and round.DrawSquare(button, name, st, path, square) then
-    round.Usable(button, st)
+    round.Usable(button, st, slot)
     return
   end
   round.Unsquare(button, name, st)
 
-  local n
-  for n = 1, round.strips do
-    local tex = st.strips[n]
-    if path and st.inDisc[n] then
-      tex:SetTexture(path)
-      tex:Show()
-    else
-      tex:Hide()
+  -- Redrawn only for a new icon or a new layout (round.Layout's pass), not
+  -- on every native update of an unchanged button.
+  if st.stripPath ~= (path or false) or st.stripPass ~= st.pass then
+    st.stripPath, st.stripPass = path or false, st.pass
+    local n
+    for n = 1, round.strips do
+      local tex = st.strips[n]
+      if path and st.inDisc[n] then
+        tex:SetTexture(path)
+        tex:Show()
+      else
+        tex:Hide()
+      end
     end
   end
-  round.Usable(button, st)
+  round.Usable(button, st, slot)
 end
 
 function round.RefreshUsable(button)
@@ -407,11 +456,12 @@ function round.StyleNative(entry)
 
   local ok, size = Call(button, "GetWidth")
   size = ok and tonumber(size) or nil
-  if not size or size <= 0 or size == st.size or not normal or not pushed
-    or not off then
+  local scale = round.Scale(button)
+  if not size or size <= 0 or (size == st.size and scale == st.scale)
+    or not normal or not pushed or not off then
     return
   end
-  st.size = size
+  st.size, st.scale = size, scale
   local S = size * round.iconShare
   local disc = S * round.ringDisc
   st.ring:SetWidth(S)
@@ -529,6 +579,42 @@ function round.burst.InstallAll()
   for n = 1, table.getn(round.native) do
     round.burst.Install(round.native[n].name)
   end
+end
+
+-- An icon must never stay off its ring (player screenshot 2026-12-08), so
+-- three things re-lay it. A parent's rescale reaches a button with no native
+-- update: size and scale are re-checked on a short tick. A screen change may
+-- keep both values: every icon is re-laid then. For any cause not known, one
+-- icon per tick is re-laid anyway, the longest waiting first (few calls).
+round.watch = CreateFrame("Frame", nil, UIParent)
+round.watchPeriod = 0.2
+round.watchLast = 0
+
+function round.Invalidate()
+  local st
+  for st in pairs(round.laid) do st.stale = true end
+  local _, native
+  for _, native in pairs(round.nativeState) do native.size = nil end
+end
+
+function round.Watch()
+  local now = GetTime()
+  if now - round.watchLast < round.watchPeriod then return end
+  round.watchLast = now
+  local st, button, oldest
+  for st, button in pairs(round.laid) do
+    if not oldest or (st.healed or 0) < (oldest.healed or 0) then oldest = st end
+  end
+  if oldest then oldest.stale, oldest.healed = true, now end
+  for st, button in pairs(round.laid) do round.Layout(button, st) end
+end
+
+round.watch:SetScript("OnUpdate", round.Watch)
+round.watch:SetScript("OnEvent", round.Invalidate)
+local _, screenEvent
+for _, screenEvent in ipairs({ "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED",
+  "PLAYER_ENTERING_WORLD" }) do
+  pcall(round.watch.RegisterEvent, round.watch, screenEvent)
 end
 
 -- PLAYER_LOGIN / PLAYER_ENTERING_WORLD are EXISTENCE_ONLY on this client (see

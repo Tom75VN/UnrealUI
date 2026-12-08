@@ -18,6 +18,7 @@ UnrealUIMobile.AddStrings("enUS", {
   MERCHANT_EMPTY = "No items to show.",
   MERCHANT_BUYBACK_EMPTY = "Nothing to buy back.",
   MERCHANT_NO_MONEY = "Not enough money.",
+  MERCHANT_SOLD_OUT = "Sold out.",
   MERCHANT_NO_REPAIR = "Nothing to repair.",
 })
 
@@ -34,6 +35,7 @@ UnrealUIMobile.AddStrings("frFR", {
   MERCHANT_EMPTY = "Aucun objet a afficher.",
   MERCHANT_BUYBACK_EMPTY = "Rien a racheter.",
   MERCHANT_NO_MONEY = "Pas assez d'argent.",
+  MERCHANT_SOLD_OUT = "Rupture de stock.",
   MERCHANT_NO_REPAIR = "Rien a reparer.",
 })
 
@@ -50,6 +52,7 @@ UnrealUIMobile.AddStrings("ruRU", {
   MERCHANT_EMPTY = "Нет предметов.",
   MERCHANT_BUYBACK_EMPTY = "Нечего выкупать.",
   MERCHANT_NO_MONEY = "Недостаточно денег.",
+  MERCHANT_SOLD_OUT = "Распродано.",
   MERCHANT_NO_REPAIR = "Нечего чинить.",
 })
 
@@ -66,5 +69,6 @@ UnrealUIMobile.AddStrings("zhCN", {
   MERCHANT_EMPTY = "没有可显示的物品。",
   MERCHANT_BUYBACK_EMPTY = "没有可购回的物品。",
   MERCHANT_NO_MONEY = "金钱不足。",
+  MERCHANT_SOLD_OUT = "已售完。",
   MERCHANT_NO_REPAIR = "没有需要修理的物品。",
 })

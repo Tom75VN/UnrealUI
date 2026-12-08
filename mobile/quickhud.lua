@@ -104,10 +104,12 @@ function hud.Create(entry)
   return st
 end
 
--- The Quick Menu button's size in UIParent units.
+-- The Quick Menu button's own size in UIParent units: its Edit Mode scale is
+-- its alone.
 function hud.Size()
   local menu = Global("QuickActionsButton")
-  local size = menu and tonumber(menu:GetWidth()) or nil
+  local base = qa.menu.base
+  local size = base and base.w or menu and tonumber(menu:GetWidth()) or nil
   if not size or size <= 0 then return 68 end
   return size * Scale(menu) / Scale(UIParent)
 end

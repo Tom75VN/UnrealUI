@@ -139,9 +139,14 @@ function SO.L(key, a, b)
   return text
 end
 
+-- Omitted arguments stay omitted: a trailing nil is not the same call here
+-- (api.client_globals_explicit_trailing_nil: GetFriendInfo(1, nil) reads
+-- "Unknown", GetFriendInfo(1) the friend's name; emulator 2026-12-08).
 function SO.Call(name, a, b)
   local fn = getglobal(name)
   if type(fn) ~= "function" then return false end
+  if a == nil then return pcall(fn) end
+  if b == nil then return pcall(fn, a) end
   return pcall(fn, a, b)
 end
 

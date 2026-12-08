@@ -16,12 +16,13 @@ local art = {}
 UnrealUIMobile.uiArt = art
 
 art.PATH = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\ui\\"
+art.BAGS_PATH = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\bags\\"
 
 -- Piece: file name, without extension.
 art.FILES = {
   Art_Fade = "mobile-quest-art-fade",
   Button_Dark_L = "mobile-button-dark-l",
-  Button_Dark_M = "mobile-button-dark-m",
+  Button_Dark_M = "mobile-button-dark-m", -- 512x128; full-width UVs, 96px art height.
   Button_Dark_R = "mobile-button-dark-r",
   Button_Gold_L = "mobile-button-gold-l",
   Button_Gold_M = "mobile-button-gold-m",
@@ -34,7 +35,6 @@ art.FILES = {
   Header_Emblem = "mobile-quest-emblem",
   Header_Separator = "mobile-header-separator",
   List_Tile = "mobile-list-tile",
-  Menu_Abandon = "mobile-quest-menu-abandon",
   Menu_Pointer = "mobile-menu-pointer",
   Menu_Share = "mobile-quest-menu-share",
   More = "mobile-more-button",
@@ -84,6 +84,7 @@ end
 
 -- Full texture path of `piece`, or nil for a piece with no file here.
 function art.Path(piece)
+  if piece == "Menu_Abandon" then return art.BAGS_PATH .. "Icon_Trash" end
   local file = art.FILES[piece]
   if file then return art.PATH .. file end
   return nil

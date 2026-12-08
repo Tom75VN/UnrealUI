@@ -387,12 +387,19 @@ end
 function S:RunAction(item)
   if not item or item.enabled == false or type(item.run) ~= "function" then return end
   local function Go()
-    local ok, done = pcall(item.run)
+    -- run() may return a second value: a message for the footer.
+    local ok, done, message = pcall(item.run)
+    if ok and type(message) == "string" then S.flash = message end
     if ok and done ~= false and item.reload then S.reloadNeeded = true end
     -- A profile action can delete or rename the staged pick.
     if S.category == "profiles" then S.pending.profile = nil end
     S.dirty = true
     if S.shown then pcall(S.Refresh, S) end
+    -- `selects`: the key of a field whose whole text the action selects
+    -- (profile share: Export and Copy).
+    if ok and done ~= false and item.selects and S.shown then
+      pcall(S.SelectInputKey, S, item.selects)
+    end
   end
   if item.confirm then
     S:Ask({
@@ -783,6 +790,7 @@ function S:DrawInput(row, item, value, height)
       self.Client.ResetMobileJournalSearch(old.box)
       old.key, old.text = nil, ""
       S.Show(old.holder, false)
+      S.Show(old.button, false)
     end
     return
   end
@@ -808,7 +816,71 @@ function S:DrawInput(row, item, value, height)
   end
   S.Fit(input.hint, item.hint or "", journal.SEARCH_TEXT_SIZE, width - journal.FIELD_TEXT_X - 24, S.COLOR.desc)
   S.Show(input.hint, input.text == "")
+  -- `selectAll`: a tap anywhere on the field selects its whole text. An owned
+  -- Button over it takes the tap, so no script goes on the EditBox.
+  if item.selectAll and not input.catcher then
+    input.catcher = S.Button("InputSelect" .. row.index, input.holder)
+    if input.catcher then
+      input.catcher.uuiAction = "selectinput"
+      input.catcher.uuiSubject = row
+      pcall(input.catcher.SetAllPoints, input.catcher, input.holder)
+      pcall(input.catcher.SetFrameLevel, input.catcher, input.box:GetFrameLevel() + 2)
+    end
+  end
+  S.Show(input.catcher, item.selectAll and true or false)
   S.Show(input.holder, true)
+  -- `button`: an action button just left of the field (profile share: Copy).
+  if item.button and not input.button then
+    input.button = self:FacedButton("InputButton" .. row.index, row, "Button_Dark")
+    if input.button then
+      input.button.uuiAction = "inputbutton"
+      input.button.uuiSubject = row
+    end
+  end
+  local button = input.button
+  S.Show(button, item.button and true or false)
+  if button and item.button then
+    S.At(button, self.rowWidth - spec.PAD_X / 2 - width - spec.CONTROL_GAP - spec.ACTION_WIDTH,
+      (height - spec.ACTION_HEIGHT) / 2, spec.ACTION_WIDTH, spec.ACTION_HEIGHT, row)
+    self.Client.PlaceMobileJournalSlices(button.slices, button, S.S(spec.ACTION_HEIGHT))
+    S.Fit(button.label, item.button, spec.ACTION_SIZE, spec.ACTION_WIDTH - 36,
+      self.Client.MOBILE_JOURNAL.COLOR.tabSelected)
+    S.Pin(button.label, "CENTER", button, "CENTER", 0, 2)
+  end
+end
+
+-- A field's own button: its item's run(), then the field's whole text is
+-- selected unless run() returned false.
+function S:RunInputButton(row)
+  local item = row and row.uuiSubject
+  if not item or item.kind ~= "input" then return end
+  local ok, done, message = true, nil, nil
+  if type(item.run) == "function" then ok, done, message = pcall(item.run) end
+  if ok and type(message) == "string" then self.flash = message end
+  self.dirty = true
+  if self.shown then pcall(self.Refresh, self) end
+  if ok and done ~= false then self:SelectInput(row) end
+end
+
+-- Focus a field and select its whole text: a copy takes it all, a paste
+-- replaces it. HighlightText() is select-all on the live wiki (not yet
+-- runtime-verified); no Lua call reaches the system clipboard here.
+function S:SelectInput(row)
+  local input = row and row.input
+  if not input or not input.shown or not input.box then return end
+  pcall(input.box.SetFocus, input.box)
+  pcall(input.box.HighlightText, input.box)
+end
+
+function S:SelectInputKey(key)
+  local n
+  for n = 1, (self.count or 0) do
+    local row = self.rows[n]
+    if row and row.input and row.input.shown and row.input.key == key then
+      self:SelectInput(row)
+      return
+    end
+  end
 end
 
 -- Typed text is polled: a scripted EditBox is unsafe on this client
@@ -1135,7 +1207,9 @@ function S:DrawRow(row, item, top, measure)
 
   local textX = spec.ROW_TEXT_X
   local control = 0
-  if kind == "input" then control = spec.INPUT_WIDTH + spec.CONTROL_GAP
+  if kind == "input" then
+    control = spec.INPUT_WIDTH + spec.CONTROL_GAP
+      + (item.button and (spec.ACTION_WIDTH + spec.CONTROL_GAP) or 0)
   elseif kind == "info" then control = item.status and (spec.INFO_WIDTH + spec.CONTROL_GAP) or 0
   elseif kind == "toggle" then control = spec.SWITCH_WIDTH + spec.CONTROL_GAP
   elseif kind == "action" then control = spec.ACTION_WIDTH + spec.CONTROL_GAP
@@ -1537,7 +1611,11 @@ function S:DrawFoot()
 
   local count, reload = self:PendingCount()
   local notice, noticeColor
-  if count > 0 then
+  -- A message an action just returned (chat is hidden under the window);
+  -- the next tap clears it.
+  if self.flash then
+    notice, noticeColor = self.flash, S.COLOR.gold
+  elseif count > 0 then
     notice = S.L(reload and "SET_PENDING_RELOAD" or "SET_PENDING", count)
     noticeColor = S.COLOR.title
   elseif self.reloadNeeded then
@@ -1795,6 +1873,10 @@ function S:OnTap(button)
   if not action or not self.shown then return end
   local subject = button.uuiSubject
   self:ClearFocus()
+  if self.flash then
+    self.flash = nil
+    self.dirty = true
+  end
   -- While the question box is up, only its own buttons answer.
   if self.asking then
     if action ~= "confirm" then return end
@@ -1803,8 +1885,16 @@ function S:OnTap(button)
     if self.shown then self:Refresh() end
     return
   end
-  if (action == "row" or action == "choose" or action == "action" or action == "step") and
-     self:TapBlocked(self) then
+  if (action == "row" or action == "choose" or action == "action" or action == "step" or
+      action == "selectinput" or action == "inputbutton") and self:TapBlocked(self) then
+    return
+  end
+  if action == "selectinput" then
+    self:SelectInput(subject)
+    return
+  elseif action == "inputbutton" then
+    S.Press(button)
+    self:RunInputButton(subject)
     return
   end
   if action == "tab" and self:TapBlocked(self.navScroll) then return end
@@ -1919,6 +2009,7 @@ function S:Close()
   self.shown = false
   self.touch, self.velocity, self.navScroll.velocity = nil, 0, 0
   self.pending = {}
+  self.flash = nil
   self.asking = nil
   self:DrawConfirm()
   self:ClearFocus()

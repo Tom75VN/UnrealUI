@@ -2073,16 +2073,12 @@ function CR:SetTargeting(on)
   if (self.targeting and true or false) == on then return end
   self.targeting = on or nil
   CR.Show(self.root, not on)
-  CR.Show(self.banner, on)
   if on then
     CR.HideTip()
-    local spec = CR.SPEC
-    CR.Fit(self.bannerText, CR.L("MOBILE_CRAFT_TARGET"), spec.LINE_SIZE + 4,
-      spec.BANNER_WIDTH - 280, CR.Color("cream"))
-    CR.Pin(self.bannerText, "LEFT", self.banner, "LEFT", 30, 0)
-    CR.LayFaced(self.bannerCancel, spec.BANNER_WIDTH - 232, 15, 210, spec.BANNER_HEIGHT - 30,
-      CR.L("MOBILE_CRAFT_CANCEL"), spec.LINE_SIZE + 2, CR.Color("cream"), self.banner)
+    self.picked = nil
+    self:TargetBanner()
   else
+    CR.Show(self.banner, false)
     local kind = self.kind
     if CR.NativeShown(kind) == false and self.nativeSeen then
       -- The session ended while the player was choosing the item.
@@ -2094,6 +2090,35 @@ function CR:SetTargeting(on)
     Client.RaiseMobileJournal(self.root)
     self.dirty = true
   end
+end
+
+-- The Character window asks which worn item takes the enchant
+-- (characterpick.lua; user request 2026-12-09). This banner stays for what
+-- the picker does not cover: it did not start, or was given up while the
+-- spell still waits (an item in a bag is tapped in the bag).
+function CR:TargetBanner()
+  local picker = M.gearPicker
+  local waiting = CR.Truthy((CR.Read("SpellIsTargeting")))
+  if waiting and picker and not self.picked then
+    self.picked = true
+    local recipe = self.recipe
+    picker.Start({
+      texture = recipe and CR.Read(CR.Spec().icon, recipe.index) or nil,
+      name = recipe and recipe.name or "",
+      title = CR.L("MOBILE_CRAFT_TARGET"),
+    })
+  end
+  if not self.banner then return end
+  local show = waiting and not (picker and picker.Active())
+  if show == (self.banner:IsShown() and true or false) then return end
+  CR.Show(self.banner, show)
+  if not show then return end
+  local spec = CR.SPEC
+  CR.Fit(self.bannerText, CR.L("MOBILE_CRAFT_TARGET"), spec.LINE_SIZE + 4,
+    spec.BANNER_WIDTH - 280, CR.Color("cream"))
+  CR.Pin(self.bannerText, "LEFT", self.banner, "LEFT", 30, 0)
+  CR.LayFaced(self.bannerCancel, spec.BANNER_WIDTH - 232, 15, 210, spec.BANNER_HEIGHT - 30,
+    CR.L("MOBILE_CRAFT_CANCEL"), spec.LINE_SIZE + 2, CR.Color("cream"), self.banner)
 end
 
 function CR:Tick()
@@ -2114,6 +2139,7 @@ function CR:Update()
   if self.kind == "craft" then
     self:SetTargeting(targeting)
     if not self.shown then return end
+    if self.targeting then self:TargetBanner() end
   end
   CR.Conceal(self.kind, true)
   if self.targeting then return end
