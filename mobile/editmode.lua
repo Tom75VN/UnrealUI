@@ -7,7 +7,7 @@
 -- (core/moverpanel.lua), built here from the same specs, so every value,
 -- range and callback is the desktop one.
 --
---   Toolbar: Grid, Settings, Save and exit. Top of the screen, on the
+--   Toolbar: Grid, Magnet, Settings, Save and exit. Top of the screen, on the
 --            first side where it covers no anchor. A finger drags it anywhere
 --            (user request 2026-12-08); that place is kept until "Reset".
 --   Panel:   one, the selected frame's options (tabs by section), docked on
@@ -89,23 +89,23 @@ E.COLOR = {
 }
 
 M.AddStrings("enUS", {
-  EDIT_GRID = "Grid", EDIT_SETTINGS = "Settings",
+  EDIT_GRID = "Grid", EDIT_MAGNET = "Magnet", EDIT_SETTINGS = "Settings",
   EDIT_TAB_LAYOUT = "Layout", EDIT_TAB_TEXT = "Text", EDIT_TAB_HOTS = "HoTs",
   EDIT_RESET_POSITION = "Reset position", EDIT_SIZE = "Size",
 })
 M.AddStrings("frFR", {
-  EDIT_GRID = "Grille", EDIT_SETTINGS = "Reglages",
+  EDIT_GRID = "Grille", EDIT_MAGNET = "Aimant", EDIT_SETTINGS = "Reglages",
   EDIT_TAB_LAYOUT = "Disposition", EDIT_TAB_TEXT = "Texte",
   EDIT_TAB_HOTS = "Soins",
   EDIT_RESET_POSITION = "Reinitialiser la position", EDIT_SIZE = "Taille",
 })
 M.AddStrings("ruRU", {
-  EDIT_GRID = "Сетка", EDIT_SETTINGS = "Настройки",
+  EDIT_GRID = "Сетка", EDIT_MAGNET = "Магнит", EDIT_SETTINGS = "Настройки",
   EDIT_TAB_LAYOUT = "Макет", EDIT_TAB_TEXT = "Текст", EDIT_TAB_HOTS = "HoT",
   EDIT_RESET_POSITION = "Сбросить позицию", EDIT_SIZE = "Размер",
 })
 M.AddStrings("zhCN", {
-  EDIT_GRID = "网格", EDIT_SETTINGS = "设置",
+  EDIT_GRID = "网格", EDIT_MAGNET = "磁吸", EDIT_SETTINGS = "设置",
   EDIT_TAB_LAYOUT = "布局", EDIT_TAB_TEXT = "文字", EDIT_TAB_HOTS = "持续治疗",
   EDIT_RESET_POSITION = "重置位置", EDIT_SIZE = "尺寸",
 })
@@ -1072,6 +1072,7 @@ function E.DrawBar(place)
   local config = U.MoverEditOptions().Config()
   local items = {
     { "grid", M.L("EDIT_GRID"), config.gridShown },
+    { "magnet", M.L("EDIT_MAGNET"), U.MoverEditOptions().Magnet() },
     { "settings", M.L("EDIT_SETTINGS"), E.mode == "global" },
     { "save", U.L("MOVER_SAVE_EXIT"), false },
   }
@@ -1460,6 +1461,8 @@ function E.OnTap(button)
       return
     elseif tool == "grid" then
       options.SetGrid(not options.Config().gridShown)
+    elseif tool == "magnet" then
+      options.SetMagnet(not options.Magnet())
     elseif tool == "settings" then
       if E.mode == "global" then
         E.mode = nil

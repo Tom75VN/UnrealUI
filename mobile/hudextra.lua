@@ -89,6 +89,7 @@ end
 -- Spellbook and the pad bar read every page through here so all three agree.
 extra.perPage = 10
 
+-- Pages 5-6 (own buttons beside the stick, pagebuttons.lua) hold 41-60.
 function extra.PageSlot(page, i)
   if page == 1 then return extra.Slot(i) end
   return (page - 1) * extra.perPage + i
@@ -117,8 +118,11 @@ function extra.ClearButton(frame, action)
   local U = UnrealUI
   if type(U.CreateMoverPanelButton) ~= "function" then return nil end
   local button
+  -- Beside the button before it when that one is alone on its line (bar
+  -- panels' Choose spell; user request 2026-12-09), else on a line of its own.
   button = U.CreateMoverPanelButton(frame, {
     text = M.L("HUD_CLEAR_SLOT"),
+    beside = true,
     onClick = function()
       extra.Clear(action())
       -- A panel button's tap runs no refresh (editmode.lua): hidden here.

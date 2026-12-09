@@ -25,6 +25,9 @@ UnrealUIMobile.AddStrings("enUS", {
   MOBILE_CRAFT_CREATE_ALL = "Create All",
   MOBILE_CRAFT_POINTS = "Training Points: %d",
   MOBILE_CRAFT_TARGET = "Tap the item to enchant.",
+  MOBILE_CRAFT_NEED_REAGENTS = "You are missing reagents.",
+  MOBILE_CRAFT_PICK_WORN = "Worn item",
+  MOBILE_CRAFT_PICK_BAG = "Bag item",
   MOBILE_CRAFT_CANCEL = "Cancel",
 })
 
@@ -47,6 +50,9 @@ UnrealUIMobile.AddStrings("frFR", {
   MOBILE_CRAFT_CREATE_ALL = "Tout creer",
   MOBILE_CRAFT_POINTS = "Points d'entrainement : %d",
   MOBILE_CRAFT_TARGET = "Touchez l'objet a enchanter.",
+  MOBILE_CRAFT_NEED_REAGENTS = "Il vous manque des composants.",
+  MOBILE_CRAFT_PICK_WORN = "Objet porte",
+  MOBILE_CRAFT_PICK_BAG = "Objet du sac",
   MOBILE_CRAFT_CANCEL = "Annuler",
 })
 
@@ -69,6 +75,9 @@ UnrealUIMobile.AddStrings("ruRU", {
   MOBILE_CRAFT_CREATE_ALL = "Создать все",
   MOBILE_CRAFT_POINTS = "Очки обучения: %d",
   MOBILE_CRAFT_TARGET = "Нажмите на предмет для чар.",
+  MOBILE_CRAFT_NEED_REAGENTS = "Не хватает реагентов.",
+  MOBILE_CRAFT_PICK_WORN = "Надето",
+  MOBILE_CRAFT_PICK_BAG = "Из сумки",
   MOBILE_CRAFT_CANCEL = "Отмена",
 })
 
@@ -91,5 +100,8 @@ UnrealUIMobile.AddStrings("zhCN", {
   MOBILE_CRAFT_CREATE_ALL = "全部制造",
   MOBILE_CRAFT_POINTS = "训练点数：%d",
   MOBILE_CRAFT_TARGET = "点击要附魔的物品。",
+  MOBILE_CRAFT_NEED_REAGENTS = "材料不足。",
+  MOBILE_CRAFT_PICK_WORN = "已装备",
+  MOBILE_CRAFT_PICK_BAG = "背包物品",
   MOBILE_CRAFT_CANCEL = "取消",
 })

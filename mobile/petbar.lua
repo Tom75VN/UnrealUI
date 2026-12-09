@@ -273,7 +273,8 @@ end
 -- never meets it and can run every tick.
 pet.stanceToggleName = "ShapeshiftMobileButton"
 
--- Icon of the active form, else of the first one; whether a form is active.
+-- Icon of the active form, else of the first one; whether a form is active;
+-- that form's index (hudcooldown.lua reads its cooldown).
 function pet.StanceToggleIcon()
   if type(GetShapeshiftFormInfo) ~= "function" then return nil end
   local first
@@ -281,10 +282,42 @@ function pet.StanceToggleIcon()
   for i = 1, pet.count do
     local ok, tex, _, active = pcall(GetShapeshiftFormInfo, i)
     if not ok or not tex or tex == "" then break end
-    if active then return tex, true end
+    if active then return tex, true, i end
     first = first or tex
   end
-  return first, false
+  return first, false, first and 1 or nil
+end
+
+-- One form only (a rogue's Stealth): the toggle casts it, no row to open
+-- (user request 2026-12-09: two taps for one choice). CastShapeshiftForm is
+-- documented "Not protected" (modules/stancebar.lua uses it on desktop);
+-- pressing the active form cancels it, as the native Stealth toggle does.
+function pet.SingleStance()
+  if type(GetNumShapeshiftForms) ~= "function" then return false end
+  local ok, forms = pcall(GetNumShapeshiftForms)
+  return ok and tonumber(forms) == 1
+end
+
+function pet.StanceCastButton(frame, st)
+  local cast = st.cast
+  if not cast then
+    cast = CreateFrame("Button", nil, frame)
+    cast:SetAllPoints(frame)
+    local _, level = Call(frame, "GetFrameLevel")
+    if tonumber(level) then Call(cast, "SetFrameLevel", level + 3) end
+    Call(cast, "RegisterForClicks", "LeftButtonUp")
+    cast:SetScript("OnClick", function()
+      if type(CastShapeshiftForm) == "function" then pcall(CastShapeshiftForm, 1) end
+    end)
+    st.cast = cast
+  end
+  local U = UnrealUI
+  local editing = U and U.IsUnlocked and U.IsUnlocked()
+  local single = pet.SingleStance() and not editing and not pet.StanceHidden()
+  local _, shown = Call(cast, "IsShown")
+  if single and not shown then cast:Show()
+  elseif not single and shown then cast:Hide() end
+  return pet.SingleStance()
 end
 
 -- The square border left around a round toggle (stance: user screenshot
@@ -450,7 +483,22 @@ function pet.StyleStanceToggle(frame)
   end
   pet.HideBezel(frame, pet.stanceBezel)
 
+  -- "Show stance bar" off: the art frame does not take the toggle's alpha
+  -- (rendering.parent_alpha_not_propagated), so it is hidden itself; in Edit
+  -- Mode the icon is dimmed, as the aspect bar's.
+  local hidden = pet.StanceHidden()
+  local _, artShown = Call(st.art, "IsShown")
+  if hidden and artShown then st.art:Hide()
+  elseif not hidden and not artShown then st.art:Show() end
+  local dim = pet.StanceOff() and 0.4 or 1
+  if st.dim ~= dim then
+    st.dim = dim
+    round.Color(st, dim, dim, dim)
+  end
+
   round.Layout(frame, st)
+  -- No menu behind a lone form: no "..." either.
+  if pet.StanceCastButton(frame, st) then st.dots:Hide() else st.dots:Show() end
   local width = Num(frame, "GetWidth")
   if width and width ~= st.dotsFor then
     st.dotsFor = width
@@ -505,7 +553,9 @@ function pet.Simulate(name, path, allowed, enabled)
   return on or enabled
 end
 
--- Returns the new state and how many pet slots allow autocast.
+-- Returns the new state, how many pet slots allow autocast and whether a pet
+-- is out. Off by default and never saved: nothing is drawn until the command
+-- runs, and a reload ends it.
 function pet.ToggleSimulate()
   pet.simulate = not pet.simulate
   local count, i = 0, nil
@@ -514,7 +564,12 @@ function pet.ToggleSimulate()
     if allowed then count = count + 1 end
   end
   pet.Apply()
-  return pet.simulate, count
+  local hasPet = false
+  if type(UnitExists) == "function" then
+    local ok, exists = pcall(UnitExists, "pet")
+    hasPet = ok and exists and true or false
+  end
+  return pet.simulate, count, hasPet
 end
 
 -- Round icon, round state art and the autocast halo; safe in combat (own
@@ -712,6 +767,29 @@ end
 -- an empty slot neither shows nor catches taps on the HUD.
 pet.zeroed = {}
 
+function pet.Zero(button)
+  if not button then return end
+  local _, shown = Call(button, "IsShown")
+  if not shown then return end
+  pet.zeroed[button] = true
+  Call(button, "SetAlpha", 0)
+  Call(button, "ClearAllPoints")
+  Call(button, "SetPoint", "TOPRIGHT", UIParent, "BOTTOMLEFT", -50, -50)
+end
+
+-- The stance buttons are kept off the HUD ("Show stance bar" off, outside
+-- Edit Mode); true also dims the menu button in Edit Mode.
+function pet.StanceOff()
+  local mv = M.stanceMove
+  return mv and mv.Enabled and not mv.Enabled() or false
+end
+
+function pet.StanceHidden()
+  if not pet.StanceOff() then return false end
+  local U = UnrealUI
+  return not (U and U.IsUnlocked and U.IsUnlocked())
+end
+
 function pet.Layout()
   local stick = M.moveStick
   if Locked() or not stick or not stick.Geometry then return end
@@ -761,13 +839,41 @@ function pet.Layout()
   -- Placed on their Edit Mode anchors: the arc is left to the stances.
   local move = M.petMove
   if move and move.Layout(sx, sy, sw, outer, uiEff) then placed = {} end
+  local stanceItems = {}
   local stanceToggle = Global(pet.stanceToggleName)
-  if stanceToggle then
+  -- "Show stance bar" off (stancemove.lua): off the HUD, as an empty slot;
+  -- Edit Mode keeps the menu button so the option can be turned back on.
+  local stanceOff = pet.StanceHidden()
+  if stanceOff then
+    pet.Zero(stanceToggle)
+    for i = 1, table.getn(stances) do pet.Zero(stances[i]) end
+    stances = {}
+  elseif stanceToggle and pet.zeroed[stanceToggle] then
+    pet.zeroed[stanceToggle] = nil
+    Call(stanceToggle, "SetAlpha", 1)
+  end
+  if stanceToggle and not stanceOff then
     local _, shown = Call(stanceToggle, "IsShown")
-    if shown then table.insert(placed, stanceToggle) end
+    if shown then table.insert(stanceItems, stanceToggle) end
   end
   for i = 1, table.getn(stances) do
-    table.insert(placed, stances[i])
+    table.insert(stanceItems, stances[i])
+  end
+  -- A hunter has no stances: the aspect bar (aspectbar.lua) is its toggle and
+  -- buttons, placed like any other stance.
+  local aspects = M.aspectBar and M.aspectBar.Items()
+  if aspects then
+    for i = 1, table.getn(aspects) do
+      table.insert(stanceItems, aspects[i])
+    end
+  end
+  -- Placed on their Edit Mode anchor (stancemove.lua): the arc leaves them out.
+  local stanceMove = M.stanceMove
+  if stanceMove and stanceMove.Layout(sx, sy, sw, outer, uiEff, stanceItems) then
+    stanceItems = {}
+  end
+  for i = 1, table.getn(stanceItems) do
+    table.insert(placed, stanceItems[i])
   end
   local n = table.getn(placed)
   if n == 0 then return end
@@ -1024,24 +1130,3 @@ driver:SetScript("OnUpdate", function()
   pet.Hook()
   pet.Apply()
 end)
-
--- TEMP PROBE big model (remove): is the sparkle particle model drawn at all?
-do
-  local f = CreateFrame("Frame", nil, UIParent)
-  local at
-  f:SetScript("OnUpdate", function()
-    at = at or (GetTime() + 10)
-    if GetTime() < at then return end
-    f:SetScript("OnUpdate", nil)
-    local function Make(x, y, size, path)
-      local m = CreateFrame("Model", nil, UIParent)
-      m:SetWidth(size)
-      m:SetHeight(size)
-      m:SetPoint("CENTER", UIParent, "CENTER", x, y)
-      pcall(m.SetModel, m, path)
-      m:Show()
-    end
-    Make(150, 100, 300, "Interface\\Buttons\\UI-AutoCastButton.mdx")
-    Make(-300, 100, 90, "Interface\\Buttons\\UI-AutoCastButton.mdx")
-  end)
-end

@@ -53,6 +53,24 @@ Atlas geometry was read from the build's own DB2 tables with
 | `buttons/ui-silver-button-up.tga`, `-down`, `-highlight`, `-select` | 128x32 each | client path `Interface\Buttons\UI-Silver-Button-*` | whole files | `UIMenuButtonStretchTemplate`'s nine-slice face (four 12x6 corners; the slices cover x 0..80, y 0..26 of the sheet), its ADD highlight, and `KeyBindingFrameBindingButtonTemplate`'s SelectedHighlight. Imported 2026-09-22 by user request: every binding button on the Key Bindings page wears this face, as Forever's own Keybindings page does. From `wowdata-art-ui/interface/buttons/`. The select sheet is imported with the set; no surface draws it yet. |
 | `ui/dialog-header-diamond-metal.tga` | 256x512 | 8069124 | Blizzard's `DialogHeaderTemplate` plate from build 1.60.1.69913, FileDataID 8069124 (atlas 3982; the identical sheet is also published as 3058483/atlas 1505), imported whole at its authored 256x512 from `ForeverFrameXML-1.60.1.69913/wowdata-art-ui/interface/UI/8069124.png`. Three members, addressed by texture coordinates: `_UI-Frame-DiamondMetal-Header-Tile` (x 0-128, y 1-157), `UI-Frame-DiamondMetal-Header-CornerLeft` (x 1-129, y 159-315) and `UI-Frame-DiamondMetal-Header-CornerRight` (x 1-129, y 317-473), each 64x78 logical, drawn by the template at 32x39 in a 39-high header. Rectangles read with `python query.py atlasmap <name> --exact`. Moved from `modern-wow/ui/` to this folder 2026-09-23 (user request). |
 
+## Radial menu (`radial/`)
+
+Drawn by `core/radial.lua`; rectangles in `core/radialart.lua`. Unlike the
+sheets above these are **repacked**, not imported whole, by
+`tools/make_radial_art.py` (rectangles read with `query.py atlasmap`, newest
+sheet first): the build's radial atlases sit on sheets 6227249, 8260962,
+8129326 and 7958581 beside hundreds of unused members.
+
+| File | Size | Source | Content |
+| --- | --- | --- | --- |
+| `radial/radial-wheel.tga` | 1024x1024 | 6227249 | `gamepad-radial-menu-wheelbg` (540x541), `-toptext`, `-bottomtext`, `gamepad-radialgamemenu-cursorbg-neutral` / `-inactive` |
+| `radial/radial-segments.tga` | 1024x1024 | 6227249 | `gamepad-radial-menu-selected` and `-disabled`, each turned to the 8 segments (4x4 cells of 256); the client has no `Texture:SetRotation` |
+| `radial/radial-icons.tga` | 1024x512 | 8260962, 7958581 | 12 `gamepad-radial-icon-*` families (up, down) in 128 cells; the disabled look is a grey vertex colour. Guild uses `-communitites` (Blizzard's spelling); PvP uses `Crosshair_PVP_128`; the World Map is the micro bar's own icon (`tools/art/mobile/micro-icons-extra.webp`, not Forever art) |
+
+`tools/art/mobile/micro-icons-radial.png` (the wheel disc from the same sheet,
+lightened and scaled) is the Quick Menu's "Radial menu" icon, packed into
+`Mobile/micro-icons.tga` by `tools/make_mobile_micro_icons.py`.
+
 ## Not imported
 
 Deliberately absent, so the folder stays what a shipped surface actually draws:

@@ -377,6 +377,15 @@ function micro.OpenEditMode()
   if micro.EditModeAvailable() then UnrealUI.UnlockUI() end
 end
 
+-- The radial wheel (core/radial.lua, mobile/radial.lua), set up after this file.
+function micro.OpenRadial()
+  if M.radial then M.radial.Open() end
+end
+
+function micro.RadialAvailable()
+  return M.radial ~= nil
+end
+
 -- Icon (0-based pair in the sheet), window, and how it opens: the client's toggle
 -- function, else a native button's script, else the panel (`nativeFirst`: the
 -- script before the function).
@@ -411,6 +420,8 @@ micro.list = {
     native = "MainMenuMobileMicroButton", panel = "GameMenuFrame" },
   { group = 3, cell = 10, label = "HELP", window = "HelpFrame",
     toggle = "ToggleHelpFrame", native = "HelpMicroButton" },
+  { group = 3, cell = 12, label = "RADIAL",
+    open = micro.OpenRadial, available = micro.RadialAvailable },
   { group = 3, cell = 11, label = "EDIT_MODE",
     open = micro.OpenEditMode, available = micro.EditModeAvailable },
 }

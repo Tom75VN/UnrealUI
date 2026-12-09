@@ -161,7 +161,7 @@ function stick.Anchor(x, y)
     U.RegisterMoverPanel("mobilestick", {
       name = "UnrealUIMobileStickMoverSettings",
       width = 220 + U.MoverPanelPad() * 2,
-      height = 70,
+      height = 118 + 44,
       build = stick.BuildPanel,
       title = function() return M.L("HUD_STICK") end,
     })
@@ -193,12 +193,66 @@ function stick.BuildPanel(frame, contentTop)
     end,
   })
   tap.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop - 24)
-  return { check, tap }, function()
+  -- Page 5 and page 6 buttons, each on its own (pagebuttons.lua; user
+  -- request 2026-12-09).
+  local widgets, extra = { check, tap }, {}
+  local e
+  for e = 1, 2 do
+    local page = 4 + e
+    local box = U.CreateCheckbox(frame, {
+      name = "UnrealUIMobileStickPage" .. page,
+      text = string.format(M.L("HUD_PAGE_N_BUTTON"), page),
+      hint = string.format(M.L("HUD_PAGE_N_BUTTON_HINT"), page), card = true,
+      value = pages and pages.ExtraOn and pages.ExtraOn(page) or false,
+      onChange = function(value)
+        if pages and pages.SetExtra then pages.SetExtra(page, value) end
+      end,
+    })
+    box.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop - 24 * (e + 1))
+    box.page = page
+    extra[e] = box
+    table.insert(widgets, box)
+  end
+  -- Turns the whole arc around the stick (pagebuttons.lua pages.Turn).
+  local turn   -- declared first: its onChange snaps it
+  turn = U.CreateSlider(frame, {
+    name = "UnrealUIMobileStickPageAngle",
+    text = M.L("HUD_PAGE_ANGLE"),
+    width = 220, boxWidth = 60,
+    min = pages and pages.turnMin or -60, max = pages and pages.turnMax or 60, step = 1,
+    value = pages and pages.Turn and pages.Turn() or 0,
+    onInput = function(value)
+      if pages and pages.SetTurn then pages.SetTurn(value, true) end
+    end,
+    onChange = function(value)
+      if not (pages and pages.SetTurn) then return end
+      -- Snaps back to the furthest turn that keeps every button on screen.
+      local fitted = pages.SetTurn(value)
+      if fitted ~= value and turn then turn.SetValue(fitted) end
+    end,
+    -- A drag that ends without onChange drops its preview.
+    onInputEnd = function()
+      if pages and pages.previewTurn then
+        pages.previewTurn = nil
+        pages.settleUntil = GetTime() + pages.settle
+      end
+    end,
+  })
+  turn.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop - 24 * 4 - 18)
+  table.insert(widgets, turn)
+  return widgets, function()
     local shown = not (arc and arc.PagesOff and arc.PagesOff())
     check.SetValue(shown)
     if check.SetEnabled then check.SetEnabled(arc and arc.Free and arc.Free() and true or false) end
     tap.SetValue(pages and pages.TapMode and pages.TapMode() or false)
     if tap.SetEnabled then tap.SetEnabled(shown) end
+    local n
+    for n = 1, table.getn(extra) do
+      extra[n].SetValue(pages and pages.ExtraOn and pages.ExtraOn(extra[n].page) or false)
+      if extra[n].SetEnabled then extra[n].SetEnabled(shown) end
+    end
+    turn.SetValue(pages and pages.Turn and pages.Turn() or 0)
+    if turn.SetEnabled then turn.SetEnabled(shown) end
   end
 end
 

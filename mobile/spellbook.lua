@@ -203,7 +203,7 @@ SB.BRACKETS = {
 
 SB.FILTERS = { "all", "active", "passive" }
 SB.RANKS = { "all", "highest" }
-SB.PAGES = 4
+SB.PAGES = 6   -- pages 5-6 hold slots 41-60 (hudextra.lua PageSlot)
 
 SB.built = false
 SB.buildFailed = false
@@ -404,9 +404,14 @@ function SB.ReadSpell(index, book)
   if not ok or type(name) ~= "string" or name == "" then return nil end
   local iconOk, icon = Call("GetSpellTexture", index, book)
   rank = type(rank) == "string" and rank or ""
+  icon = iconOk and type(icon) == "string" and icon or nil
+  -- A hunter's aspects: the client's book icon for some is wrong (Monkey shows
+  -- a starburst), aspectbar.lua knows the real one.
+  local aspects = UnrealUIMobile and UnrealUIMobile.aspectBar
+  if aspects and aspects.IsAspect(name, icon) then icon = aspects.IconFor(name, icon) end
   return {
     index = index, name = name, rank = rank, book = book,
-    icon = iconOk and type(icon) == "string" and icon or nil,
+    icon = icon,
     passive = SB.IsPassive(index, book, rank),
   }
 end
@@ -647,7 +652,7 @@ end
 
 -- Action slot of the HUD arc's button `slot` on bar page `page`. Page 1
 -- follows the stance bar like the HUD (hudextra.lua), so a spell placed
--- there shows on the HUD in a stance or form too. Pages 2-4 hold 10 slots
+-- there shows on the HUD in a stance or form too. Pages 2-6 hold 10 slots
 -- each, as the HUD reads them (hudextra.lua PageSlot).
 function SB.ActionSlot(page, slot)
   if M.hudExtra then return M.hudExtra.PageSlot(page, slot) end
@@ -1145,15 +1150,23 @@ function SB:LayoutRight(spec, journal)
   local pageY = spec.PAGE_Y + spec.PAGE_BUTTON / 2
   Pin(self.pageText, "LEFT", self.assign, "TOPLEFT", spec.ASSIGN_X, -pageY)
   local x = spec.ASSIGN_X + labelWidth + 14
+  -- Six pages may not fit beside the arc: buttons and gaps shrink together.
+  local size, gap = spec.PAGE_BUTTON, spec.PAGE_GAP
+  local room = self.leftColumn - labelWidth - 14
+  local need = SB.PAGES * (size + gap) - gap
+  if room > 0 and need > room then
+    size, gap = size * room / need, gap * room / need
+  end
   local n
   for n = 1, SB.PAGES do
     local button = self.pageButtons[n]
     if button then
-      At(button, x, spec.PAGE_Y, spec.PAGE_BUTTON, spec.PAGE_BUTTON, self.assign)
+      At(button, x, pageY - size / 2, size, size, self.assign)
       Pin(button.label, "CENTER", button, "CENTER", 0, spec.PAGE_DIGIT_Y)
     end
-    x = x + spec.PAGE_BUTTON + spec.PAGE_GAP
+    x = x + size + gap
   end
+  self.pageButtonSize = size
   At(self.slotText, spec.ASSIGN_X, spec.SLOT_Y, nil, nil, self.assign)
   At(self.hintText, spec.ASSIGN_X, spec.SLOT_Y + 42, nil, nil, self.assign)
 
@@ -1943,7 +1956,7 @@ function SB:DrawAssign(spell)
       Show(button, not browse and not fixed)
       local selected = self.actionPage == n
       pcall(button.art.SetTexture, button.art, selected and SB.ART.pageSelected or SB.ART.page)
-      Fit(button.label, tostring(n), spec.PAGE_SIZE, spec.PAGE_BUTTON, SB.PAGE_DIGIT)
+      Fit(button.label, tostring(n), spec.PAGE_SIZE, self.pageButtonSize or spec.PAGE_BUTTON, SB.PAGE_DIGIT)
     end
   end
   -- Page 1's 9 and 10 are addon buttons on the HUD (hudextra.lua).

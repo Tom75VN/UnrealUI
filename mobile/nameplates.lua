@@ -84,6 +84,10 @@ np.LIFT = 14
 -- which is drawn over the plate's normal place (user report 2026-12-02).
 np.MARKER_LIFT = 60
 np.CLASSIFY_PER_TICK = 20
+-- Seconds between re-walks of the WorldFrame children not adopted yet: a plate
+-- seen before its parts were filled in (shape tex=0 fs=0, typically at login)
+-- kept the stock plate for the whole session (MuMu 2026-12-09).
+np.SWEEP = 2
 np.TARGET_LEVEL = 1
 -- Seconds to wait for the saved options before running on the defaults.
 np.CONFIG_WAIT = 15
@@ -105,6 +109,9 @@ np.OUTLINE_KEY = {
 np.registry = {}     -- native plate -> overlay
 np.order = {}
 np.scanned = 0       -- WorldFrame children already classified
+np.seen = 0          -- highest child index ever classified (arrivals)
+np.nextSweep = 0
+np.final = setmetatable({}, { __mode = "k" })  -- never a plate: not retried
 np.count = 0
 np.byName = {}       -- name -> reaction learned from target / mouseover
 np.isPlayer = {}     -- name -> whether the unit seen live was a player
@@ -408,6 +415,8 @@ end
 -- Native plate: classify and mute (desktop ClassifyPlate / MuteNativePlate)
 -- ---------------------------------------------------------------------------
 function np.Reject(reason)
+  np.lastReject = reason
+  if np.sweeping then return nil end  -- counted on first sight only
   np.diag.reasons[reason] = (np.diag.reasons[reason] or 0) + 1
   return nil
 end
@@ -417,6 +426,7 @@ local function IsNumeric(text)
 end
 
 function np.Classify(frame)
+  np.lastReject = nil
   local name = Call(frame, "GetName")
   if type(name) == "string" then
     if string.find(name, "^UnrealUIMobilePlate%d+$") then
@@ -990,9 +1000,12 @@ end
 function np.Adopt(frame)
   local parts = np.Classify(frame)
   if not parts then
-    np.diag.rejected = np.diag.rejected + 1
+    if not np.sweeping then np.diag.rejected = np.diag.rejected + 1 end
     return nil
   end
+  -- A retry takes only the border signature: an older frame that grew a bar
+  -- and text later is more likely FrameXML, and adopting mutes its children.
+  if np.sweeping and parts.detector ~= "border-texture" then return nil end
   -- The stock plate stays until its replacement exists.
   local ok, overlay = pcall(np.Build, frame, parts)
   if not ok or not overlay then
@@ -1010,34 +1023,55 @@ function np.Adopt(frame)
   return overlay
 end
 
--- New WorldFrame children only, a few per tick. A shrinking count rescans.
+-- New WorldFrame children, a few per tick. A shrinking count rescans. Every
+-- SWEEP seconds the children not adopted are walked again: a plate rejected
+-- while still empty, or a child replaced at the same count, gets its overlay.
+-- Named frames and our own overlays are never plates and are not retried.
 function np.Scan()
   local world = Global("WorldFrame")
   local count = tonumber(Call(world, "GetNumChildren"))
   if not count then return end
   np.diag.worldChildren = count
   if count < np.scanned then np.scanned = 0 end
-  if count == np.scanned then return end
+  if count == np.scanned then
+    local now = GetTime()
+    if not np.firstDone or now < np.nextSweep then return end
+    np.nextSweep = now + np.SWEEP
+    np.scanned = 0
+  end
   local ok, kids = pcall(function() return { world:GetChildren() } end)
   if not ok or type(kids) ~= "table" then return end
   local last = math.min(count, np.scanned + np.CLASSIFY_PER_TICK)
   local i
   for i = np.scanned + 1, last do
     local child = kids[i]
-    if child and not np.registry[child] then
+    if child and not np.registry[child] and not np.final[child] then
+      local fresh = i > np.seen
+      np.sweeping = not fresh
       local overlay = np.Adopt(child)
+      np.sweeping = false
+      if not overlay and (np.lastReject == "own-overlay" or
+         np.lastReject == "named-frame" or
+         type(Call(child, "GetName")) == "string") then
+        np.final[child] = true
+      end
       local arrivals = np.diag.arrivals
-      if np.firstDone and table.getn(arrivals) < 8 then
+      if (fresh or overlay) and np.firstDone and table.getn(arrivals) < 8 then
         table.insert(arrivals, {
           name = Call(child, "GetName"),
           otype = Call(child, "GetObjectType"),
           adopted = overlay and true or false,
+          retried = not fresh or nil,
         })
       end
     end
   end
+  if last > np.seen then np.seen = last end
   np.scanned = last
-  if last == count then np.firstDone = true end
+  if last == count then
+    np.firstDone = true
+    if np.nextSweep == 0 then np.nextSweep = GetTime() + np.SWEEP end
+  end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1108,6 +1142,30 @@ function np.FromDatabase(name)
   end
   np.fromDb[name] = result
   return result or nil
+end
+
+-- The client tints the plate's fill texture by reaction, and on mobile the
+-- tint reads back through GetVertexColor even on our muted fill (MuMu
+-- 2026-12-09: friendly NPC 0,1,0, ally player 0,0,1). GetStatusBarColor does
+-- not exist (statusbar.getstatusbarcolor_missing). Grey (tapped) or anything
+-- else unmapped falls through to the name-based guesses.
+function np.BarTint(parts)
+  local fill = parts.healthbar and Call(parts.healthbar, "GetStatusBarTexture")
+  local r, g, b = Call(fill, "GetVertexColor")
+  if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then
+    return nil
+  end
+  return r, g, b
+end
+
+function np.BarKind(parts)
+  local r, g, b = np.BarTint(parts)
+  if not r then return nil end
+  if r > 0.8 and g < 0.3 and b < 0.3 then return "ENEMY" end
+  if r > 0.8 and g > 0.8 and b < 0.3 then return "NEUTRAL" end
+  if r < 0.3 and g > 0.8 and b < 0.3 then return "FRIENDLY_NPC" end
+  if r < 0.3 and g < 0.3 and b > 0.8 then return "FRIENDLY_UNIT" end
+  return nil
 end
 
 -- Health as (value, maximum) above zero; nil without data.
@@ -1186,7 +1244,8 @@ function np.Refresh(overlay, hasTarget, targetName)
   end
 
   local kind = overlay.isTarget and np.UnitKind("target") or nil
-  kind = kind or (name and (np.byName[name] or np.CachedFriend(name) or
+  kind = kind or np.BarKind(parts) or
+         (name and (np.byName[name] or np.CachedFriend(name) or
                             np.FromDatabase(name))) or "ENEMY"
   cache.kind = kind
   np.RefreshColors(overlay, kind, name)
@@ -1325,6 +1384,13 @@ end
 
 -- What /uui np reports on desktop, kept in UnrealUIDiagDB.mobileNameplates:
 -- discovery counts and the first visible plates as drawn.
+-- The native fill tint np.BarKind reads, for the diagnostics.
+function np.TintText(parts)
+  local r, g, b = np.BarTint(parts)
+  if not r then return "none" end
+  return string.format("%.2f,%.2f,%.2f", r, g, b)
+end
+
 function np.Diagnose()
   if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
   local diag = np.diag
@@ -1344,6 +1410,7 @@ function np.Diagnose()
         health = overlay.health:IsShown() and true or false,
         text = overlay.cache.text,
         alpha = overlay.cache.alpha,
+        tint = np.TintText(overlay.parts),
       })
     end
   end

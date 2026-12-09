@@ -599,7 +599,13 @@ local failures = { build = 0, refresh = 0 }
 local arrivals = {}
 local ARRIVAL_LIMIT = 12
 
+-- Reason of the last failed adoption (AdoptPlate). ScanWorldFrame retries a
+-- failure that may be transient; named frames and unrealUI's own overlays are
+-- final.
+local lastReject
+
 local function Reject(reason)
+  lastReject = reason
   rejectReasons[reason] = (rejectReasons[reason] or 0) + 1
   return nil
 end
@@ -632,6 +638,7 @@ end
 
 local function ClassifyPlate(frame)
   statClassified = statClassified + 1
+  lastReject = nil
 
   -- Checked before the structural signatures: adopting mutes every child, and
   -- muting GroupLootFrameN hides its roll buttons.
@@ -2113,6 +2120,7 @@ local function AdoptPlate(frame)
   if not ok or not overlay then
     failures.build = failures.build + 1
     failures.lastBuild = tostring(overlay)
+    lastReject = "build"
     U.Debug("nameplate build: " .. tostring(overlay))
     return nil
   end
@@ -2128,12 +2136,43 @@ local function AdoptPlate(frame)
   return overlay
 end
 
+-- A WorldFrame child seen after login that was not adopted (a plate whose
+-- parts were not readable yet, or whose overlay failed to build) used to be
+-- skipped for good: the scan cursor moves past it, so that creature kept the
+-- stock plate for the whole session. Retried a few times instead.
+-- Not for the login-time set (FrameXML, many regions) or named/own frames.
+local pending, pendingCount = {}, 0
+local RETRY_INTERVAL, RETRY_LIMIT = 0.5, 6
+local nextRetry = 0
+
+local function RetryPending()
+  local now = ApiNumber("GetTime") or 0
+  if now < nextRetry then return end
+  nextRetry = now + RETRY_INTERVAL
+
+  local child, tries
+  for child, tries in pairs(pending) do
+    local done = registry[child] ~= nil
+    if not done then
+      done = AdoptPlate(child) ~= nil or lastReject == "named-frame" or
+             lastReject == "own-overlay" or tries + 1 >= RETRY_LIMIT
+    end
+    if done then
+      pending[child] = nil
+      pendingCount = pendingCount - 1
+    else
+      pending[child] = tries + 1
+    end
+  end
+end
+
 local function ScanWorldFrame()
   local worldFrame = U.G("WorldFrame")
   if not worldFrame then return end
 
   local count = tonumber(Call(worldFrame, "GetNumChildren"))
   if not count then return end
+  if pendingCount > 0 then RetryPending() end
   stats.worldChildren = count
   if stats.minChildren < 0 or count < stats.minChildren then
     stats.minChildren = count
@@ -2162,6 +2201,11 @@ local function ScanWorldFrame()
     local child = kids[i]
     if child and not registry[child] then
       local overlay = AdoptPlate(child)
+      if not overlay and not firstScan and not pending[child] and
+         lastReject ~= "named-frame" and lastReject ~= "own-overlay" then
+        pending[child] = 0
+        pendingCount = pendingCount + 1
+      end
       if not firstScan and table.getn(arrivals) < ARRIVAL_LIMIT then
         local fontstrings = 0
         local text

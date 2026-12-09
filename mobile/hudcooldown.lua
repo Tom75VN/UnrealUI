@@ -46,10 +46,37 @@ cd.stance = {}
 local i
 for i = 1, cd.stanceCount do cd.stance[cd.stancePrefix .. i] = i end
 
+-- The stance menu button (petbar.lua's round toggle, user screenshot
+-- 2026-12-09: Stealth's cooldown missing on it): the form it shows, its round
+-- state (pet.stanceToggleState) and the art frame its icon is drawn on.
+function cd.ToggleName()
+  local pet = M.petBar
+  return pet and pet.stanceToggleName
+end
+
+-- Round state of a button: roundbuttons.lua's, or the stance toggle's.
+function cd.Icon(name)
+  local round = M.roundButtons
+  local st = round and round.state[name]
+  if st then return st end
+  local pet = M.petBar
+  if pet and name == cd.ToggleName() then
+    local tst = pet.stanceToggleState
+    if tst and tst.frame == Global(name) then return tst end
+  end
+  return nil
+end
+
 -- Start and duration of the button's action, or nil without a cooldown.
 function cd.Read(button, name)
   local ok, start, duration, enable
   local form = cd.stance[name]
+  if name == cd.ToggleName() then
+    local pet = M.petBar
+    local _, _, index = pet.StanceToggleIcon()
+    form = index
+    if not form then return nil end
+  end
   if form then
     if type(GetShapeshiftFormCooldown) ~= "function" then return nil end
     ok, start, duration, enable = pcall(GetShapeshiftFormCooldown, form)
@@ -69,13 +96,15 @@ end
 -- Two texture runs per strip, created on the first draw.
 function cd.Build(button, st, round)
   st.runs = {}
+  -- The toggle's icon is on its art frame, above the button's own regions.
+  local host = st.host or button
   local n
   for n = 1, round.strips do
     local pair = {}
     local k
     for k = 1, 2 do
       -- BORDER: above the icon strips (BACKGROUND), under the rim (ARTWORK).
-      local tex = button:CreateTexture(nil, "BORDER")
+      local tex = host:CreateTexture(nil, "BORDER")
       tex:SetTexture(cd.plain)
       tex:SetVertexColor(cd.color[1], cd.color[2], cd.color[3], cd.color[4])
       tex:Hide()
@@ -164,7 +193,7 @@ end
 
 -- Draws the wipe for `progress` (0 = all dark, 1 = clear).
 function cd.Draw(button, st, round, progress)
-  local roundSt = round.state[st.name]
+  local roundSt = cd.Icon(st.name)
   if not roundSt or not cd.Layout(button, st, round, roundSt) then return end
   if not st.runs then cd.Build(button, st, round) end
   -- Above the square icon (BORDER), under its ring (OVERLAY).
@@ -194,15 +223,39 @@ function cd.Draw(button, st, round, progress)
   end
 end
 
+-- The client's own cooldown frame ("<button>Cooldown", a Model) still draws a
+-- square dark wipe over the round icon on some devices (user screenshot
+-- 2026-12-09), on top of this file's radial wipe. It is kept hidden and
+-- transparent; the client re-Shows it on every cooldown update, so Show is
+-- hooked too. Only this file draws a cooldown on the round HUD buttons.
+cd.native = {}
+
+function cd.Suppress(name)
+  if cd.native[name] then return end
+  local frame = Global(name .. "Cooldown")
+  if not frame then return end
+  cd.native[name] = true
+  local function hide()
+    Call(frame, "SetAlpha", 0)
+    Call(frame, "Hide")
+  end
+  hide()
+  if type(hooksecurefunc) == "function" then
+    pcall(hooksecurefunc, frame, "Show", hide)
+  end
+end
+
 function cd.ScanOne(round, name)
   local button = Global(name)
   local st = cd.state[name]
+  cd.Suppress(name)
   local _, visible = Call(button, "IsVisible")
   local start, duration
-  if visible and round.state[name] then start, duration = cd.Read(button, name) end
+  local icon = cd.Icon(name)
+  if visible and icon then start, duration = cd.Read(button, name) end
   if start then
     if not st then
-      st = { name = name }
+      st = { name = name, host = icon.art }
       cd.state[name] = st
     end
     st.button, st.start, st.duration = button, start, duration
@@ -219,6 +272,8 @@ function cd.Scan(round)
   local name
   for name in pairs(round.index) do cd.ScanOne(round, name) end
   for name in pairs(cd.stance) do cd.ScanOne(round, name) end
+  name = cd.ToggleName()
+  if name and Global(name) then cd.ScanOne(round, name) end
 end
 
 function cd.Tick(round)

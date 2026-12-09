@@ -142,12 +142,50 @@ function arc.Replaced()
   return M.gamepadBar and M.gamepadBar.active and true or false
 end
 
+-- "Collapse spell buttons" (user request 2026-12-09), as the client's pet and
+-- stance toggles: on, a HUD button (hudcollapse.lua) sends every spell button
+-- (fan, slots 9-10, extra buttons, bars) off screen and back. Target and jump
+-- stay. Edit Mode always shows them.
+function arc.Collapsible()
+  local config = arc.Config()
+  return config and config.collapse == true or false
+end
+
+function arc.Collapsed()
+  local config = arc.Config()
+  if not config or config.collapse ~= true or config.collapsed ~= true then return false end
+  local U = UnrealUI
+  return not (U and U.IsUnlocked and U.IsUnlocked())
+end
+
+function arc.SetCollapsible(on)
+  local config = arc.Config()
+  if not config then return end
+  config.collapse = on and true or false
+  if not on then config.collapsed = false end
+  arc.Apply()
+end
+
+-- The HUD button: at once, in combat too (arc.MovesInCombat).
+function arc.SetCollapsed(on)
+  local config = arc.Config()
+  if not config or config.collapse ~= true then return end
+  config.collapsed = on and true or false
+  arc.Apply()
+end
+
+-- The client's buttons are left alone in combat, except with the pad bar
+-- (gamepadbar.lua movesHud) or the collapse button, which must work mid-fight.
+function arc.MovesInCombat()
+  return (M.gamepadBar and M.gamepadBar.movesHud) or arc.Collapsible()
+end
+
 -- Scale so the button is `size` UIParent units wide (nil keeps its scale),
 -- then centre it at (x, y) UIParent units from the screen's bottom-right
--- corner, or from the centre of `anchor`.
-local function Place(button, size, x, y, uiEff, keepPoint, anchor)
+-- corner, or from the centre of `anchor`. `spell`: collapsed with the others.
+local function Place(button, size, x, y, uiEff, keepPoint, anchor, spell)
   -- Moved, not hidden: the client's ActionButtonDown / Up still reach them.
-  if arc.Replaced() then x = x + arc.away end
+  if arc.Replaced() or (spell and arc.Collapsed()) then x = x + arc.away end
   local width = Num(button, "GetWidth")
   local scale = Num(button, "GetScale")
   local eff = Num(button, "GetEffectiveScale")
@@ -445,6 +483,15 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
   })
   pages.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop - 48)
   table.insert(widgets, pages)
+  local collapse = U.CreateCheckbox(frame, {
+    name = prefix .. "Collapse",
+    text = M.L("HUD_COLLAPSE"),
+    hint = M.L("HUD_COLLAPSE_HINT"), card = true,
+    value = arc.Collapsible(),
+    onChange = function(value) arc.SetCollapsible(value) end,
+  })
+  collapse.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop - 72)
+  table.insert(widgets, collapse)
   -- Last: the editor adds Size / Scale and Reset position under it.
   local heading = U.CreateSettingsLabel(frame, {})
   if heading then
@@ -465,6 +512,7 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
     pages.SetEnabled(arc.Free())
     bar.SetValue(arc.Bar())
     bar.SetEnabled(arc.Free())
+    collapse.SetValue(arc.Collapsible())
     -- The slot the panel is open for.
     if slotPanel and type(id) == "string" then
       arc.panelSlot = tonumber(string.sub(id, string.len(arc.slotId) + 1))
@@ -526,7 +574,15 @@ end
 function arc.PlaceOn(button, size, anchor, x, y)
   local uiEff = Num(UIParent, "GetEffectiveScale")
   if button and anchor and uiEff then
-    Place(button, size, x or 0, y or 0, uiEff, false, anchor)
+    Place(button, size, x or 0, y or 0, uiEff, false, anchor, true)
+  end
+end
+
+-- As PlaceOn, never collapsed (hudcollapse.lua's own button).
+function arc.PlaceFixed(button, size, anchor)
+  local uiEff = Num(UIParent, "GetEffectiveScale")
+  if button and anchor and uiEff then
+    Place(button, size, 0, 0, uiEff, false, anchor)
   end
 end
 
@@ -550,15 +606,15 @@ local function PlaceInGroup(button, i, uiEff)
   local slot = arc.slots[i]
   if slot and arc.Free() then
     arc.Layer(slot, button)
-    Place(button, arc.Size(i) * (arc.slotFactor[i] or 1), 0, 0, uiEff, false, slot)
+    Place(button, arc.Size(i) * (arc.slotFactor[i] or 1), 0, 0, uiEff, false, slot, true)
     return
   end
   local anchor = arc.group
   if anchor then
     local f = arc.groupFactor
-    Place(button, arc.Size(i) * f, off[1] * f, off[2] * f, uiEff, false, anchor)
+    Place(button, arc.Size(i) * f, off[1] * f, off[2] * f, uiEff, false, anchor, true)
   else
-    Place(button, arc.Size(i), arc.bigX + off[1], arc.bigY + off[2], uiEff)
+    Place(button, arc.Size(i), arc.bigX + off[1], arc.bigY + off[2], uiEff, false, nil, true)
   end
 end
 
@@ -613,9 +669,9 @@ function arc.Art(big)
     if curLevel ~= level then Call(art, "SetFrameLevel", level) end
   end
 
-  -- The crescent is the fan's: free mode leaves it out.
+  -- The crescent is the fan's: free mode and collapse leave it out.
   local _, visible = Call(big, "IsVisible")
-  if visible and not arc.Replaced() and not arc.Free() then
+  if visible and not arc.Replaced() and not arc.Free() and not arc.Collapsed() then
     if not art:IsShown() then art:Show() end
   elseif art:IsShown() then
     art:Hide()
@@ -808,7 +864,7 @@ local function ApplyAll()
       PlaceInGroup(button, i, uiEff)
     end
   end
-  if Locked() and not (M.gamepadBar and M.gamepadBar.movesHud) then
+  if Locked() and not arc.MovesInCombat() then
     arc.Art(big)
     return
   end
@@ -859,7 +915,7 @@ end
 local function OnMoved(name, i)
   if arc.busy then return end
   arc.Request()
-  if Locked() and not (M.gamepadBar and M.gamepadBar.movesHud) then return end
+  if Locked() and not arc.MovesInCombat() then return end
   local button, uiEff = Global(name), Num(UIParent, "GetEffectiveScale")
   if not button or not uiEff or not Global("ActionButton1") then return end
   arc.busy = true
@@ -941,6 +997,8 @@ function arc.EditMouse()
   local editing = U and U.IsUnlocked and U.IsUnlocked() and true or false
   if editing == arc.editing or Locked() then return end
   arc.editing = editing
+  -- Collapsed spell buttons come back in Edit Mode (arc.Collapsed).
+  if arc.Collapsible() then arc.Request() end
   local name
   for name in pairs(arc.native) do
     Call(Global(name), "EnableMouse", not editing)
@@ -998,4 +1056,88 @@ arc.Settle()
 if Global("ActionButton1") then
   arc.Hook()
   arc.Apply()
+end
+
+-- "/uui spellfx" (core/commands.lua): a preview of the autocast sparkle
+-- animation on the spell buttons, to judge how it looks. Nothing is drawn until
+-- it runs, nothing is saved, a reload ends it. The sparkles are the client's
+-- autocast particle model on a Model of our own over each shown button
+-- (knowledge rendering.model_m2_spell_fx_in_ui: it ignores SetAlpha, Hide
+-- works, it draws below the 2D art, its sparkles sit on a square about as wide
+-- as the frame). The frame is as wide as the button, so they land on the rim
+-- of the round icon.
+do
+  local sparkle = { models = {}, on = false, period = 0.5, elapsed = 0 }
+  sparkle.path = "Interface\\Buttons\\UI-AutoCastButton.mdx"
+  arc.sparkle = sparkle
+
+  -- Builds a button's model on first use and keeps its width as the button's.
+  local function Model(i, button)
+    local entry = sparkle.models[i]
+    if not entry then
+      local ok, model = pcall(CreateFrame, "Model", nil, button)
+      if not ok or not model then return nil end
+      entry = { model = model }
+      sparkle.models[i] = entry
+      pcall(model.SetModel, model, sparkle.path)
+    end
+    local _, width = Call(button, "GetWidth")
+    width = tonumber(width)
+    if width and width > 0 and width ~= entry.width then
+      entry.width = width
+      Call(entry.model, "SetWidth", width)
+      Call(entry.model, "SetHeight", width)
+      Call(entry.model, "ClearAllPoints")
+      Call(entry.model, "SetPoint", "CENTER", button, "CENTER", 0, 0)
+    end
+    return entry.model
+  end
+
+  -- On every shown spell button while on, hidden everywhere else; returns how
+  -- many buttons have them.
+  function sparkle.Refresh()
+    local count, i = 0, nil
+    for i = 1, arc.last do
+      local button = Global("ActionButton" .. i)
+      local entry = sparkle.models[i]
+      local _, shown = Call(button, "IsShown")
+      if sparkle.on and shown then
+        local model = Model(i, button)
+        if model then
+          Call(model, "Show")
+          count = count + 1
+        end
+      elseif entry then
+        Call(entry.model, "Hide")
+      end
+    end
+    return count
+  end
+
+  local watch = CreateFrame("Frame")
+  local last
+  local function Tick()
+    local now = GetTime()
+    if last then sparkle.elapsed = sparkle.elapsed + (now - last) end
+    last = now
+    if sparkle.elapsed < sparkle.period then return end
+    sparkle.elapsed = 0
+    sparkle.Refresh()
+  end
+
+  -- The same word again ends it. Buttons the client shows later (page 2-4
+  -- held, pages 5-6) get the sparkles within half a second.
+  function sparkle.Toggle()
+    sparkle.on = not sparkle.on
+    last, sparkle.elapsed = nil, 0
+    if sparkle.on then
+      watch:SetScript("OnUpdate", Tick)
+      local count = sparkle.Refresh()
+      M.Print("spell sparkle preview on (" .. count .. " button(s)); /uui spellfx ends it")
+    else
+      watch:SetScript("OnUpdate", nil)
+      sparkle.Refresh()
+      M.Print("spell sparkle preview off")
+    end
+  end
 end

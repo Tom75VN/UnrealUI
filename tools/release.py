@@ -22,6 +22,8 @@ INIT = ROOT / "core" / "init.lua"
 README = ROOT / "README.md"
 UNRELEASED = "Unreleased"
 CATEGORIES = ("Added", "Changed", "Fixed", "Removed", "Security")
+# Optional "#### " groups inside a category, in this order, after shared items.
+PLATFORMS = ("Desktop", "Mobile")
 MAX_ITEM_LENGTH = 160
 
 VERSION_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$")
@@ -45,12 +47,24 @@ def _validate_body(body, label, line, allow_empty):
     errors = []
     category = None
     categories = set()
+    platform = None
     item_count = 0
     for offset, value in enumerate(body, 1):
         number = line + offset
         if not value.strip():
             continue
-        if value.startswith("### "):
+        if value.startswith("#### "):
+            name = value[5:]
+            if category is None:
+                errors.append("line %d: platform group needs a category" % number)
+            if name not in PLATFORMS:
+                errors.append("line %d: unknown platform %r" % (number, name))
+            else:
+                if platform is not None and PLATFORMS.index(name) <= PLATFORMS.index(platform):
+                    errors.append("line %d: platform %r repeated or out of order" % (number, name))
+                platform = name
+        elif value.startswith("### "):
+            platform = None
             category = value[4:]
             if category not in CATEGORIES:
                 errors.append("line %d: unknown category %r" % (number, category))

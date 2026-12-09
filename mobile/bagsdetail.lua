@@ -13,6 +13,9 @@
 -- A carried item gets an "Add to action bar" row: the bag fades out and the
 -- player taps the HUD slot it goes to (barpicker.lua).
 --
+-- A carried piece of gear that takes an enchant, for a player with Enchanting,
+-- gets an "Enchant" row after "Add to action bar".
+--
 -- A carried item's last row is "Drop": it asks, then destroys the item (the
 -- whole stack).
 --
@@ -565,6 +568,9 @@ function dt.Build()
   -- Carried items only: one full-width row.
   dt.toBar = bw.Button(panel, dt.width - dt.pad * 2, dt.buttonHeight,
                        M.L("BAGS_DETAIL_ADD_TO_BAR"), "ActionBar", dt.AddToBar)
+  -- Gear a player with Enchanting can enchant: one full-width row.
+  dt.enchant = bw.Button(panel, dt.width - dt.pad * 2, dt.buttonHeight,
+                         M.L("MOBILE_CHARACTER_ENCHANT"), "Star", dt.Enchant)
   dt.drop = bw.Button(panel, dt.width - dt.pad * 2, dt.buttonHeight,
                       M.L("BAGS_DETAIL_DROP"), "Trash", dt.Drop)
 end
@@ -594,7 +600,7 @@ function dt.Layout(lines)
   local vendorRow = dt.Vendor(dt.entry)
   local lineCount = vendorRow and 1 or
                     2 + (dt.poisonRow and 1 or 0) + (dt.barRow and 2 or 0) +
-                    (dt.stackSize and 1 or 0)
+                    (dt.enchantRow and 1 or 0) + (dt.stackSize and 1 or 0)
   local buttons = lineCount * dt.buttonHeight + (lineCount - 1) * 12
   local room = bw.height - 112 - y - (44 + buttons + pad + 24)
   local maxRows = math.max(3, math.floor(room / dt.lineHeight))
@@ -687,11 +693,20 @@ function dt.Layout(lines)
     Put(dt.favorite, 1, first + 1)
   end
   local barRow = not vendorRow and dt.barRow
+  local line = first + 2
   if barRow then
     dt.toBar:Show()
-    Put(dt.toBar, 0, first + 2)
+    Put(dt.toBar, 0, line)
+    line = line + 1
   else
     dt.toBar:Hide()
+  end
+  if barRow and dt.enchantRow then
+    dt.enchant:Show()
+    Put(dt.enchant, 0, line)
+    line = line + 1
+  else
+    dt.enchant:Hide()
   end
   local splitting = not vendorRow and dt.stackSize
   local parts = { dt.minus, dt.box, dt.plus, dt.split }
@@ -699,14 +714,14 @@ function dt.Layout(lines)
     if splitting then parts[i]:Show() else parts[i]:Hide() end
   end
   if splitting then
-    local line = first + 2 + (barRow and 1 or 0)
     Put(dt.minus, 0, line)
     Put(dt.split, 1, line)
+    line = line + 1
   end
   -- Last, away from the buttons tapped often. Same items as Add to bar.
   if barRow then
     dt.drop:Show()
-    Put(dt.drop, 0, first + 3 + (splitting and 1 or 0))
+    Put(dt.drop, 0, line)
   else
     dt.drop:Hide()
   end
@@ -749,7 +764,10 @@ function dt.Refresh()
   local poison = dt.Poison(e)
   local mainHand = poison and dt.Armed(16)
   local offHand = poison and dt.Armed(17)
-  local state = tostring(held) .. tostring(favorite) .. tostring(vendor) .. tostring(equip)
+  -- Gear to enchant: Enchanting learned and a slot an enchant fits.
+  local CI = M.characterItems
+  local enchant = dt.Barable(e) and link and CI and CI.PartFor(link) and CI.EnchantEntry() and true or false
+  local state = tostring(enchant) .. tostring(held) .. tostring(favorite) .. tostring(vendor) .. tostring(equip)
                 .. tostring(transfer) .. tostring(mails) .. tostring(trades)
                 .. tostring(poison) .. tostring(mainHand) .. tostring(offHand)
   if dt.shownTexture and dt.state == state then return end
@@ -775,6 +793,8 @@ function dt.Refresh()
   dt.mainHand.SetOn(mainHand)
   dt.offHand.SetOn(offHand)
   dt.barRow = dt.Barable(e)
+  dt.enchantRow = enchant
+  dt.enchant.SetOn(true)
   dt.stackSize = dt.Stacked(e)
   if dt.stackSize then dt.PaintSplit() end
   local lines = dt.Lines()
@@ -878,6 +898,11 @@ function dt.Use()
     M.tradeWindow.Offer(e)
     return
   end
+  -- A one-handed weapon fits both hands: ask which one (hands.lua).
+  if not M.MerchantOpen() and M.hands and M.hands.Offer(e.bag, e.slot, link) then
+    dt.Close()
+    return
+  end
   local function Run()
     -- The slot may have changed while the question was open.
     if M.ContainerSlotLink(e.bag, e.slot) == link then
@@ -960,6 +985,17 @@ function dt.PlaceOnBar(bag, slot, link, action)
   local ok, has = M.CallGlobal("HasAction", action)
   if ok and has then dt.Notice("BAGS_DETAIL_ADDED_TO_BAR", 1, 0.82, 0) end
   bw.Refresh()
+end
+
+-- Opens the Enchanting window on this item (characteritem.lua CI.EnchantItem),
+-- which lists its slot's enchants and puts each one created on it.
+function dt.Enchant()
+  local e, link, CI = dt.entry, dt.Link(), M.characterItems
+  if not (CI and link and dt.Barable(e) and M.ContainerSlotLink(e.bag, e.slot) == link) then return end
+  if M.CursorHasItem() or bw.moving or bw.dragged or bw.Targeting() then return end
+  local target = { kind = "bag", bag = e.bag, slot = e.slot, link = link }
+  dt.Close()
+  CI.EnchantItem(target, link)
 end
 
 -- Asks first, then lifts the item and destroys it (bags.lua's grey sweep does

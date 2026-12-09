@@ -183,6 +183,7 @@ local function Finger(now)
       if dx * dx + dy * dy >= cam.dragStart * cam.dragStart then
         dragging = true
         muting = true
+        cam.dragAt = now
       end
     end
   elseif dragging and now - cursorAt >= cam.touchGap then
@@ -337,11 +338,33 @@ local function AutoRunning()
   return ok and on ~= nil and on ~= false and on ~= 0
 end
 
+-- cam.steerFailed: the stick missed a drag this auto-run (cam.StickMissed);
+-- the right side is left to the camera until auto-run ends.
 local function SteerWanted()
   if type(UnrealUIDiagDB) == "table" and UnrealUIDiagDB.autoRunStickOff then
     return false
   end
-  return AutoRunning()
+  if not AutoRunning() then
+    cam.steerFailed = false
+    return false
+  end
+  return not cam.steerFailed
+end
+
+-- Player report on 0.15.1 (not reproduced on MuMu): during auto-run the
+-- right side neither turned the camera nor steered. The cursor moving in a
+-- drag that began over the steering area while the stick reports no move
+-- means the stick is not getting the touch (with the touch, the cursor
+-- stays frozen). cam.missGap: how long such a drag may last.
+cam.missGap = 0.3
+
+function cam.StickMissed(now)
+  if not dragging or not downX or not cam.dragAt then return false end
+  if now - cam.dragAt < cam.missGap then return false end
+  if cam.lastMove and cam.lastMove >= cam.dragAt then return false end
+  local _, width = Call(UIParent, "GetWidth")
+  width = tonumber(width)
+  return width ~= nil and width > 0 and downX >= width * cam.steerArea[1]
 end
 
 -- Trace for /dump UnrealUIDiagDB.autoRunStick: the client showing the stick
@@ -465,8 +488,14 @@ end
 -- native stick does. The finger is the centre plus magnitude x half-width
 -- along the angle (compass bearing: 0 = up, clockwise).
 function cam.Catch(native, angle, magnitude)
+  -- A failed catch must not stay pending: every later move would be kept
+  -- from the client's handler and the stick would never turn anything.
+  cam.catching = false
   local home, parent = cam.home, Parent(native)
-  if not parent or not home or not home.w or not home.h then return end
+  if not parent or not home or not home.w or not home.h then
+    cam.Trace("catch skipped", { reason = "size" })
+    return
+  end
   local okL, left = pcall(native.GetLeft, native)
   local okB, bottom = pcall(native.GetBottom, native)
   local okPL, pl = pcall(parent.GetLeft, parent)
@@ -474,7 +503,10 @@ function cam.Catch(native, angle, magnitude)
   local _, w = Call(native, "GetWidth")
   local _, h = Call(native, "GetHeight")
   left, bottom, w, h = tonumber(left), tonumber(bottom), tonumber(w), tonumber(h)
-  if not okL or not okB or not left or not bottom or not w or not h then return end
+  if not okL or not okB or not left or not bottom or not w or not h then
+    cam.Trace("catch skipped", { reason = "rect" })
+    return
+  end
   pl = okPL and tonumber(pl) or 0
   pb = okPB and tonumber(pb) or 0
   local r = (tonumber(magnitude) or 0) * w / 2
@@ -571,6 +603,11 @@ function cam.Suppress()
           mag = tonumber(magnitude) and math.floor(magnitude * 100) / 100 or nil })
       end
     end)
+  end
+
+  if cam.steering and not cam.steerFailed and cam.StickMissed(Now()) then
+    cam.steerFailed = true
+    cam.Trace("stick missed", { downX = math.floor(downX) })
   end
 
   if SteerWanted() then

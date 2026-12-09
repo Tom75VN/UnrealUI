@@ -3,8 +3,8 @@
 -- Mobile client: UnrealUI art for the action bar page buttons beside the
 -- movement stick.
 --
--- They are the client's ActionBarPageButton2-4 (Frame, parent
--- ActionBarHoldFrame, 57 units) with two textures: <name>Border
+-- They are the client's ActionBarPageButton2-6 (5-6 only when turned on;
+-- Frame, parent ActionBarHoldFrame, 57 units) with two textures: <name>Border
 -- (UI-Quickslot) and <name>Highlight (CheckButtonHilight, hidden while the
 -- page is not selected) (unrealUI diag frame scan read through adb).
 -- Both are made transparent, never hidden, so the client's Show / Hide of
@@ -21,18 +21,34 @@ local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\"
 pages.idlePath = TEXTURES .. "page-button"
 pages.selectedPath = TEXTURES .. "page-button-selected"
 pages.artScale = 128 / 126   -- tools/make_mobile_page_buttons.py margin
+-- 1-3: the client's pages 2-4; 4: own page 1 (tap mode, pages.FirstButton);
+-- 5-6: the client's pages 5 and 6, each shown only when turned on in the
+-- stick's Edit Mode panel (user request 2026-12-09). The client builds them
+-- hidden with the same hold scripts as 2-4 (ActionBarPageButton_OnTouch;
+-- unrealUI probe on the emulator 2026-12-09), so hold and tap mode work the
+-- same. Pages 5-6 hold slots 41-60 (hudextra.lua PageSlot).
 pages.names = {
   "ActionBarPageButton2", "ActionBarPageButton3", "ActionBarPageButton4",
+  "UnrealUIMobilePageOne", "ActionBarPageButton5", "ActionBarPageButton6",
 }
+pages.extra = { 5, 6 }
 pages.period = 0.25
 pages.state = {}
 
 -- Arc around the movement stick (user layout 2026-12-01): same distance for
 -- every button, page 2 level with the stick's centre (shortest slide), 3 and
 -- 4 going up, page 1 below at the same step. 24 degrees (user request
--- 2026-12-04; was 35) also keeps page 1 above the stick art's bottom. Angles in degrees, 0 = right, counter-clockwise. Sizes and gap
--- are shares of the stick's width, so they follow its size.
-pages.angles = { 0, 24, 48 }
+-- 2026-12-04; was 35) also keeps page 1 above the stick art's bottom. Pages
+-- 5 and 6 carry on upwards at the same step. Angles in degrees, 0 = right,
+-- counter-clockwise. Sizes and gap are shares of the stick's width, so they
+-- follow its size.
+pages.angles = { 0, 24, 48, -24, 72, 96 }
+-- Without page 1 (hold mode) pages 2-6 slide down one step into its slot
+-- (user request 2026-12-09): the arc stays low, clear of the chat.
+pages.step = 24
+-- Whole-arc turn in degrees from the stick's Edit Mode panel (user request
+-- 2026-12-09), positive turns it up.
+pages.turnMin, pages.turnMax = -60, 60
 pages.sizeShare = 0.32      -- button width (user request 2026-12-01; was 0.40)
 pages.gapShare = 0.15       -- stick rim to button rim
 
@@ -69,12 +85,126 @@ function pages.Select(page)
   ChangeActionBarPage()
 end
 
-function pages.SetTapMode(enabled)
+function pages.Config()
   if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
   if type(UnrealUIMobileDB.spellPages) ~= "table" then UnrealUIMobileDB.spellPages = {} end
-  UnrealUIMobileDB.spellPages.tap = enabled and true or false
+  return UnrealUIMobileDB.spellPages
+end
+
+function pages.SetTapMode(enabled)
+  pages.Config().tap = enabled and true or false
   pages.Select(1)
   pages.settleUntil = GetTime() + pages.settle
+  -- Page 1 comes or goes: the arc moves (pages.Angle).
+  local arc = M.hudArc
+  if arc and arc.StickOutline then arc.StickOutline() end
+end
+
+-- Page 5 / 6 beside the stick: off unless turned on.
+function pages.ExtraOn(page)
+  return type(UnrealUIMobileDB) == "table"
+    and type(UnrealUIMobileDB.spellPages) == "table"
+    and UnrealUIMobileDB.spellPages["show" .. page] == true
+end
+
+function pages.SetExtra(page, on)
+  pages.Config()["show" .. page] = on and true or false
+  -- A page shown when its button goes is let go of.
+  if not on and (tonumber(CURRENT_ACTIONBAR_PAGE) or 1) == page then pages.Select(1) end
+  pages.settleUntil = GetTime() + pages.settle
+  local arc = M.hudArc
+  if arc and arc.StickOutline then arc.StickOutline() end
+end
+
+-- Whether arc button `n` (pages.names) is in use: the client's 2-4 always,
+-- own page 1 in tap mode once made, pages 5-6 while turned on.
+function pages.InArc(n)
+  if n <= 3 then return true end
+  if n == 4 then return pages.first ~= nil and pages.TapMode() end
+  return pages.ExtraOn(n) or false   -- names 5 and 6 are pages 5 and 6
+end
+
+function pages.Turn()
+  local turn = type(UnrealUIMobileDB) == "table"
+    and type(UnrealUIMobileDB.spellPages) == "table"
+    and tonumber(UnrealUIMobileDB.spellPages.angle) or 0
+  if turn < pages.turnMin then turn = pages.turnMin end
+  if turn > pages.turnMax then turn = pages.turnMax end
+  return turn
+end
+
+-- `preview` while the slider moves: only the buttons follow (pages.previewTurn);
+-- the saved turn, and with it the stick's Edit Mode anchor (pages.Reach),
+-- change on release (user request 2026-12-09). Stores the turn that keeps
+-- every button on screen (pages.FitTurn) and returns it, so the slider can
+-- snap to it.
+function pages.SetTurn(turn, preview)
+  turn = pages.FitTurn(tonumber(turn) or 0)
+  pages.settleUntil = GetTime() + pages.settle
+  if preview then
+    pages.previewTurn = turn
+    return turn
+  end
+  pages.previewTurn = nil
+  pages.Config().angle = turn ~= 0 and turn or nil
+  pages.turnNow = turn
+  local arc = M.hudArc
+  if arc and arc.StickOutline then arc.StickOutline() end
+  return turn
+end
+
+-- Angle of arc button `n` before the turn: one step lower for 2-6 while
+-- page 1 is not shown.
+function pages.BaseAngle(n)
+  local angle = pages.angles[n]
+  if n ~= 4 and not pages.InArc(4) then angle = angle - pages.step end
+  return angle
+end
+
+-- Whether every button in use stays inside UIParent at `turn` (UIParent
+-- units, origin bottom left, like stick.Geometry).
+function pages.Fits(turn, sx, sy, radius, size, w, h)
+  local half, n = size / 2, nil
+  for n = 1, table.getn(pages.angles) do
+    if pages.InArc(n) then
+      local rad = math.rad(pages.BaseAngle(n) + turn)
+      local x = sx + radius * math.cos(rad)
+      local y = sy + radius * math.sin(rad)
+      if x - half < 0 or x + half > w or y - half < 0 or y + half > h then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+-- The player's turn, eased back towards 0 one degree at a time until every
+-- button is on screen (user request 2026-12-09). Unchanged before the stick
+-- exists; 0 when even that does not fit (the default layout stays as it was).
+function pages.FitTurn(want)
+  want = math.floor((want or pages.Turn()) + 0.5)
+  local stick = M.moveStick
+  if not stick or not stick.Geometry then return want end
+  local sx, sy, sw, outer = stick.Geometry()
+  local _, w = Call(UIParent, "GetWidth")
+  local _, h = Call(UIParent, "GetHeight")
+  w, h = tonumber(w), tonumber(h)
+  if not sx or not sw or sw <= 0 or not w or not h then return want end
+  local size = sw * pages.sizeShare
+  local radius = outer / 2 + sw * pages.gapShare + size / 2
+  local turn, dir = want, want > 0 and -1 or 1
+  while turn ~= 0 and not pages.Fits(turn, sx, sy, radius, size, w, h) do
+    turn = turn + dir
+  end
+  return turn
+end
+
+-- Angle of arc button `n`: its base angle turned by the fitted saved setting
+-- (pages.turnNow, refreshed by the driver before each placement). `live`
+-- (placement only) takes the slider's turn while it moves.
+function pages.Angle(n, live)
+  local turn = live and pages.previewTurn or pages.turnNow or pages.FitTurn()
+  return pages.BaseAngle(n) + turn
 end
 
 -- The client pages on touch natively: Lua scripts set on the page buttons
@@ -134,8 +264,6 @@ function pages.FirstButton()
   label:SetTextColor(1, 1, 1)   -- white like the client's page numbers
   button:SetScript("OnClick", function() pages.Select(1) end)
   pages.first = button
-  pages.names[4] = "UnrealUIMobilePageOne"
-  pages.angles[4] = -24
 end
 
 -- `reassert` also redoes what the client could undo: native alpha and size.
@@ -153,6 +281,7 @@ function pages.Style(name, reassert)
     local _, _, number = string.find(name, "ActionBarPageButton(%d+)")
     local page = tonumber(number)
     st.page = page or 1
+    st.own = not page   -- own page 1: no client highlight to read
     if page then
       st.cover = pages.BindTap(button, page)
       pages.coversOn = nil
@@ -169,6 +298,16 @@ function pages.Style(name, reassert)
     Call(button, "SetBackdrop", nil)
     Call(Global(name .. "Border"), "SetAlpha", 0)
     Call(highlight, "SetAlpha", 0)
+    -- The client lays out pages 2-4 only (HUD_SetPageButtonSize gives their
+    -- number its font): 5-6 kept the default yellow. Same font and white.
+    if st.page >= 5 then
+      local text = Global(name .. "Text")
+      local _, font = Call(Global("ActionBarPageButton2Text"), "GetFontObject")
+      font = font or Global("MobileFontTab")
+      -- Exact arguments: trailing nils blank the text on this client.
+      if text and font then pcall(text.SetFontObject, text, font) end
+      if text then pcall(text.SetTextColor, text, 1, 1, 1) end
+    end
     local ok, size = Call(button, "GetWidth")
     size = ok and tonumber(size) or nil
     if size and size > 0 and size ~= st.size then
@@ -179,7 +318,7 @@ function pages.Style(name, reassert)
   end
 
   local _, shown
-  if pages.TapMode() then
+  if pages.TapMode() or st.own then
     shown = (tonumber(CURRENT_ACTIONBAR_PAGE) or 1) == st.page
   else
     _, shown = Call(highlight, "IsShown")
@@ -196,7 +335,7 @@ function pages.Off()
   return arc and arc.PagesOff and arc.PagesOff() and true or false
 end
 
--- Scales button `n` (1-3 = pages 2-4) to its size and centres it on the arc,
+-- Scales button `n` (pages.names) to its size and centres it on the arc,
 -- in UIParent units converted to its own (SetPoint offsets are in the
 -- anchored frame's units). Skipped until the stick exists, and in combat.
 function pages.Place(n)
@@ -221,7 +360,7 @@ function pages.Place(n)
   end
 
   local radius = outer / 2 + sw * pages.gapShare + size / 2
-  local rad = math.rad(pages.angles[n])
+  local rad = math.rad(pages.Angle(n, true))
   local r = eff / uiEff
   local ox = (sx + radius * math.cos(rad)) / r
   local oy = (sy + radius * math.sin(rad)) / r
@@ -244,12 +383,14 @@ function pages.Reach(sw, outer)
   local right, bottom, top
   local n
   for n = 1, table.getn(pages.angles) do
-    local rad = math.rad(pages.angles[n])
-    local x = radius * math.cos(rad) + size / 2
-    local y = radius * math.sin(rad)
-    if not right or x > right then right = x end
-    if not bottom or y - size / 2 < bottom then bottom = y - size / 2 end
-    if not top or y + size / 2 > top then top = y + size / 2 end
+    if pages.InArc(n) then
+      local rad = math.rad(pages.Angle(n))
+      local x = radius * math.cos(rad) + size / 2
+      local y = radius * math.sin(rad)
+      if not right or x > right then right = x end
+      if not bottom or y - size / 2 < bottom then bottom = y - size / 2 end
+      if not top or y + size / 2 > top then top = y + size / 2 end
+    end
   end
   return right, bottom, top
 end
@@ -298,15 +439,30 @@ driver:SetScript("OnUpdate", function()
   pages.EditMouse()
   local place = reassert or pages.editing or now < pages.settleUntil
   pages.FirstButton()
+  -- Own buttons show with the client's page buttons (Page 2 visible).
+  local _, visible = Call(Global("ActionBarPageButton2"), "IsVisible")
+  local open = visible and visible ~= 0
+    and not (M.gamepadBar and M.gamepadBar.active) and not pages.Off()
   if pages.first then
-    local _, visible = Call(Global("ActionBarPageButton2"), "IsVisible")
-    if pages.TapMode() and visible and visible ~= 0
-      and not (M.gamepadBar and M.gamepadBar.active) and not pages.Off() then
-      pages.first:Show()
-    else
-      pages.first:Hide()
+    if open and pages.TapMode() then pages.first:Show() else pages.first:Hide() end
+  end
+  -- The client's pages 5-6 follow their switches (shown inside the hidden
+  -- ActionBarHoldFrame they stay invisible with it).
+  local e
+  for e = 1, table.getn(pages.extra) do
+    local page = pages.extra[e]
+    local button = Global("ActionBarPageButton" .. page)
+    local want = pages.ExtraOn(page) and not (M.gamepadBar and M.gamepadBar.active)
+      and not pages.Off()
+    local _, shown = Call(button, "IsShown")
+    shown = shown and shown ~= 0
+    if want and not shown then
+      Call(button, "Show")
+    elseif not want and shown then
+      Call(button, "Hide")
     end
   end
+  if place then pages.turnNow = pages.FitTurn() end
   local n
   for n = 1, table.getn(pages.names) do
     pages.Style(pages.names[n], reassert)

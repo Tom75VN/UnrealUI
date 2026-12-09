@@ -1065,6 +1065,16 @@ function qa.MenuAnchor(x, y, r)
   return anchor
 end
 
+-- A width `w` (the button's units) the player can see and tap: 3% to 40% of
+-- the screen height, the bounds qa.MenuLost uses. False while UIParent has no
+-- size yet.
+function qa.MenuWidthOk(button, w)
+  local sh = (tonumber(UIParent:GetTop()) or 0) * Scale(UIParent)
+  if sh <= 0 then return false end
+  local px = (tonumber(w) or 0) * Scale(button)
+  return px >= sh * 0.03 and px <= sh * 0.4
+end
+
 function qa.PlaceMenu(button)
   if type(InCombatLockdown) == "function" then
     local ok, locked = pcall(InCombatLockdown)
@@ -1072,8 +1082,13 @@ function qa.PlaceMenu(button)
   end
   local r = Scale(button) / Scale(UIParent)
   if not qa.menu.base then
+    -- Read once, as every later size is this times the Edit Mode scale: a size
+    -- read while the client is still laying out its HUD is not kept, or the
+    -- button stays that size and the safety net below cannot bring it back.
     local w, h = tonumber(button:GetWidth()), tonumber(button:GetHeight())
-    if w and h and w > 0 and h > 0 then qa.menu.base = { w = w, h = h } end
+    if w and h and w > 0 and h > 0 and qa.MenuWidthOk(button, w) then
+      qa.menu.base = { w = w, h = h }
+    end
   end
   -- Read before the first move: the client's bezel is drawn there.
   if not qa.menu.homeX then
@@ -1133,11 +1148,57 @@ function qa.EditMouse(button)
   qa.menu.editing = editing
 end
 
+-- Safety net (user report 2026-12-09: a player lost the button until Reset).
+-- A button that stays off the screen, or at an unusable size, or invisible
+-- while no pad is the input, goes back to its default place and scale. Seen on
+-- 8 ticks in a row (about 2 s), outside Edit Mode and combat, and tried twice
+-- at most so a layout that is simply not ready cannot make it loop.
+qa.menu.bad, qa.menu.rescues = 0, 0
+
+function qa.MenuLost(button)
+  local sw = (tonumber(UIParent:GetRight()) or 0) * Scale(UIParent)
+  local sh = (tonumber(UIParent:GetTop()) or 0) * Scale(UIParent)
+  if sw <= 0 or sh <= 0 then return false end
+  local x, y = ScreenCentre(button)
+  if not x or not y then return true end
+  if x < 0 or y < 0 or x > sw or y > sh then return true end
+  if not qa.MenuWidthOk(button, button:GetWidth()) then return true end
+  return (tonumber(button:GetAlpha()) or 1) < 0.5 and not qa.PadHidden()
+end
+
+function qa.RescueMenu(button)
+  local st, U = qa.menu, UnrealUI
+  if st.rescues >= 2 or not U or not st.anchor then return end
+  if (U.IsUnlocked and U.IsUnlocked()) or qa.PadHidden() then
+    st.bad = 0
+    return
+  end
+  if type(InCombatLockdown) == "function" then
+    local ok, locked = pcall(InCombatLockdown)
+    if ok and locked and locked ~= 0 then return end
+  end
+  local ok, lost = pcall(qa.MenuLost, button)
+  if not ok or not lost then
+    st.bad = 0
+    return
+  end
+  st.bad = st.bad + 1
+  if st.bad < 8 then return end
+  st.bad, st.rescues = 0, st.rescues + 1
+  if type(U.SetMoverScale) == "function" then pcall(U.SetMoverScale, qa.menuMoverId, 100) end
+  if type(U.ResetMoverPosition) == "function" then pcall(U.ResetMoverPosition, qa.menuMoverId) end
+  st.factor = 1
+  pcall(button.SetAlpha, button, 1)
+  pcall(qa.SizeMenu, button)
+  pcall(qa.PlaceMenu, button)
+end
+
 function qa.StyleMenu()
   local button = Global("QuickActionsButton")
   if not button then return end
   qa.PadHide(qa.menu, button)
   qa.EditMouse(button)
+  pcall(qa.RescueMenu, button)
   local ok, handler = pcall(button.GetScript, button, "OnClick")
   if ok and handler ~= qa.Toggle then button:SetScript("OnClick", qa.Toggle) end
   -- Styled first: the bezel is matched at the native place.

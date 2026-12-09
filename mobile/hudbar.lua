@@ -12,8 +12,10 @@
 -- bar's 12 slots, so a character played on both sees the same spells:
 --   2: 61-72  desktop bar 5 (bottom left); its buttons are the extra
 --             buttons (hudpins.lua), which use the same slots
---   3: 49-60  desktop bar 4 (bottom right)
---   4: 37-48  desktop bar 3; 37-40 are also mobile page 4's buttons 7-10
+--   3: 49-60  desktop bar 4 (bottom right); 49-50 / 51-60 are also mobile
+--             pages 5 / 6's buttons 9-10 / 1-10
+--   4: 37-48  desktop bar 3; 37-40 / 41-48 are also mobile pages 4 / 5's
+--             buttons 7-10 / 1-8
 --   5: 25-36  desktop bar 2; also mobile pages 3-4's buttons (21-40)
 -- A button past the count, or on a disabled bar, is moved off screen, never
 -- hidden, as with the pad bar: the client's ActionButtonDown / Up still
@@ -389,7 +391,7 @@ function B.BuildPanel(n, frame, contentTop)
       text = M.L("HUD_CHOOSE_SPELL"), onClick = function() B.ChooseSpell(n) end })
     table.insert(widgets, choose)
   end
-  -- The selected button filled: Clear slot on a line of its own.
+  -- The selected button filled: Clear slot beside Choose spell.
   local clear = M.hudExtra and M.hudExtra.ClearButton(frame, function() return B.CellAction(n) end)
   if clear then table.insert(widgets, clear) end
   -- On every bar's panel (user request 2026-12-07).
@@ -402,6 +404,8 @@ function B.BuildPanel(n, frame, contentTop)
   local pages = Check("Pages", M.L("HUD_PAGE_BUTTONS"), M.L("HUD_PAGE_BUTTONS_HINT"),
     not arc.PagesOff(),
     function(value) arc.SetPages(value) end)
+  local collapse = Check("Collapse", M.L("HUD_COLLAPSE"), M.L("HUD_COLLAPSE_HINT"),
+    arc.Collapsible(), function(value) arc.SetCollapsible(value) end)
   -- The bar's own settings under a heading of their own, as "Action bars".
   local function Heading(text)
     local label = U.CreateSettingsLabel(frame, {})
@@ -458,6 +462,7 @@ function B.BuildPanel(n, frame, contentTop)
     layout.SetValue(arc.Bar())
     styled.SetValue(B.Styled())
     pages.SetValue(not arc.PagesOff())
+    collapse.SetValue(arc.Collapsible())
     for key in pairs(flags) do
       local flag = flags[key]
       flag.widget.SetValue((B.Flag(n, key) and true or false) ~= (flag.inverse and true or false))

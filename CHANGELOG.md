@@ -4,6 +4,63 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-09
+
+### Added
+
+- Radial menu: a wheel to open your windows, from a key binding or /uui radial on PC, and the Game tab of the Quick Menu on mobile.
+- Radial menu: choose what each segment and emote opens ("Customize"), and show a HUD icon (off) you can move in Edit Mode.
+- Radial menu: a "Quest Items" page to use your quest items without opening your bags.
+- Radial menu: put bag items, action bar spells and forms on any segment, with their cooldowns.
+- Radial menu: a "Travel" page with your Hearthstone and teleport spells.
+- Radial menu: segments use the same icons as the Quick Menu.
+- Radial menu: hold the HUD icon or Start, let go on a segment ("Hold, release to use", off).
+- Radial menu: the middle can repeat your last segment ("Middle repeats the last segment", off).
+- Radial menu: "Wheel size" setting, and "Open at the mouse" on PC (off).
+
+#### Mobile
+
+- HUD: a latency icon at the bottom left with its value in ms under it, green when low and red when high; hide it in the settings (on) and move it in Edit mode.
+- Character: tap a worn item to unequip it, swap it from your bags, add it to a bar or enchant it.
+- Character: the worn item you tap is highlighted while its details are open.
+- One-handed weapons: choose main hand or off hand when equipping from your bags, and move a worn weapon to the other hand from the Character window.
+- Edit mode: "Collapse spell buttons" adds a HUD button, with the same gold ring as the other HUD buttons, that hides or shows all your spells (off by default).
+- Spell pages 5 and 6: hold or tap them like pages 2-4; turn each on beside the movement stick in Edit mode (off by default).
+- Bags: tap a piece of gear, then "Enchant" to open Enchanting on it (needs the profession).
+- Enchanting: shows the item to enchant; pick it from your worn gear or your bags.
+- Edit mode: "Page buttons angle" turns the spell page buttons around the movement stick, always on screen.
+- Edit mode: move and resize your stance bar, or hide it with "Show stance bar" (on).
+- Hunter: your aspects join the stance bar, opened and moved like other classes' stances; turn it off in Edit mode (on).
+- Edit mode: choose a "Square" or "Round" minimap (Square by default).
+- Edit mode: the "Magnet" button is back (off by default).
+- Quick Menu button: if it ends up off screen, too small or invisible, it returns to its default place by itself.
+
+### Changed
+
+#### Mobile
+
+- Spell pages: without the page 1 button, the other page buttons move down into its place.
+- Character: "Swap from bags" now uses opposing arrows for clearer recognition.
+- Edit mode: "Clear slot" sits beside the spell button on spell bar panels, so less scrolling.
+- Stance bar: with a single stance, like a rogue's Stealth, one tap casts it.
+- Stance bar: the stance button now shows its cooldown, like Stealth's.
+
+### Fixed
+
+- Nameplates: some creatures kept the game's default nameplate instead of the UnrealUI one.
+
+#### Mobile
+
+- Auto-run: on some phones, the right of the screen stopped turning the camera and did not steer.
+- Pet bar: sparkle effects showed in the middle of the screen on some devices.
+- Enchanting: "Enchant" did nothing without the rod or reagents; it now tells you what is missing.
+- Bags: an item picked up by holding dropped by itself; it now follows your finger and drops where you lift it.
+- Nameplates: allied players showed red like enemies; they are now blue, as in the game.
+- World map: the map now fits below the header and only goes under it when you zoom in.
+- HUD spell buttons: a dark square cooldown could show over the round icon.
+- Bags and bank: scrolling up or down from an item no longer picks it up; drag it sideways or hold it to move it.
+- Spellbook: Aspect of the Monkey showed the wrong icon.
+
 ## [0.15.1] - 2026-12-09
 
 ### Added

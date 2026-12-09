@@ -251,11 +251,38 @@ function np.IsPlayer(name)
   return names[name] == nil
 end
 
--- A cached name never seen live came from the party, raid or guild.
+-- Friends-list names, re-read every few seconds (a plate has no unit token).
+np.FRIEND_REFRESH = 5
+np.friends = { names = {}, stamp = nil }
+
+function np.IsListedFriend(name)
+  local friends = np.friends
+  local now = type(GetTime) == "function" and GetTime() or 0
+  if not friends.stamp or now - friends.stamp >= np.FRIEND_REFRESH or now < friends.stamp then
+    friends.stamp = now
+    local names = {}
+    local okCount, count = pcall(GetNumFriends)
+    count = okCount and tonumber(count) or 0
+    local i
+    for i = 1, count do
+      -- One argument only: a trailing nil reads "Unknown" on this client.
+      local ok, friend = pcall(GetFriendInfo, i)
+      if ok and type(friend) == "string" and friend ~= "" then names[friend] = true end
+    end
+    friends.names = names
+  end
+  return friends.names[name] == true
+end
+
+-- A cached name never seen live came from the party, raid, guild or friends list.
 function np.CachedFriend(name)
+  if not name then return nil end
   local U = UnrealUI
   if U and type(U.PlayerKnown) == "function" and U.PlayerKnown(name) and
      np.isPlayer[name] ~= false then
+    return "FRIENDLY_UNIT"
+  end
+  if np.isPlayer[name] ~= false and np.IsListedFriend(name) then
     return "FRIENDLY_UNIT"
   end
   return nil

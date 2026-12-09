@@ -13,6 +13,9 @@
 -- The native buff / debuff rows have their own anchor (same request): moved,
 -- they stay where dropped. Scale writes the icons' size; the client's gaps and
 -- the time text keep theirs.
+-- Its Edit Mode panel picks square (the default) or round (user request
+-- 2026-12-09): round is the client's own round mask under the desktop Modern
+-- WoW round border; everything else on and around the map stays the same.
 -- What was found is kept in UnrealUIDiagDB.mobileMinimap.
 
 if not UnrealUIMobile then return end
@@ -27,6 +30,11 @@ local ART = "Interface\\AddOns\\unrealUI\\media\\Textures\\modern-wow\\minimap\\
 mm.maskPath = ART .. "square-mask"
 mm.framePath = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\minimap-gold-frame"
 mm.frameOffset = 0.02  -- the frame's outer edge past the map / map width
+-- Round: the stock round mask (core/media.lua M.minimapRoundMask) and the
+-- desktop Modern WoW border, its offset 10 at the stock 140 wide map.
+mm.roundMask = "Textures\\MinimapMask"
+mm.ringPath = ART .. "uiminimapborder"
+mm.ringOffset = 10 / 140
 mm.zoomGap = 4         -- units between the frame and the zoom buttons
 mm.zoomShare = 0.65    -- zoom button side / native side
 -- Corner place, as shares of the framed map's width. No right margin: the map
@@ -141,6 +149,7 @@ function mm.Diagnose()
     if f then log[names[i]] = Scan(f) end
   end
   log.mask = mm.maskOk
+  log.shape = mm.shapeShown
   log.clock = { flag = tostring(Global("TwentyFourHourTime")),
     text = mm.TimeText and mm.TimeText() }
   if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
@@ -157,26 +166,67 @@ local function HideRegion(name)
   pcall(r.Hide, r)
 end
 
+-- "square" (default) or "round", per character.
+function mm.Shape()
+  return Saved().shape == "round" and "round" or "square"
+end
+
+-- The chosen mask and its frame art. Named Square from when it was the only
+-- shape; the round one replaces the native ring art the same way.
 function mm.Square()
   local minimap = Global("Minimap")
   if not minimap or type(minimap.SetMaskTexture) ~= "function" then return false end
-  if not pcall(minimap.SetMaskTexture, minimap, mm.maskPath) then return false end
+  local isRound = mm.Shape() == "round"
+  local mask = isRound and mm.roundMask or mm.maskPath
+  if not pcall(minimap.SetMaskTexture, minimap, mask) then return false end
 
   local i
   for i = 1, table.getn(mm.ringRegions) do HideRegion(mm.ringRegions[i]) end
 
-  if not mm.frame then
-    mm.frame = minimap:CreateTexture(nil, "ARTWORK")
-    mm.frame:SetTexture(mm.framePath)
-  end
+  if not mm.frame then mm.frame = minimap:CreateTexture(nil, "ARTWORK") end
+  mm.frame:SetTexture(isRound and mm.ringPath or mm.framePath)
   local width = tonumber(minimap:GetWidth()) or 140
-  local o = width * mm.frameOffset
+  local o = width * (isRound and mm.ringOffset or mm.frameOffset)
   mm.frame:ClearAllPoints()
   mm.frame:SetPoint("TOPLEFT", minimap, "TOPLEFT", -o, o)
   mm.frame:SetPoint("BOTTOMRIGHT", minimap, "BOTTOMRIGHT", o, -o)
   mm.frame:Show()
   mm.edge = o
+  mm.shapeShown = mm.Shape()
   return true
+end
+
+-- From the Edit Mode panel: applied now, the anchor resized to the new frame.
+function mm.SetShape(value)
+  Saved().shape = value == "round" and "round" or nil
+  if mm.shapeShown == mm.Shape() then return end
+  mm.maskOk = nil
+  pcall(mm.Setup)
+  pcall(mm.SizeAnchor)
+  pcall(mm.PlaceMap)
+end
+
+function mm.ShapeItems()
+  local U = UnrealUI
+  return {
+    { value = "square", text = U.L("SETTINGS_MINIMAP_SHAPE_SQUARE") },
+    { value = "round", text = U.L("SETTINGS_MINIMAP_SHAPE_CIRCLE") },
+  }
+end
+
+function mm.BuildPanel(frame, contentTop, width)
+  local U = UnrealUI
+  local drop = U.CreateDropdown(frame, {
+    name = "UnrealUIMobileMinimapShape",
+    title = U.L("SETTINGS_MINIMAP_SHAPE"),
+    width = width, height = 24, rowHeight = 20,
+    value = mm.Shape(),
+    items = mm.ShapeItems(),
+    onChange = function(value) mm.SetShape(value) end,
+  })
+  drop.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop)
+  local function Refresh() drop.SetValue(mm.Shape(), false) end
+  return { drop }, Refresh
 end
 
 local function Shrink(button)
@@ -433,16 +483,12 @@ function mm.Anchor(cluster, minimap)
   local side = tonumber(minimap:GetWidth())
   if not side or side <= 0 then return nil end
   local W = (side + 2 * (mm.edge or 0)) * unit
-  local zoomIn = Global("MinimapZoomIn")
-  local row = zoomIn and tonumber(zoomIn:GetHeight()) or 20
   local x, y = -(W * mm.screenRight + mm.rightGap), -W * mm.screenTop
 
   local anchor = CreateFrame("Frame", "UnrealUIMobileMinimapAnchor", UIParent)
-  anchor:SetWidth(W)
-  anchor:SetHeight(W * (1 + mm.barHeight * (1 - 2 * mm.barEdge))
-    + (mm.zoomGap + row) * unit)
   anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
-  mm.anchor, mm.baseWidth = anchor, W
+  mm.anchor = anchor
+  mm.SizeAnchor()
   mm.clusterScale = tonumber(cluster:GetScale()) or 1
   mm.registering = true
   U.RegisterMover(mm.moverId, anchor, {
@@ -454,7 +500,32 @@ function mm.Anchor(cluster, minimap)
     resettable = true,
   })
   mm.registering = nil
+  if type(U.RegisterMoverPanel) == "function" then
+    U.RegisterMoverPanel(mm.moverId, {
+      name = "UnrealUIMobileMinimapMoverSettings",
+      width = 220 + U.MoverPanelPad() * 2,
+      height = 70,
+      build = mm.BuildPanel,
+      title = function() return U.L("MOVER_LABEL_MINIMAP") end,
+    })
+  end
   return anchor
+end
+
+-- The anchor's size at 100%, from the framed map of the current shape.
+function mm.SizeAnchor()
+  local anchor, minimap = mm.anchor, Global("Minimap")
+  if not anchor or not minimap then return end
+  local unit = Scale(minimap) / Scale(UIParent) / (mm.factor or 1)
+  local side = tonumber(minimap:GetWidth())
+  if not side or side <= 0 then return end
+  local W = (side + 2 * (mm.edge or 0)) * unit
+  local zoomIn = Global("MinimapZoomIn")
+  local row = zoomIn and tonumber(zoomIn:GetHeight()) or 20
+  anchor:SetWidth(W)
+  anchor:SetHeight(W * (1 + mm.barHeight * (1 - 2 * mm.barEdge))
+    + (mm.zoomGap + row) * unit)
+  mm.baseWidth = W
 end
 
 -- The map on its anchor (by default the screen's top right corner), its zone

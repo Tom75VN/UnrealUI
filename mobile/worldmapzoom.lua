@@ -388,14 +388,18 @@ end
 
 -- A window wider than the zone is centred on it; a narrower one stays inside.
 -- A window wider than the whole canvas is centred on the canvas.
-local function ClampAxis(pan, window, total, low, high)
-  if window >= total then return (total - window) / 2 end
-  if window >= high - low then
-    pan = (low + high - window) / 2
+-- `inset` is the top band the mobile header covers, in window units (0
+-- elsewhere): a map that fits is centred below it; a zoomed one may go
+-- under it.
+local function ClampAxis(pan, window, total, low, high, inset)
+  inset = inset or 0
+  if window - inset >= total then return (total - window - inset) / 2 end
+  if window - inset >= high - low then
+    pan = (low + high - window - inset) / 2
   else
-    pan = Clamp(pan, low, high - window)
+    pan = Clamp(pan, low - inset, high - window)
   end
-  return Clamp(pan, 0, total - window)
+  return Clamp(pan, -inset, total - window)
 end
 
 local function Apply(tilesOnly)
@@ -408,7 +412,8 @@ local function Apply(tilesOnly)
   state.panX = ClampAxis(state.panX, w, state.width,
                          box and box[1] or 0, box and box[3] or state.width)
   state.panY = ClampAxis(state.panY, h, state.height,
-                         box and box[2] or 0, box and box[4] or state.height)
+                         box and box[2] or 0, box and box[4] or state.height,
+                         (state.topInset or 0) / zoom)
   local panX, panY = state.panX, state.panY
   local zoomed = force or state.appliedZoom ~= zoom
   if not zoomed and state.appliedX == panX and state.appliedY == panY then return end
@@ -514,13 +519,17 @@ local function Install()
   -- Mobile fullscreen layout (mobile/worldmap.lua): the view is the whole area
   -- below its header, scaled so the canvas fits in it whole at zoom 1.
   if not guide and W.ZoomFillArea then
-    local area, areaWidth, areaHeight = W.ZoomFillArea()
+    local area, areaWidth, areaHeight, topInset = W.ZoomFillArea()
+    topInset = topInset or 0
     local aScale, mScale = Num(area, "GetEffectiveScale"), Num(map, "GetEffectiveScale")
     if area and areaWidth and areaHeight and areaWidth > 0 and areaHeight > 0 and
        aScale and aScale > 0 and mScale and mScale > 0 then
-      local fit = math.min(areaWidth / width, areaHeight / height)
+      -- Whole at zoom 1 in the area below the header (user request,
+      -- 2026-12-09); only a zoom takes it under the header.
+      local fit = math.min(areaWidth / width, math.max(areaHeight - topInset, 1) / height)
       viewScale = fit * aScale / mScale
       winW, winH = areaWidth / fit, areaHeight / fit
+      state.topInset = topInset / fit
       fillArea = area
     end
   end
@@ -1201,7 +1210,7 @@ function W.ZoomCenterPlayer()
   if state.zoom <= MIN_ZOOM and zoom > MIN_ZOOM then TakeBases() end
   state.zoom, state.targetZoom = zoom, zoom
   state.panX = u * state.width - state.winW / zoom / 2
-  state.panY = v * state.height - state.winH / zoom / 2
+  state.panY = v * state.height - (state.winH + (state.topInset or 0) / zoom) / 2
   Apply()
   state.version = state.version + 1
   return true
@@ -1237,7 +1246,8 @@ function W.ZoomFitCanvas(u0, v0, u1, v1, maxZoom)
     state.panX, state.panY = 0, 0
   else
     state.panX = (u0 + u1) / 2 * state.width - state.winW / zoom / 2
-    state.panY = (v0 + v1) / 2 * state.height - state.winH / zoom / 2
+    state.panY = (v0 + v1) / 2 * state.height -
+                 (state.winH + (state.topInset or 0) / zoom) / 2
   end
   Apply()
   state.version = state.version + 1

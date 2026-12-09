@@ -1358,7 +1358,31 @@ end
 
 -- Actions ----------------------------------------------------------------------------
 
+-- The tapped equipment slot keeps the pad focus glow (padglow.lua) while its
+-- tooltip and action panel are open (user request 2026-12-09).
+function CH:SelectSlot(slot)
+  local PG = UnrealUIMobile and UnrealUIMobile.padGlow
+  if not PG then return end
+  local glows, n = self.selectGlows, nil
+  if not slot then
+    if glows then
+      for n = 1, table.getn(glows) do glows[n]:Hide() end
+    end
+    return
+  end
+  -- Two glows, the second a little further out: a thicker ring.
+  if not glows then
+    glows = { PG.New(self.root), PG.New(self.root) }
+    self.selectGlows = glows
+  end
+  glows[1]:Attach(slot, 0)
+  glows[2]:Attach(slot, 6)
+end
+
 function CH:HideTooltip()
+  self:SelectSlot(nil)
+  -- The worn item's action panel (characteritem.lua) goes with its tooltip.
+  if CH.items then CH.items.Close() end
   if self.statTip then
     self.statTip = nil
     if UnrealUI and UnrealUI.HideInfoTooltip then UnrealUI.HideInfoTooltip() end
@@ -1378,14 +1402,24 @@ function CH:ShowSlotTooltip(slot)
   end
   self:HideTooltip()
   if not tooltip or not data or not data.texture or type(tooltip.SetInventoryItem) ~= "function" then return end
-  pcall(tooltip.SetOwner, tooltip, slot, "ANCHOR_RIGHT")
+  -- Own gear: Unequip and Link beside the stats; the tooltip opens left of them.
+  local owner, anchor = slot, "ANCHOR_RIGHT"
+  if CH.Mine() and CH.items then
+    local ok, panel = pcall(CH.items.Open, slot)
+    if ok and panel then owner, anchor = panel, "ANCHOR_NONE" end
+  end
+  pcall(tooltip.SetOwner, tooltip, owner, anchor)
+  if anchor == "ANCHOR_NONE" then pcall(CH.items.PlaceTooltip, tooltip) end
   if not CH.Mine() and CH.inspect then
     CH.inspect.SetTooltip(tooltip, data.id)
   else
     pcall(tooltip.SetInventoryItem, tooltip, CH.unit, data.id)
   end
   if type(tooltip.Show) == "function" then pcall(tooltip.Show, tooltip) end
+  -- Placed again now its height is known (characteritem.lua).
+  if anchor == "ANCHOR_NONE" then pcall(CH.items.PlaceTooltip, tooltip) end
   self.tooltipSlot = slot
+  pcall(self.SelectSlot, self, slot)
 end
 
 -- The row of a scrolled Stats column under the cursor that has something to
@@ -1514,6 +1548,8 @@ function CH:OnTap(button)
   if not action or not self.shown then return end
   -- Choosing the worn item a kit or an enchant goes on (characterpick.lua).
   if CH.picker and CH.picker.OnTap(action, button) then return end
+  -- Choosing the item an enchant goes on (characteritem.lua).
+  if CH.items and CH.items.OnTap(action, button) then return end
   local subject = button.uuiSubject
   if action ~= "slot" and action ~= "stat" and action ~= "inspectItem" then self:HideTooltip() end
   if action == "close" then

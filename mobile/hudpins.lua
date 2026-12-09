@@ -12,7 +12,7 @@
 -- In free mode's Bar layout they are action bar 2's buttons (hudbar.lua,
 -- same slots), and Make / Draw also build and draw bars 3-5's.
 --
--- Action slots 61-72: no mobile page (1-4 hold 1-40, hudextra.lua PageSlot)
+-- Action slots 61-72: no mobile page (1-6 hold 1-60, hudextra.lua PageSlot)
 -- and no stance bar (73-120) uses them. Character action bars are shared with
 -- desktop, where they are a bar's slots: a character played on both sees the
 -- same spells there.
@@ -175,6 +175,8 @@ function P.BuildPanel(frame)
       function(value) arc.SetBar(value) end, true },
     { "Pages", "HUD_PAGE_BUTTONS", function() return not arc.PagesOff() end,
       function(value) arc.SetPages(value) end, true },
+    { "Collapse", "HUD_COLLAPSE", function() return arc.Collapsible() end,
+      function(value) arc.SetCollapsible(value) end },
   }
   for i = 1, table.getn(specs) do
     local spec = specs[i]

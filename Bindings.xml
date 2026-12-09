@@ -28,6 +28,9 @@
      malformed comment makes the client reject this entire file, and every bar
      below silently loses its keys. -->
 <Bindings>
+  <!-- Radial menu (core/radial.lua), desktop. Opens on key down. -->
+  <Binding name="UNREALUIRADIAL" header="UNREALUIRADIAL">if UnrealUIRadial then UnrealUIRadial() end</Binding>
+
   <!-- Bar 6 (main bar page 2, slots 13-24) -->
   <Binding name="UNREALUIBAR6BUTTON1" runOnUp="true" header="UNREALUIBAR6">if UnrealUIActionButton then UnrealUIActionButton(6,1) end</Binding>
   <Binding name="UNREALUIBAR6BUTTON2" runOnUp="true">if UnrealUIActionButton then UnrealUIActionButton(6,2) end</Binding>

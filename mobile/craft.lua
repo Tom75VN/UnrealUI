@@ -526,6 +526,23 @@ function CR.Tools(index)
   return text
 end
 
+-- The tools a recipe needs that are not carried (Enchanting's rod), as one
+-- string, or nil. Craft windows only: a Tradeskill's tool check stays the
+-- client's.
+function CR.MissingTools(index)
+  local n1, h1, n2, h2, n3, h3, n4, h4 = CR.Read(CR.Spec().tools, index)
+  local list = { { n1, h1 }, { n2, h2 }, { n3, h3 }, { n4, h4 } }
+  local text
+  local i
+  for i = 1, 4 do
+    local name = list[i][1]
+    if type(name) == "string" and name ~= "" and not CR.Truthy(list[i][2]) then
+      text = text and (text .. ", " .. name) or name
+    end
+  end
+  return text
+end
+
 function CR.LinkColor(link)
   if type(link) ~= "string" then return nil end
   local _, _, r, g, b = string.find(link, "|c%x%x(%x%x)(%x%x)(%x%x)")
@@ -906,6 +923,11 @@ function CR:Build()
   self.points = CR.Label(right)
   self.createButton = CR.FacedButton("Create", right, "Button_Gold", "create")
   if self.createButton then Client.ClearMobileJournalLabelShadow(self.createButton.label) end
+  -- Enchanting: the item the enchant goes on (CR:DrawTarget).
+  self.itemButton = CR.FacedButton("Item", right, "Button_Dark", "item")
+  self.itemIcon = CR.Texture(self.itemButton, "ARTWORK")
+  self.pickWorn = CR.FacedButton("PickWorn", right, "Button_Dark", "pickworn")
+  self.pickBag = CR.FacedButton("PickBag", right, "Button_Dark", "pickbag")
 
   self:BuildMenu()
   self:BuildBanner()
@@ -1656,6 +1678,9 @@ function CR:DrawPage(recipe)
 
   -- Two columns, left to right then down.
   local creatable = recipe.raw ~= "used"
+  -- The client refuses a cast without the tool and says so nowhere in view.
+  self.missingTools = not CR.Spec().repeatable and CR.MissingTools(recipe.index) or nil
+  if self.missingTools then creatable = false end
   local column = (width - spec.REAGENT_GAP_X) / 2
   local i
   for i = 1, count do
@@ -1729,6 +1754,12 @@ function CR:DrawActions(recipe, creatable)
   CR.Show(self.plus, repeatable)
   CR.Show(self.countText, repeatable)
   CR.Show(self.points, not repeatable)
+  if repeatable then
+    CR.Show(self.itemButton, false)
+    CR.Show(self.itemIcon, false)
+    CR.Show(self.pickWorn, false)
+    CR.Show(self.pickBag, false)
+  end
 
   if repeatable then
     local remaining = tonumber((CR.Read("GetTradeskillRepeatCount")))
@@ -1757,12 +1788,20 @@ function CR:DrawActions(recipe, creatable)
     if type(verb) ~= "string" then verb = CR.L("MOBILE_CRAFT_CREATE") end
     local points = recipe and recipe.points or 0
     local half = width / 2
-    CR.Fit(self.points, points > 0 and CR.L("MOBILE_CRAFT_POINTS", points) or "",
-      spec.POINTS_SIZE, half - 20, CR.Color("heading"))
+    local text, color = points > 0 and CR.L("MOBILE_CRAFT_POINTS", points) or "", CR.Color("heading")
+    -- Why a greyed button did nothing (CR:Explain).
+    local note = self.notice
+    if note and GetTime() < note.till then text, color = note.text, { 1, 0.35, 0.3 } end
+    CR.Fit(self.points, text, spec.POINTS_SIZE, half - 20, color)
     CR.Pin(self.points, "LEFT", self.root, "TOPLEFT", x + 8, -(y + height / 2))
     CR.LayFaced(self.createButton, x + half, y, half, height, verb, spec.ACTION_SIZE, CR.Color("dark"))
+    self:DrawTarget(x, y, half, height)
   end
   CR.Tint(self.createButton, can)
+  -- Plainly off while something is missing; a tap still says what (CR:Explain).
+  if self.createButton then
+    pcall(self.createButton.SetAlpha, self.createButton, can and 1 or 0.5)
+  end
 end
 
 -- The running cast; a repeat queue shows how many are left.
@@ -1826,6 +1865,10 @@ function CR:Create(all)
       if lines[l].recipes[n].key == self.selected then recipe = lines[l].recipes[n] end
     end
   end
+  if recipe and not self.canCreate then
+    self:Explain(recipe)
+    return
+  end
   if not recipe or not self.canCreate then return end
   local spec = CR.Spec()
   CR.Read(spec.select, recipe.index)
@@ -1835,6 +1878,134 @@ function CR:Create(all)
   else
     CR.Read(spec.create, recipe.index)
   end
+end
+
+-- The Enchanting of the player and the spell that opens its window, or nil
+-- (kept two seconds: the bag panel asks on every redraw).
+function CR.EnchantEntry()
+  local pp = M.professions
+  if not pp then return nil end
+  local now = GetTime()
+  if CR.enchantAt and now - CR.enchantAt < 2 then return CR.enchantCache or nil end
+  CR.enchantAt, CR.enchantCache = now, false
+  local ok, list = pcall(pp.Scan)
+  if not ok or type(list) ~= "table" then return nil end
+  local i
+  for i = 1, 6 do
+    local entry = list[i]
+    if entry and entry.key == "enchanting" then
+      local spell = CR.OpeningSpell(entry)
+      if spell then
+        CR.enchantCache = { key = entry.key, name = entry.name, spell = spell }
+        break
+      end
+    end
+  end
+  return CR.enchantCache or nil
+end
+
+-- Whether the open Craft window is Enchanting (not Beast Training).
+function CR:IsEnchanting()
+  local pp = M.professions
+  return self.kind == "craft" and pp and pp.Lookup()[self.openName or ""] == "enchanting"
+end
+
+-- The link and icon of the item `t` (self.target) stands for, or nil once it
+-- left its place.
+function CR.TargetInfo(t)
+  if t.kind == "worn" then
+    local link = CR.Read("GetInventoryItemLink", "player", t.slot)
+    if type(link) ~= "string" or link == "" then return nil end
+    return link, CR.Read("GetInventoryItemTexture", "player", t.slot)
+  end
+  local link = M.ContainerSlotLink(t.bag, t.slot)
+  if not link or link ~= t.link then return nil end
+  return link, (M.ContainerSlotInfo(t.bag, t.slot))
+end
+
+-- Choosing the item: the window steps aside while the Character window or the
+-- bags take a tap on it (characteritem.lua CI.StartLink); the session stays open.
+function CR:PickTarget(kind)
+  local CI = M.characterItems
+  if not CI or not CI.StartLink then return end
+  self:Close()
+  CI.StartLink(kind, function(target, part) CR.Return(target, part) end,
+               function() CR.Return(nil, nil) end)
+end
+
+-- The window comes back, on the item (and its slot's enchants) when one was chosen.
+function CR.Return(target, part)
+  local english = GetLocale and GetLocale() == "enUS"
+  CR.hint = { target = target, at = GetTime(),
+              search = part and english and ("Enchant " .. part) or "" }
+  if CR.NativeShown("craft") then
+    CR:Open("craft")
+    return
+  end
+  local entry = CR.EnchantEntry()
+  if entry then CR.CastProfession(entry) end
+end
+
+-- Draws the item to enchant (Enchanting only) in the action row's left half:
+-- the linked item, which a tap unlinks, or the two ways to choose one.
+function CR:DrawTarget(x, y, half, height)
+  local spec = CR.SPEC
+  local buttons = { self.itemButton, self.pickWorn, self.pickBag }
+  local i
+  local note = self.notice
+  if not self:IsEnchanting() or (note and GetTime() < note.till) then
+    for i = 1, 3 do CR.Show(buttons[i], false) end
+    CR.Show(self.itemIcon, false)
+    return
+  end
+  local width = half - spec.ACTION_GAP
+  local link, texture
+  if self.target then
+    link, texture = CR.TargetInfo(self.target)
+    if not link then self.target = nil end
+  end
+  if link then
+    local name = string.gsub(link, "|H.-|h%[(.-)%]|h", "%1")
+    name = string.gsub(name, "|c%x%x%x%x%x%x%x%x", "")
+    local color = CR.LinkColor(link) or CR.Color("cream")
+    CR.Show(self.pickWorn, false)
+    CR.Show(self.pickBag, false)
+    CR.Show(self.itemButton, true)
+    CR.LayFaced(self.itemButton, x, y, width, height, name, 26, color)
+    CR.Fit(self.itemButton.label, name, 26, width - height - 16, color)
+    CR.Pin(self.itemButton.label, "LEFT", self.itemButton, "LEFT", height, 0)
+    if self.itemIcon then
+      pcall(self.itemIcon.SetTexture, self.itemIcon, texture)
+      pcall(self.itemIcon.SetTexCoord, self.itemIcon, 0.06, 0.94, 0.06, 0.94)
+      CR.At(self.itemIcon, 12, 12, height - 24, height - 24, self.itemButton)
+      CR.Show(self.itemIcon, true)
+    end
+    return
+  end
+  CR.Show(self.itemButton, false)
+  CR.Show(self.itemIcon, false)
+  local each = (width - spec.ACTION_GAP) / 2
+  CR.Show(self.pickWorn, true)
+  CR.Show(self.pickBag, true)
+  CR.LayFaced(self.pickWorn, x, y, each, height, CR.L("MOBILE_CRAFT_PICK_WORN"), 26, CR.Color("cream"))
+  CR.LayFaced(self.pickBag, x + each + spec.ACTION_GAP, y, each, height,
+    CR.L("MOBILE_CRAFT_PICK_BAG"), 26, CR.Color("cream"))
+end
+
+-- A tap on the greyed Create button says what is missing, beside the button
+-- (the client's error line lies behind this window). Craft windows only: a
+-- Tradeskill's button has no room for it.
+function CR:Explain(recipe)
+  if CR.Spec().repeatable then return end
+  local text
+  if self.missingTools then
+    text = CR.L("MOBILE_CRAFT_REQUIRES") .. " " .. self.missingTools
+  elseif recipe.raw ~= "used" then
+    text = CR.L("MOBILE_CRAFT_NEED_REAGENTS")
+  end
+  if not text then return end
+  self.notice = { text = text, till = GetTime() + 4 }
+  self.dirty = true
 end
 
 function CR:ToggleTrack()
@@ -1906,6 +2077,11 @@ function CR:OnTap(button)
     self:Create(false)
   elseif action == "createall" then
     self:Create(true)
+  elseif action == "item" then
+    self.target = nil
+  elseif action == "pickworn" or action == "pickbag" then
+    self:PickTarget(action == "pickworn" and "worn" or "bag")
+    return
   end
   self:Refresh()
 end
@@ -2025,6 +2201,19 @@ function CR:Open(kind)
     self.list.scroller:Stop()
     if self.searchBox then Client.ResetMobileJournalSearch(self.searchBox) end
     self.searchText = ""
+    -- An item's Enchant button (characteritem.lua, bagsdetail.lua) or the
+    -- item picked here (CR:PickTarget) names the item and the words that list
+    -- its enchants: the list opens filtered, and every enchant created here
+    -- goes on that item without asking.
+    self.target = nil
+    local hint = CR.hint
+    CR.hint = nil
+    if hint and kind == "craft" and GetTime() - (hint.at or 0) < 5 then
+      self.target = hint.target
+      if hint.search and hint.search ~= "" and self.searchBox then
+        pcall(self.searchBox.SetText, self.searchBox, hint.search)
+      end
+    end
     Client.HideObject(self.banner)
     Client.ShowObject(self.root)
     Client.RaiseMobileJournal(self.root)
@@ -2045,6 +2234,7 @@ end
 function CR:Close()
   if not self.shown then return end
   self.shown, self.targeting, self.cast, self.pending = false, nil, nil, nil
+  self.target = nil
   CR.HideTip()
   self:CloseMenu()
   if self.searchBox then Client.ResetMobileJournalSearch(self.searchBox) end
@@ -2099,6 +2289,21 @@ end
 function CR:TargetBanner()
   local picker = M.gearPicker
   local waiting = CR.Truthy((CR.Read("SpellIsTargeting")))
+  -- An item is linked: the enchant goes on it, as a tap on it would. An item
+  -- that left its place falls through to the picker.
+  local target = self.target
+  if waiting and target and not self.picked then
+    local link = CR.TargetInfo(target)
+    if link and not CR.Truthy((CR.Read("CursorHasItem"))) then
+      self.picked = true
+      if target.kind == "worn" then
+        CR.Read("PickupInventoryItem", target.slot)
+      else
+        M.PickupContainerSlot(target.bag, target.slot)
+      end
+      return
+    end
+  end
   if waiting and picker and not self.picked then
     self.picked = true
     local recipe = self.recipe

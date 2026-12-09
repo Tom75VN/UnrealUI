@@ -224,6 +224,14 @@ function SD.InterfaceItems()
       if type(SD.U.ApplySwingBar) == "function" then SD.U.ApplySwingBar() end
     end,
   })
+  if SD.M.hudLatency then
+    table.insert(items, {
+      kind = "toggle", key = "hudLatency",
+      title = SD.L("SET_LATENCY"), desc = SD.L("SET_LATENCY_HINT"),
+      get = function() return SD.M.hudLatency.Enabled() end,
+      set = function(value) SD.M.hudLatency.SetEnabled(value) end,
+    })
+  end
   table.insert(items, {
     kind = "toggle", key = "spellPageTap",
     title = SD.L("SET_SPELL_PAGE_TAP"), desc = SD.L("SET_SPELL_PAGE_TAP_HINT"),
@@ -294,6 +302,49 @@ function SD.InterfaceItems()
     confirm = { text = SD.L("SET_RESET_HUD_ASK"), detail = SD.L("SET_RESET_HUD_DETAIL") },
     run = SD.ResetHud,
   })
+  -- The radial menu (core/radial.lua): its HUD icon and its segments.
+  local radial = SD.U.Radial
+  if radial and radial.hud then
+    table.insert(items, { kind = "section", text = SD.L("RADIAL_SET_TAB") })
+    table.insert(items, {
+      kind = "toggle", key = "radialHud",
+      title = SD.L("RADIAL_SET_HUD"), desc = SD.L("RADIAL_SET_HUD_HINT"),
+      get = function() return radial.hud.Enabled() end,
+      set = function(value) radial.hud.SetEnabled(value) end,
+    })
+    table.insert(items, {
+      kind = "action", title = SD.L("RADIAL_SET_CUSTOMIZE"),
+      desc = SD.L("RADIAL_SET_CUSTOMIZE_HINT"), button = SD.L("RADIAL_CUSTOMIZE_BUTTON"),
+      run = function()
+        if type(SD.U.CloseSettings) == "function" then pcall(SD.U.CloseSettings) end
+        radial.Customize()
+      end,
+    })
+    table.insert(items, {
+      kind = "action", title = SD.L("RADIAL_SET_RESET"), button = SD.L("RADIAL_RESET"),
+      run = function() radial.Reset() end,
+    })
+    -- OPie's interaction options (R.Option); "Open at the mouse" is desktop only.
+    table.insert(items, {
+      kind = "toggle", key = "radialRelease",
+      title = SD.L("RADIAL_SET_RELEASE"), desc = SD.L("RADIAL_SET_RELEASE_HINT"),
+      get = function() return radial.Option("release") and true or false end,
+      set = function(value) radial.SetOption("release", value and true or false) end,
+    })
+    table.insert(items, {
+      kind = "toggle", key = "radialCentre",
+      title = SD.L("RADIAL_SET_CENTRE"), desc = SD.L("RADIAL_SET_CENTRE_HINT"),
+      get = function() return radial.Option("centre") and true or false end,
+      set = function(value) radial.SetOption("centre", value and true or false) end,
+    })
+    table.insert(items, {
+      kind = "stepper", key = "radialScale", min = radial.scaleMin, max = radial.scaleMax,
+      step = radial.scaleStep, suffix = "%",
+      title = SD.L("RADIAL_SET_SCALE"),
+      get = function() return radial.UserScale() * 100 end,
+      set = function(value) radial.SetOption("scale", tonumber(value) or radial.scaleMax) end,
+    })
+  end
   return items
 end
 

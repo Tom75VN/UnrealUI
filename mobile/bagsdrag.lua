@@ -1,11 +1,16 @@
 -- unrealUI :: mobile/bagsdrag.lua
 --
 -- Mobile client: drag and drop between the slots of the Inventory and the bank
--- window (user request). A finger that lands on an item and moves carries it
--- at once; lifting the finger puts it into the lit slot, the one under the
--- finger or the nearest one in that window. Lifting outside both windows, or
+-- window (user request). A finger that lands on an item and moves sideways
+-- carries it at once; one that moves up or down scrolls the list instead
+-- (user report 2026-12-09: scrolling picked items up). Lifting the finger
+-- puts it into the lit slot, the one under the finger or the nearest one in
+-- that window. Lifting outside both windows, or
 -- back on its own slot, cancels. A finger still for HOLD on an item picks it up
--- too. The list scrolls from empty slots and gaps, and by itself while an item
+-- too, and it then follows the finger in any direction; the OnMouseUp a still
+-- finger sends meanwhile is not a lift (dnd.Release); that press is then spent,
+-- so the real lift is read from the cursor stopping (dnd.Step), and drops the
+-- item into the slot under the finger at once, empty or not. The list scrolls from empty slots and gaps, and by itself while an item
 -- is carried near the top or bottom edge. bw.Place (bags.lua) does the move,
 -- so it follows Move's rules.
 --
@@ -26,6 +31,9 @@ if not bw then return end
 local dnd = {
   HOLD = 0.3,    -- a finger still this long on an item picks it up
   SLOP = 8,      -- travel over this, in UIParent units, is a drag
+  SIDE = 1.5,    -- a drag carries only if its sideways travel is this many
+                 -- times its vertical travel; otherwise the list scrolls
+  LIFT = 0.3,    -- a held item's cursor still this long after moving: finger lifted
   QUIET = 0.3,   -- after a drop a new touch picks nothing up
   EDGE = 0.5,    -- slots from the grid's top or bottom edge that scroll it
   SPEED = 5,     -- edge scrolling, slots per second
@@ -106,7 +114,24 @@ function dnd.Release(b)
   dnd.press = nil
   if not bw.dragged then return end
   local x, y = M.scroll.Cursor()
+  -- A finger held still sends OnMouseUp about 0.44 s in while it is still down
+  -- (mobile-client.md "Touch input"), which dropped a held item a moment after
+  -- it was picked up (user report 2026-12-09). Before the item has moved, an
+  -- OnMouseUp is not a lift: it stays carried until a drag ends or a slot is tapped.
+  if not dnd.moved and not dnd.Away(x, y) then
+    -- That press is spent: the real lift will send nothing (Step watches the
+    -- cursor for it).
+    dnd.upSeen = true
+    return
+  end
   dnd.DropAt(x, y)
+end
+
+-- Whether the cursor is beyond the slop from where the carry started.
+function dnd.Away(x, y)
+  if not (x and dnd.startX) then return true end
+  local slop = dnd.SLOP * (UIParent:GetEffectiveScale() or 1)
+  return math.abs(x - dnd.startX) > slop or math.abs(y - dnd.startY) > slop
 end
 
 -- True when the tap is used up here: it placed a carried item, or it is the
@@ -149,6 +174,8 @@ function dnd.Start(b, how)
   dnd.owner = b.owner
   dnd.link = M.ContainerSlotLink(entry.bag, entry.slot)
   dnd.steppedAt = GetTime()
+  dnd.startX, dnd.startY, dnd.moved = x, y, false
+  dnd.upSeen, dnd.lastX, dnd.lastY, dnd.lastMoveAt = false, x, y, GetTime()
   if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
   UnrealUIDiagDB.mobileDrag = { how = how }
   dnd.icon:SetTexture(b.texture)
@@ -272,7 +299,10 @@ function dnd.Watch()
   local slop = dnd.SLOP * (UIParent:GetEffectiveScale() or 1)
   if math.abs(x - press.x) > slop or math.abs(y - press.y) > slop then
     dnd.press = nil
-    dnd.Start(b, "drag")
+    if math.abs(x - press.x) > dnd.SIDE * math.abs(y - press.y) then
+      dnd.Start(b, "drag")
+    end
+    -- Otherwise bw.Drag takes the touch over and scrolls from here.
   elseif GetTime() - press.at >= dnd.HOLD then
     dnd.press = nil
     dnd.Start(b, "hold")
@@ -295,6 +325,17 @@ function dnd.Step()
   dnd.steppedAt = now
   local x, y = M.scroll.Cursor()
   if not x then return end
+  -- Any direction counts: a held item moves up and down as freely as sideways.
+  if not dnd.moved and dnd.Away(x, y) then dnd.moved = true end
+  -- A held item's press ended early (dnd.Release), so the lift sends no
+  -- OnMouseUp: a cursor that stopped after moving is the finger leaving
+  -- (the cursor only updates while touching). Drops into the slot under it.
+  if math.abs(x - dnd.lastX) > 1 or math.abs(y - dnd.lastY) > 1 then
+    dnd.lastX, dnd.lastY, dnd.lastMoveAt = x, y, now
+  elseif dnd.upSeen and dnd.moved and now - dnd.lastMoveAt > dnd.LIFT then
+    dnd.DropAt(x, y)
+    return
+  end
   dnd.Follow(x, y)
   dnd.EdgeScroll(x, y, dt)
   dnd.Light(dnd.Nearest(x, y))

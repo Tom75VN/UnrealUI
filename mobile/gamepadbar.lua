@@ -1330,9 +1330,10 @@ function bar.ReadContext()
   -- An NPC dialogue is the same (dialogpad.lua), and the unit menu
   -- (gamepadmenu.lua): no press reaches the action bar while one is open.
   local qa, dialogs, unitMenu = bar.M.quickActions, bar.M.dialogPad, bar.M.gamepadMenu
-  local merchant = bar.M.merchantPad
+  local merchant, radial = bar.M.merchantPad, bar.M.radialPad
   ctx.menu = (qa and qa.IsOpen()) or (dialogs and dialogs.Active() ~= nil)
-    or (merchant and merchant.Active()) or (unitMenu and unitMenu.open) or false
+    or (merchant and merchant.Active()) or (radial and radial.Active())
+    or (unitMenu and unitMenu.open) or false
   local attack = bar.CanAttack()
   if attack ~= ctx.attack then
     ctx.attack = attack
@@ -1498,6 +1499,46 @@ function bar.BackHeld(now)
   bar.OpenMicro("WORLD_MAP")
 end
 
+-- Start (unbound, gamepadbinds.lua): a tap on release toggles the Quick Menu,
+-- never the Game Menu; held `bar.startHold` seconds it opens the radial wheel
+-- (mobile/radial.lua; as Forever's Menu button), and a tap closes an open one.
+bar.startHold = 0.5
+
+function bar.Start(down)
+  if down then
+    bar.startAt, bar.startLong = GetTime(), nil
+    return
+  end
+  if not bar.startAt then return end
+  local long = bar.startLong
+  bar.startAt, bar.startLong = nil, nil
+  local radial = bar.M.radialPad
+  if long then
+    -- The hold opened the wheel: letting go uses the focused segment when
+    -- the radial "release" option is on (R.Release), else nothing.
+    if radial and radial.Release and radial.Release() then bar.Turn(true) end
+    return
+  end
+  if radial and radial.Active() then
+    radial.Close()
+  elseif bar.M.quickActions then
+    bar.M.quickActions.Toggle()
+  end
+  -- Its bindings at once (ctx.menu), not at the next refresh.
+  bar.Turn(true)
+end
+
+-- Once a frame while Start is down: the wheel as soon as the hold is long
+-- enough, unless a menu is already open.
+function bar.StartHeld(now)
+  if bar.startLong or now - bar.startAt < bar.startHold then return end
+  local radial, qa = bar.M.radialPad, bar.M.quickActions
+  if not radial or radial.Active() or (qa and qa.IsOpen()) then return end
+  bar.startLong = true
+  radial.Open()
+  bar.Turn(true)
+end
+
 -- A pad button went down or up (GAMEPAD_BUTTON_PRESSED / RELEASED).
 function bar.Press(id, down)
   if not bar.bound or type(id) ~= "string" then return end
@@ -1508,9 +1549,9 @@ function bar.Press(id, down)
   -- The Quick Menu takes every press but Start while open (quickpad.lua);
   -- a held button's release still counts, so it never stays down.
   local pad, dialogs, unitMenu = bar.M.quickPad, bar.M.dialogPad, bar.M.gamepadMenu
-  local merchant = bar.M.merchantPad
+  local merchant, radial = bar.M.merchantPad, bar.M.radialPad
   if (pad and pad.Handle(id, down)) or (dialogs and dialogs.Handle(id, down))
-    or (merchant and merchant.Handle(id, down))
+    or (merchant and merchant.Handle(id, down)) or (radial and radial.Handle(id, down))
     or (unitMenu and unitMenu.Handle(id, down)) then
     if bar.holdButtons[id] and not down then bar.down[id] = nil end
     bar.tapping, bar.backAt = nil, nil
@@ -1532,12 +1573,7 @@ function bar.Press(id, down)
   if id == "BACK" then
     bar.Back(down)
   elseif id == "START" then
-    -- Start is unbound (gamepadbinds.lua): the quick menu, not the Game Menu.
-    if down and bar.M.quickActions then
-      bar.M.quickActions.Toggle()
-      -- Its bindings at once (ctx.menu), not at the next refresh.
-      bar.Turn(true)
-    end
+    bar.Start(down)
   elseif down and not bar.holdButtons[id] and not bar.Cursor() then
     local slot = bar.PressSlot(id)
     if bar.ctx.auto then
@@ -2188,6 +2224,7 @@ bar.driver:SetScript("OnUpdate", function()
   if bar.bound then bar.Settle() end
   if bar.flashing then bar.Unflash(now) end
   if bar.backAt then bar.BackHeld(now) end
+  if bar.startAt then bar.StartHeld(now) end
   -- Every frame, so a stick the client shows late does not linger.
   if bar.keyHeld then bar.HoldStick(true) end
   if bar.melee or bar.flashOn then bar.AttackFlash(now) end

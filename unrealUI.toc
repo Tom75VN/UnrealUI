@@ -2,7 +2,7 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.15.1
+## Version: 0.15.2
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
@@ -21,6 +21,7 @@ locales\ruRU.lua
 locales\frFR.lua
 
 core\perf.lua
+core\loginwatch.lua
 core\media.lua
 core\questlogart.lua
 # Quest-log header -> category art key (tools/make_questlog_art_names.py).
@@ -101,6 +102,13 @@ core\windowdrag.lua
 # Gamepad support is off until 0.16.0; uncomment every "#GAMEPAD-0.16.0#" line
 # to ship it (.claude/reference/gamepad.md section 13).
 core\gamepad.lua
+# The radial main menu (WoW Forever's gamepad wheel), both clients: generated
+# art rectangles, strings, then the drawing and input engine. What each
+# segment opens is modules\radialmenu.lua (desktop) and mobile\radial.lua.
+core\radialart.lua
+core\radiallocale.lua
+core\radial.lua
+core\radialhud.lua
 core\commands.lua
 
 modules\settings.lua
@@ -137,6 +145,7 @@ modules\worldmap.lua
 modules\worldmapzoom.lua
 modules\playerarrow.lua
 modules\microbar.lua
+modules\radialmenu.lua
 modules\xpbar.lua
 modules\breathbar.lua
 modules\chat.lua
@@ -369,6 +378,8 @@ mobile\character.lua
 mobile\characterpages.lua
 mobile\characterpet.lua
 mobile\characterpick.lua
+mobile\characteritem.lua
+mobile\hands.lua
 mobile\inspect.lua
 mobile\sociallocale.lua
 mobile\social.lua
@@ -382,6 +393,9 @@ mobile\macrolocale.lua
 mobile\macro.lua
 mobile\quickminimap.lua
 mobile\quickhud.lua
+# The radial wheel's segments and controller input; the Game Menu tab's
+# "Radial menu" entry (quickmicrobar.lua) opens it.
+mobile\radial.lua
 mobile\padglow.lua
 #GAMEPAD-0.16.0#mobile\quickpad.lua
 mobile\hudarc.lua
@@ -391,9 +405,17 @@ mobile\hudpins.lua
 # Bar layout: free mode's action bars 1-5, set as on desktop.
 mobile\hudbar.lua
 mobile\hudcooldown.lua
+# HUD button that collapses and expands every spell button.
+mobile\hudcollapse.lua
+# Latency icon on the HUD, tinted green to red, with its own Edit Mode anchor.
+mobile\hudlatency.lua
 mobile\petbar.lua
 # Edit Mode anchors for the pet buttons: together, or each on its own.
 mobile\petbarmove.lua
+# Edit Mode anchor for the stance buttons.
+mobile\stancemove.lua
+# Hunter aspect bar: one button per "Aspect of ...", with its own Edit Mode anchor.
+mobile\aspectbar.lua
 mobile\minimap.lua
 # The armour durability figure, placed beside the minimap.
 mobile\durability.lua
@@ -435,3 +457,5 @@ mobile\settingsaddons.lua
 mobile\settingswindow.lua
 # Edit mode's touch toolbar and panel.
 mobile\editmode.lua
+# Temporary: HUD blink recording, started by /uq hudtest or /uui hudtest.
+mobile\hudblinkdiag.lua

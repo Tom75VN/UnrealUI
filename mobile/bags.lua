@@ -1193,6 +1193,11 @@ function bw.Tap(entry)
     return
   end
   bw.CloseMenu()
+  -- Choosing the item an enchant goes on (characteritem.lua).
+  if bw.linking then
+    bw.linking(entry)
+    return
+  end
   if entry.kind == "saved" then
     if entry.item then bw.detail.Toggle(entry) else bw.detail.Close() end
     return

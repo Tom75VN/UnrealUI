@@ -141,6 +141,8 @@ local DIAGNOSTIC_HELP = {
   "  |cffffff00/uui gamepad [raw]|r - show the detected controller, or nil",
   "  |cffffff00/uui menu|r - dump the game menu rows and the UnrealUI entries",
   "  |cffffff00/uui bindscan|r - dump the client binding table",
+  "  |cffffff00/uui hudtest [seconds|stop]|r - mobile: record the HUD to UnrealUIDiagDB.hudBlink",
+  "  |cffffff00/uui frames|r - list visible frames in the top-centre strip",
   "  |cffffff00/uui keytest|r - measure whether key events reach addon frames",
   "  |cffffff00/uui elite|r - cycle the classification icon test",
   "  |cffffff00/uui np|r - dump WorldFrame children (nameplates)",
@@ -205,6 +207,7 @@ local function ShowHelp(rest)
   U.Print(U.L("CMD_THEME"))
   U.Print(U.L("CMD_PETBAR"))
   U.Print(U.L("CMD_PETBAR_BUTTONS"))
+  U.Print(U.L("CMD_RADIAL"))
   U.Print(U.L("CMD_LANGUAGE"))
   U.Print(U.L("CMD_PROFILE"))
   U.Print(U.L("CMD_DEBUG"))
@@ -1700,14 +1703,26 @@ handlers["petcast"] = function()
     U.Print("petcast test is only for the mobile client")
     return
   end
-  local on, count = mobile.petBar.ToggleSimulate()
+  local on, count, hasPet = mobile.petBar.ToggleSimulate()
   if not on then
     U.Print("pet autocast simulation off")
+  elseif not hasPet then
+    U.Print("pet autocast simulation on; call your pet, then open the pet bar")
   elseif count > 0 then
     U.Print("pet autocast simulation on (" .. count .. " spell(s)); open the pet bar")
   else
     U.Print("pet autocast simulation on, but this pet has no autocast spell")
   end
+end
+-- Mobile: the autocast sparkles on the HUD spell buttons, to preview the look
+-- (mobile/hudarc.lua).
+handlers["spellfx"] = function()
+  local mobile = U.G("UnrealUIMobile")
+  if not (mobile and mobile.hudArc and mobile.hudArc.sparkle) then
+    U.Print("spellfx test is only for the mobile client")
+    return
+  end
+  mobile.hudArc.sparkle.Toggle()
 end
 -- Mobile: made-up group loot rolls (mobile/lootroll.lua).
 handlers["roll"] = function(rest)
@@ -1920,6 +1935,81 @@ end
 
 handlers["bindscan"] = function() ShowBindingScan() end
 
+-- Mobile HUD blink recording (mobile/hudblinkdiag.lua); /uq hudtest starts it too.
+handlers["hudtest"] = function(rest)
+  local test = U.HudBlinkTest
+  if type(test) ~= "table" then
+    U.Print("hudtest: mobile client only")
+    return
+  end
+  local verb = string.lower(rest or "")
+  if string.find(verb, "^%s*stop") then
+    U.Print(test.Stop("command") and "hudtest: stopped -- /reload, then send " ..
+      U.SavedVariablesHint() or "hudtest: not running")
+    return
+  end
+  test.Start(tonumber(rest))
+  U.Print("hudtest: recording " .. tostring(test.record and test.record.seconds) ..
+    "s -- reproduce, then /uui hudtest stop and /reload")
+end
+
+-- Visible frames over the top-centre strip (where mobile showed a black pill with
+-- no mover). Chat gets the hits; the full list goes to UnrealUIDiagDB.frameScan.
+local function FrameScanRead(frame, method)
+  local fn = frame[method]
+  if type(fn) ~= "function" then return nil end
+  local ok, a, b = pcall(fn, frame)
+  if ok then return a, b end
+  return nil
+end
+
+handlers["frames"] = function()
+  local sw = FrameScanRead(UIParent, "GetWidth")
+  local sh = FrameScanRead(UIParent, "GetHeight")
+  local us = FrameScanRead(UIParent, "GetEffectiveScale")
+  if not sw or not sh or not us or us <= 0 then
+    U.Print("frames: UIParent size unreadable")
+    return
+  end
+  local list, hits = {}, 0
+  local function Walk(frame, depth, path)
+    local kids = {}
+    if type(frame.GetChildren) == "function" then
+      pcall(function() kids = { frame:GetChildren() } end)
+    end
+    local i
+    for i = 1, table.getn(kids) do
+      local child = kids[i]
+      if child and FrameScanRead(child, "IsShown") then
+        local x, y = FrameScanRead(child, "GetCenter")
+        local w = FrameScanRead(child, "GetWidth")
+        local h = FrameScanRead(child, "GetHeight")
+        local cs = FrameScanRead(child, "GetEffectiveScale") or us
+        local name = FrameScanRead(child, "GetName") or "<anon>"
+        if x and y and w and h then
+          x, y, w, h = x * cs / us, y * cs / us, w * cs / us, h * cs / us
+          local fx, fy = x / sw, (sh - y) / sh
+          local line = string.format("%s%s %s %dx%d @ %d%%,%d%%", path,
+            tostring(name), tostring(FrameScanRead(child, "GetObjectType")),
+            w, h, fx * 100, fy * 100)
+          table.insert(list, line)
+          if fx > 0.2 and fx < 0.55 and fy < 0.3 and w < 300 and h < 150 then
+            hits = hits + 1
+            if hits <= 25 then U.Print("frames: " .. line) end
+          end
+        end
+        if depth < 3 then Walk(child, depth + 1, path .. tostring(name) .. ">") end
+      end
+    end
+  end
+  Walk(UIParent, 1, "")
+  SaveDiagnostic("frameScan", list)
+  U.Print("frames: " .. table.getn(list) .. " visible, " .. hits ..
+    " small ones in the top-centre strip (first 25 shown); the list is saved " ..
+    "to UnrealUIDiagDB.frameScan")
+end
+
+
 -- NPC quest/gossip dialog text readout.
 --
 -- Reported in game: some strings in the NPC quest window stay non-white even
@@ -2131,6 +2221,16 @@ handlers["perf"] = function(rest)
     return
   end
   U.PerfCommand(rest)
+end
+
+handlers["radial"] = function()
+  if not U.Radial then
+    U.Print("radial menu unavailable - core/radial.lua did not load")
+    return
+  end
+  if not U.Radial.Open() and not U.Radial.IsOpen() then
+    U.Print("radial menu: nothing to show on this client")
+  end
 end
 
 handlers["gamepad"] = function(rest)

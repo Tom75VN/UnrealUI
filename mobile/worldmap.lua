@@ -874,8 +874,8 @@ function W.MobileBuild(map, canvas)
     pcall(backdrop.SetAllPoints, backdrop, root)
   end
 
-  -- The whole screen height: the map's top edge sits behind the header,
-  -- which is drawn above it (user request); the width follows the map.
+  -- The whole screen height: a zoomed map's top edge goes behind the header,
+  -- which is drawn above it; at zoom 1 the canvas fits below it (worldmapzoom.lua).
   local made, area = pcall(CreateFrame, "Frame", "UnrealUIMobileMapMapArea", root)
   if made and area then
     area:SetPoint("TOPLEFT", root, "TOPLEFT", 0, 0)
@@ -1767,7 +1767,8 @@ end
 -- The area the zoom fits the canvas into, with its size in its own units.
 function W.ZoomFillArea()
   if not M.area then return nil end
-  return M.area, M.screenWidth, M.areaHeight
+  -- The header's height: the canvas fits below it at zoom 1.
+  return M.area, M.screenWidth, M.areaHeight, M.layout.headerHeight * M.scale
 end
 
 -- ---------------------------------------------------------------------------
