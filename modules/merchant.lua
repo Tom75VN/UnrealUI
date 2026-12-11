@@ -821,18 +821,66 @@ local function StyleBuyBackSlot()
   end
 end
 
-local function RefreshLastBuybackSlot()
-  local getCount = G("GetNumBuybackItems")
+-- The newest sale's slot: the highest occupied of the 12. A repurchase leaves
+-- a hole (merchant.buyback_sparse_indices_and_refresh), so GetNumBuybackItems,
+-- a count, is then not the last sale's index.
+local function LastBuybackIndex()
   local getInfo = G("GetBuybackItemInfo")
-  if type(getCount) ~= "function" or type(getInfo) ~= "function" then
-    return false
+  if type(getInfo) ~= "function" then return nil end
+  local i
+  for i = 12, 1, -1 do
+    local ok, name = pcall(getInfo, i)
+    if ok and type(name) == "string" and name ~= "" then return i end
   end
+  return nil
+end
 
-  local countOk, count = pcall(getCount)
-  count = countOk and tonumber(count) or 0
-  if count < 1 then return false end
+-- The last sale's index when the count no longer points at it, else nil.
+local function MovedBuybackIndex()
+  local index = LastBuybackIndex()
+  local getCount = G("GetNumBuybackItems")
+  if not index or type(getCount) ~= "function" then return nil end
+  local ok, count = pcall(getCount)
+  if ok and tonumber(count) == index then return nil end
+  return index
+end
 
-  local infoOk, name, texture, price, quantity, available = pcall(getInfo, count)
+local function LastBuybackTooltip()
+  local index = MovedBuybackIndex()
+  local button = G("MerchantBuyBackItemItemButton")
+  local tip = G("GameTooltip")
+  if not index or not button or not tip then return end
+  pcall(tip.SetOwner, tip, button, "ANCHOR_RIGHT")
+  pcall(tip.SetBuybackItem, tip, index)
+  pcall(tip.Show, tip)
+end
+
+-- The client's own button buys and describes slot GetNumBuybackItems; both
+-- follow the drawn item once a hole has moved it.
+local function HookLastBuybackButton(button)
+  if button.uuiLastBuybackHooked then return end
+  button.uuiLastBuybackHooked = true
+  U.PostHookScript(button, "OnEnter", LastBuybackTooltip)
+
+  local ok, stock = pcall(button.GetScript, button, "OnClick")
+  if not ok or type(stock) ~= "function" then return end
+  pcall(button.SetScript, button, "OnClick", function(...)
+    local index = MovedBuybackIndex()
+    local buy = index and G("BuybackItem")
+    if buy then
+      pcall(buy, index)
+    else
+      stock(...)
+    end
+  end)
+end
+
+local function RefreshLastBuybackSlot()
+  local getInfo = G("GetBuybackItemInfo")
+  local last = LastBuybackIndex()
+  if not last then return false end
+
+  local infoOk, name, texture, price, quantity, available = pcall(getInfo, last)
   if not infoOk or type(name) ~= "string" or name == "" then return false end
 
   local slot = G("MerchantBuyBackItem")
@@ -840,6 +888,7 @@ local function RefreshLastBuybackSlot()
   local icon = ResolveItemButtonIcon(
     itemButton, "MerchantBuyBackItemItemButtonIconTexture")
   if not slot or not itemButton then return false end
+  HookLastBuybackButton(itemButton)
 
   local nameRegion = G("MerchantBuyBackItemName")
   if nameRegion then pcall(nameRegion.SetText, nameRegion, name) end

@@ -267,6 +267,69 @@ function U.BagSpecialtyLabel(bag)
   return nil
 end
 
+-- The faded picture on a specialty bag's empty slots, so they can be told
+-- apart: a grey copy of the worn bag's icon; nil for the backpack, the
+-- keyring, bank bags and ordinary bags. Asked per empty slot, so the tooltip
+-- scan runs once per bag item; an unanswered scan is asked again 2s later.
+IS.ghostBags = {}
+
+IS.GHOST_SACK = "Interface\\PaperDoll\\UI-PaperDoll-Slot-Bag"
+IS.GHOST_ART = "Interface\\AddOns\\unrealUI\\media\\Textures\\bag-ghost\\"
+
+-- Ready-made grey icons (media/Textures/bag-ghost): SetDesaturated crushes
+-- midtones to near black on this client. Any other bag icon gets the sack.
+IS.ghostArt = {
+  inv_misc_ammo_bullet_01 = true, inv_misc_bag_09 = true,
+  inv_misc_bag_09_black = true, inv_misc_bag_09_blue = true,
+  inv_misc_bag_bigbagofenchantments = true,
+  inv_misc_bag_cenarionherbbag = true, inv_misc_bag_corefelclothbag = true,
+  inv_misc_bag_enchantedmageweave = true,
+  inv_misc_bag_enchantedrunecloth = true, inv_misc_bag_felclothbag = true,
+  inv_misc_bag_herbpouch = true, inv_misc_bag_satchelofcenarius = true,
+  inv_misc_bag_soulbag = true, inv_misc_quiver_01 = true,
+  inv_misc_quiver_02 = true, inv_misc_quiver_03 = true,
+  inv_misc_quiver_04 = true, inv_misc_quiver_06 = true,
+  inv_misc_quiver_07 = true, inv_misc_quiver_09 = true,
+  inv_misc_quiver_10 = true, inv_poison_mindnumbing = true,
+}
+
+function IS.GhostArt(icon)
+  local _, _, name = string.find(string.lower(icon), "([^\\/%.]+)[^\\/]*$")
+  if name and IS.ghostArt[name] then return IS.GHOST_ART .. name end
+  return IS.GHOST_SACK
+end
+
+-- Applied after each SetTexture. Faded by colour, as Texture:SetAlpha only
+-- darkens here; the sack is dimmed further to sit with the grey icons.
+function U.StyleBagGhost(region, texture)
+  local shade = texture == IS.GHOST_SACK and 0.65 or 0.75
+  pcall(region.SetVertexColor, region, shade, shade, shade)
+end
+
+function U.BagGhostIcon(bag)
+  if not bag or bag < 1 or bag > 4 then return nil end
+
+  local inventoryId = IS.BagInventoryId(bag)
+  local ok, icon = pcall(GetInventoryItemTexture, "player", inventoryId)
+  if not ok or not icon or icon == "" then return nil end
+  local nameOk, name = pcall(GetBagName, bag)
+  if not nameOk then name = nil end
+
+  local cached = IS.ghostBags[bag]
+  if not cached or cached.icon ~= icon or cached.name ~= name or
+     (cached.retryAt and GetTime() >= cached.retryAt) then
+    local ordinary = IS.OrdinaryBagSubtype()
+    local subtype = ordinary and IS.TooltipBagSubtype(inventoryId)
+    cached = { icon = icon, name = name,
+               special = subtype and subtype ~= ordinary and true or false,
+               retryAt = not subtype and GetTime() + 2 or nil }
+    IS.ghostBags[bag] = cached
+  end
+
+  if cached.special then return IS.GhostArt(icon) end
+  return nil
+end
+
 -- ---------------------------------------------------------------------------
 -- Ordering
 -- ---------------------------------------------------------------------------
@@ -286,7 +349,12 @@ end
 -- function for sorting" when a comparator is inconsistent, and a hand-written
 -- multi-field comparison over values that may each be nil is exactly how that
 -- happens.
+--
+-- Tooltip family per link, capped like core/itemcategory.lua's IC.cache:
+-- past the limit it starts over.
 IS.familyCache = {}
+IS.familyCacheCount = 0
+IS.FAMILY_CACHE_LIMIT = 2000
 
 -- Lowercase and erase changing quantities from a tooltip line. Keeping the
 -- localized words is intentional: two effects written the same way in any
@@ -355,7 +423,13 @@ function IS.ItemFamily(link, name)
     family = IS.NameFamily(name)
   end
 
-  if type(link) == "string" and link ~= "" then IS.familyCache[link] = family end
+  if type(link) == "string" and link ~= "" then
+    if IS.familyCacheCount >= IS.FAMILY_CACHE_LIMIT then
+      IS.familyCache, IS.familyCacheCount = {}, 0
+    end
+    IS.familyCache[link] = family
+    IS.familyCacheCount = IS.familyCacheCount + 1
+  end
   return family
 end
 

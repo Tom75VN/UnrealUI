@@ -852,8 +852,9 @@ end
 -- buttons' 128RedButton face and its MinimalScrollBar from this family. It
 -- adds that one window and no surface, the way mw.MediaAllowed does for the
 -- Classic talent window. Edit mode's windows (core/mover.lua,
--- core/moverpanel.lua) take the same exception (user request, 2026-10-25);
--- every other caller keeps the gate.
+-- core/moverpanel.lua) take the same exception (user request, 2026-10-25), as
+-- does the radial menu's desktop picker (core/radial.lua, user request
+-- 2026-12-10); every other caller keeps the gate.
 function U.ModernWowMetalFrame(frame, width, height, force)
   if not force and not mw.MediaAllowed() then return false end
   if not frame then return false end
@@ -2271,7 +2272,10 @@ end
 -- chat input has the same fault, modules/chat.lua FixInputColor). A dead or
 -- idle target gets no further refresh, so each label remembers its colour and
 -- is painted again on a slow pass.
+-- A colour that would read as black is written white instead.
 function mw.PaintHeaderLabel(label, r, g, b)
+  r, g, b = tonumber(r), tonumber(g), tonumber(b)
+  if not (r and g and b) or r + g + b <= 0.6 then r, g, b = 1, 1, 1 end
   label.uuiHeaderR, label.uuiHeaderG, label.uuiHeaderB = r, g, b
   pcall(label.SetTextColor, label, r, g, b, 1)
 end
@@ -2405,21 +2409,22 @@ function mw.ApplyHeaderInk(text)
     end
   end
 
+  -- Painted through the header painter so the slow repaint pass never brings
+  -- back the previous mode's colour on a target that gets no further refresh.
   if on then
     if text.name then
-      pcall(text.name.SetTextColor, text.name, M.Unpack(text.ink))
+      mw.PaintHeaderLabel(text.name, M.Unpack(text.ink))
     end
     if text.level then
-      pcall(text.level.SetTextColor, text.level, M.Unpack(text.ink))
+      mw.PaintHeaderLabel(text.level, M.Unpack(text.ink))
     end
   else
     -- The next header refresh recolours both; these are its starting points.
     if text.name then
-      pcall(text.name.SetTextColor, text.name,
-            M.Unpack(text.nameColor or M.color.text))
+      mw.PaintHeaderLabel(text.name, M.Unpack(text.nameColor or M.color.text))
     end
     if text.level then
-      pcall(text.level.SetTextColor, text.level, M.Unpack(M.color.textAccent))
+      mw.PaintHeaderLabel(text.level, M.Unpack(M.color.textAccent))
     end
     pcall(text.ringTint.Hide, text.ringTint)
   end
@@ -2850,6 +2855,24 @@ function mw.PlayerFXTick()
       if fx.cell > cfg.restColumns * cfg.restRows then fx.cell = 1 end
       mw.ShowRestingCell(fx.cell)
     end
+  end
+
+  -- Nothing animating: drop to the poll rate until combat or rest starts.
+  if not active and fx.alpha <= 0 then
+    fx.lastTick = nil
+    U.RegisterUpdate(fx.updateId, cfg.pollInterval, mw.PlayerFXIdleTick)
+  end
+end
+
+-- The idle half of the player FX: the same poll PlayerFXTick runs, at its
+-- own interval, with no per-frame work while there is nothing to draw.
+function mw.PlayerFXIdleTick()
+  local fx = mw.playerFX
+  mw.PlayerFXPoll()
+  if fx.combat or fx.resting then
+    fx.lastTick = nil
+    fx.pollTime = 0
+    U.RegisterUpdate(fx.updateId, 0, mw.PlayerFXTick)
   end
 end
 
@@ -4908,9 +4931,11 @@ end
 -- The same tab and close-button dressing for a themed window whose own module
 -- owns its drawing path (modules/spellbookmodernwow.lua). Gated on the theme
 -- only; that module has already checked its own surface.
-function U.ModernWowDressTab(tab)
-  if not mw.Active() then return false end
-  mw.DressTab(tab)
+-- `flip` draws the tab rounded at the top. `force` draws it under any theme,
+-- as U.ModernWowMetalFrame's does: the radial menu's desktop picker.
+function U.ModernWowDressTab(tab, flip, force)
+  if not force and not mw.Active() then return false end
+  mw.DressTab(tab, flip)
   return tab and tab.uuiModernWowTab and true or false
 end
 

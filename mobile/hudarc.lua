@@ -426,7 +426,7 @@ function arc.SeedSlots()
 end
 
 -- The fan's panel: Free mode, Page buttons and Bar layout (free mode only), Add button
--- (hudpins.lua). A slot's adds Choose spell first. Buttons exist in the
+-- (hudpins.lua), Add bar (hudbar.lua, free mode without Bar layout). A slot's adds Choose spell first. Buttons exist in the
 -- mobile Edit Mode only (editmode.lua records them).
 function arc.BuildPanel(frame, contentTop, slotPanel)
   local U = UnrealUI
@@ -447,6 +447,18 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
       onClick = function() if M.hudPins then M.hudPins.Add() end end,
     })
     table.insert(widgets, add)
+  end
+  -- Free mode without Bar layout: a bar among the free buttons (hudbar.lua
+  -- B.AddBar; user request 2026-12-11). Beside Add button on the fan's panel,
+  -- under Choose spell / Add button on a slot's.
+  local addBar
+  if button and M.hudBar then
+    addBar = button(frame, {
+      text = M.L("HUD_ADD_BAR"),
+      beside = true,
+      onClick = function() M.hudBar.AddBar() end,
+    })
+    table.insert(widgets, addBar)
   end
   -- A filled slot's panel: Clear slot on a line of its own.
   local clear = slotPanel and M.hudExtra and M.hudExtra.ClearButton(frame, arc.PanelAction)
@@ -506,6 +518,15 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
       add.text = full and string.format(M.L("HUD_ADD_BUTTON_MAX"), pins.max, pins.max)
         or M.L("HUD_ADD_BUTTON")
       add.SetEnabled(not full)
+    end
+    local bars = M.hudBar
+    if addBar and bars then
+      local full = bars.AllAdded()
+      local most = bars.count - bars.firstAdded + 1
+      addBar.text = full and string.format(M.L("HUD_ADD_BUTTON_MAX"), most, most)
+        or M.L("HUD_ADD_BAR")
+      addBar.SetEnabled(not full)
+      if addBar.SetShown then addBar.SetShown(arc.Free() and not arc.Bar()) end
     end
     check.SetValue(arc.Free())
     pages.SetValue(not arc.PagesOff())
@@ -594,6 +615,32 @@ function arc.Layer(anchor, button)
   local _, level = Call(button, "GetFrameLevel")
   local _, ownLevel = Call(anchor, "GetFrameLevel")
   if tonumber(level) and ownLevel ~= level then Call(anchor, "SetFrameLevel", level) end
+end
+
+-- Round HUD buttons draw whole over the spell bars: at a bar button's frame
+-- level the draw layers mix, and only the ring (ARTWORK) showed through its
+-- square art (user screenshot 2026-12-10). Only ever raises, so a button
+-- already higher (the Quick Menu's, a window's strata) is left alone.
+arc.lift = 4   -- levels over ActionButton1; the extra buttons sit one or two up
+arc.strataRank = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5,
+  FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+
+function arc.Lift(frame)
+  if not frame or Locked() then return end
+  local big = Global("ActionButton1")
+  local _, level = Call(big, "GetFrameLevel")
+  local _, strata = Call(big, "GetFrameStrata")
+  level = tonumber(level)
+  if not level or not strata then return end
+  local _, own = Call(frame, "GetFrameStrata")
+  local rank, ownRank = arc.strataRank[strata], arc.strataRank[own]
+  if rank and ownRank and ownRank > rank then return end
+  if own ~= strata then Call(frame, "SetFrameStrata", strata) end
+  local _, ownLevel = Call(frame, "GetFrameLevel")
+  ownLevel = tonumber(ownLevel)
+  if not ownLevel or ownLevel < level + arc.lift then
+    Call(frame, "SetFrameLevel", level + arc.lift)
+  end
 end
 
 local function PlaceInGroup(button, i, uiEff)
@@ -727,7 +774,7 @@ end
 -- takes no tap, so outside a stance the ActionButtons get it.
 arc.prefixes = { "ActionButton", "BonusActionButton" }
 
-function arc.Lift()
+function arc.LiftBonus()
   local i
   for i = 1, arc.last do
     local under = Global("ActionButton" .. i)
@@ -814,6 +861,7 @@ function arc.Anchor(name, button, uiEff)
       anchor:SetHeight(size)
     end
   end
+  arc.Lift(button)
   arc.Layer(anchor, button)
   arc.Register(name, anchor, x, y)
   return anchor
@@ -876,7 +924,7 @@ local function ApplyAll()
   end
   -- After the buttons: the art takes the big one's new scale.
   arc.Art(big)
-  arc.Lift()
+  arc.LiftBonus()
   for name in pairs(arc.native) do
     local button = Global(name)
     if button then arc.PlaceNative(name, button, uiEff) end

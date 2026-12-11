@@ -336,7 +336,7 @@ function SD.AuraItems(items)
   for n = 1, table.getn(toggles or {}) do
     local spec = toggles[n]
     -- spec.get/set: the desktop-only display by the minimap.
-    if not spec.get then
+    if not spec.get and (not spec.available or spec.available()) then
       SD.UfToggle(items, "aura." .. spec.key, spec.textKey, "GetAuraSetting",
                   "SetAuraSetting", spec.key)
     end

@@ -2406,15 +2406,30 @@ function CH:OnEnable()
   -- resizing (user report, 2026-09-20). The race is the client's, not
   -- modern-wow's, even though that is the theme the probe ran under.
   --
-  -- The cost is bounded: the body returns on the first check unless
-  -- CharacterFrame is open, and a pass that finds no drift writes nothing.
-  U.RegisterUpdate("character.tab-fit", 0, function()
-    if not frame or not frame.IsShown then return end
-    local ok, shown = pcall(frame.IsShown, frame)
-    if not ok or not shown then return end
+  -- Registered only while CharacterFrame is shown (OnShow / OnHide below); a
+  -- pass that finds no drift writes nothing, and a tick that finds the window
+  -- closed drops itself in case an OnHide was missed.
+  local function TabFitTick()
+    local ok, shown = false, nil
+    if frame and frame.IsShown then ok, shown = pcall(frame.IsShown, frame) end
+    if not ok or not shown then
+      U.UnregisterUpdate("character.tab-fit")
+      return
+    end
     SyncTabSelection()
     if TabFitDrifted() then LayoutTabs() end
+  end
+  local function StartTabFit()
+    U.RegisterUpdate("character.tab-fit", 0, TabFitTick)
+  end
+  U.PostHookScript(frame, "OnShow", StartTabFit)
+  U.PostHookScript(frame, "OnHide", function()
+    U.UnregisterUpdate("character.tab-fit")
   end)
+  if frame and frame.IsShown then
+    local ok, shown = pcall(frame.IsShown, frame)
+    if ok and shown then StartTabFit() end
+  end
 
   -- The client shows and hides the Pet tab with the pet itself. Re-laying the
   -- run out here keeps the fit correct when that happens while the sheet is

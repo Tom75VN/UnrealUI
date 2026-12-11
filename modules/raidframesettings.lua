@@ -221,7 +221,96 @@ function U.RefreshRaidFrameSettingsView()
   if rfs.refresh then rfs.refresh() end
 end
 
+-- The cell size sliders beside edit mode's Raid anchor and, with raid-style
+-- party frames, the Party anchor (user request, 2026-12-10). Both write the one
+-- shared setting the page does. Two rows: the width across, the heights below.
+rfs.SIZE_SLIDERS = {
+  { key = "width", text = "RF_WIDTH", x = 0, y = 0, width = 318 },
+  { key = "healthHeight", text = "RF_HEALTH_HEIGHT", x = 0, y = 52, width = 150 },
+  { key = "powerHeight", text = "RF_POWER_HEIGHT", x = 168, y = 52, width = 150 },
+}
+
+-- x, y place the first track. Returns the sliders and their re-read.
+function U.CreateRaidSizeSliders(frame, namePrefix, x, y)
+  local sliders = {}
+  local i
+  for i = 1, table.getn(rfs.SIZE_SLIDERS) do
+    local spec = rfs.SIZE_SLIDERS[i]
+    local limit = U.RaidFrameLimits(spec.key)
+    local slider = U.CreateSlider(frame, {
+      name = namePrefix .. "Raid" .. spec.key,
+      text = U.L(spec.text),
+      width = spec.width,
+      boxWidth = 60,
+      min = limit.min,
+      max = limit.max,
+      step = limit.step,
+      value = tonumber(U.GetRaidFrameSetting(spec.key)) or limit.min,
+      -- Resizing grows the anchor under the panel; hold the panel still.
+      onInputStart = function() U.FreezeMoverPanel() end,
+      onChange = function(value) U.SetRaidFrameSetting(spec.key, value) end,
+    })
+    slider.SetPoint("TOPLEFT", frame, "TOPLEFT", x + spec.x, y - spec.y)
+    table.insert(sliders, slider)
+  end
+
+  local function Refresh()
+    local n
+    for n = 1, table.getn(sliders) do
+      local key = rfs.SIZE_SLIDERS[n].key
+      sliders[n].SetValue(tonumber(U.GetRaidFrameSetting(key)) or
+                          U.RaidFrameLimits(key).min)
+    end
+  end
+
+  return sliders, Refresh
+end
+
+-- Hides one of those sliders and keeps it hidden through the panel's own
+-- show pass (core/moverpanel.lua). Call from the panel's refresh: the settings
+-- art replaces uuiSetShown after the build.
+function U.GateRaidSizeSlider(slider, shown)
+  -- The mobile editor's recorded control has no parts (mobile/editmode.lua).
+  if not slider.uuiParts then
+    slider.SetShown(shown)
+    return
+  end
+  if not slider.uuiRaidGated then
+    local previous = slider.uuiSetShown
+    slider.uuiRaidGated = true
+    slider.uuiSetShown = function(show)
+      show = show and slider.uuiRaidShown
+      if previous then
+        previous(show)
+        return
+      end
+      local i
+      for i = 1, table.getn(slider.uuiParts) do
+        local part = slider.uuiParts[i]
+        if show then part:Show() else part:Hide() end
+      end
+    end
+  end
+  slider.uuiRaidShown = shown and true or false
+  slider.uuiSetShown(shown)
+end
+
+function rfs.BuildMoverPanel(frame, contentTop)
+  return U.CreateRaidSizeSliders(frame, "UnrealUIRaidMover",
+                                 U.MoverPanelPad(), contentTop - 18)
+end
+
 function U.RegisterRaidFrameSettings()
+  if type(U.RegisterMoverPanel) == "function" then
+    U.RegisterMoverPanel("raid", {
+      name = "UnrealUIRaidMoverSettings",
+      width = 318 + U.MoverPanelPad() * 2,
+      height = -U.MoverPanelContentTop() + 108,
+      build = rfs.BuildMoverPanel,
+      title = function() return U.L("MOVER_LABEL_RAID") end,
+    })
+  end
+
   if type(U.RegisterSettingsGroup) ~= "function" then return end
   U.RegisterSettingsGroup(rfs.GROUP, U.L("SETTINGS_PAGE_RAID"),
                           { defaultPage = rfs.GROUP .. ".general" })

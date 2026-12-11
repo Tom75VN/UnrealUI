@@ -514,6 +514,11 @@ function U.LoadConfig()
 
   characterKey = CharacterProfileName()
   local active = UnrealUIProfileDB.active
+  -- The assignment wins: it follows a rename made on another character. Not for
+  -- the placeholder key, which several characters could share.
+  if characterKey ~= "Character Profile" and assignments[characterKey] then
+    active = assignments[characterKey]
+  end
   if not IsSafeProfileName(active) or type(profiles[active]) ~= "table" then
     active = characterKey
     if type(profiles[active]) ~= "table" then
@@ -630,6 +635,16 @@ function U.GetDeletableProfileNames()
   return result
 end
 
+-- The characters assigned to a profile, "Name - Realm", sorted.
+function U.GetProfileUsers(name)
+  local users, key = {}, nil
+  for key in pairs(assignments or {}) do
+    if assignments[key] == name then table.insert(users, key) end
+  end
+  table.sort(users)
+  return users
+end
+
 function U.SelectProfile(name)
   return SetActiveProfile(name)
 end
@@ -660,6 +675,23 @@ function U.DeleteProfile(name)
     if assignments[key] == name then return false end
   end
   profiles[name] = nil
+  return true
+end
+
+-- Other characters' per-character files still hold the old name until they log
+-- in; U.LoadConfig follows the account-wide assignment, which is moved here.
+function U.RenameProfile(oldName, newName)
+  if not IsSafeProfileName(oldName) or type(profiles[oldName]) ~= "table" or
+     not IsSafeProfileName(newName) then
+    return false, "invalid"
+  end
+  if type(profiles[newName]) == "table" then return false, "exists" end
+  profiles[newName], profiles[oldName] = profiles[oldName], nil
+  local key
+  for key in pairs(assignments or {}) do
+    if assignments[key] == oldName then assignments[key] = newName end
+  end
+  if UnrealUIProfileDB.active == oldName then UnrealUIProfileDB.active = newName end
   return true
 end
 
@@ -718,21 +750,32 @@ end
 -- Module settings
 -- ---------------------------------------------------------------------------
 
+-- name -> the settings table last confirmed to be a table, so a repeat call
+-- skips that type() check. Weak values: a replaced profile's tables go away.
+local knownModuleTables = setmetatable({}, { __mode = "v" })
+
 -- Returns the module's settings table, creating it from the supplied defaults
 -- on first use. Modules own their own defaults so core does not accumulate a
--- central schema for every feature.
+-- central schema for every feature. Every caller passes a table or nothing.
 function U.ModuleConfig(name, moduleDefaults)
   if not U.db then return moduleDefaults or {} end
 
-  if type(U.db.modules[name]) ~= "table" then
-    U.db.modules[name] = {}
-  end
-
   local settings = U.db.modules[name]
-  if type(moduleDefaults) == "table" then
+  if settings == nil or (settings ~= knownModuleTables[name] and
+                         type(settings) ~= "table") then
+    settings = {}
+    U.db.modules[name] = settings
+  end
+  knownModuleTables[name] = settings
+  if moduleDefaults then
+    -- Called from refresh paths; type() is a Lua wrapper here
+    -- (lua.type_is_client_lua_wrapper), so a value equal to its default
+    -- skips both type() calls. Same result: equal values share a type.
     local key, value
     for key, value in pairs(moduleDefaults) do
-      if type(settings[key]) ~= type(value) then
+      local current = settings[key]
+      if current ~= value and
+         (current == nil or type(current) ~= type(value)) then
         settings[key] = value
       end
     end

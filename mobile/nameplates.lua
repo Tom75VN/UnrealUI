@@ -125,11 +125,18 @@ local function Global(name)
 end
 np.Global = Global
 
+-- Named helpers for pcall on the per-frame and per-refresh paths below: a
+-- closure handed to pcall was a fresh allocation on every call, several per
+-- plate on every frame.
+local function IndexOf(object, key) return object[key] end
+local function PackRegions(frame) return { frame:GetRegions() } end
+local function PackChildren(frame) return { frame:GetChildren() } end
+
 -- A method read and call that cannot error (desktop Call).
 local function Call(object, method)
   if not object then return nil end
-  local ok, fn = pcall(function() return object[method] end)
-  if not ok or type(fn) ~= "function" then return nil end
+  local ok, fn = pcall(IndexOf, object, method)
+  if not ok or not fn then return nil end
   local ok2, a, b, c, d = pcall(fn, object)
   if not ok2 then return nil end
   return a, b, c, d
@@ -166,6 +173,7 @@ np.DEFAULTS = {
   showHealthText = true,
   showName = true,
   showAuras = true,
+  onlyMyAuras = false,
   auraPosition = "TOPLEFT",
   auraGap = 16,
   attachTargetCast = true,
@@ -209,6 +217,13 @@ np.DEFAULTS = {
   raidIconSize = 16,
   raidIconX = 0,
   raidIconY = 0,
+  showDistance = false,
+  distancePos = "RIGHT",
+  distanceX = 0,
+  distanceY = 0,
+  frameDistancePos = "LEFT",
+  frameDistanceX = 0,
+  frameDistanceY = 0,
 }
 np.cfg = np.DEFAULTS
 np.cfgBound = false
@@ -438,7 +453,7 @@ function np.Classify(frame)
       return np.Reject("named-frame")
     end
   end
-  local ok, regions = pcall(function() return { frame:GetRegions() } end)
+  local ok, regions = pcall(PackRegions, frame)
   if not ok or type(regions) ~= "table" then return np.Reject("no-regions") end
 
   local parts = { textures = {}, fontstrings = {} }
@@ -463,12 +478,12 @@ function np.Classify(frame)
     end
   end
 
-  local kidsOk, kids = pcall(function() return { frame:GetChildren() } end)
+  local kidsOk, kids = pcall(PackChildren, frame)
   if kidsOk and type(kids) == "table" then
     for i = 1, table.getn(kids) do
       local kid = kids[i]
-      local hasValue = false
-      pcall(function() hasValue = type(kid.GetValue) == "function" end)
+      local valueOk, getValue = pcall(IndexOf, kid, "GetValue")
+      local hasValue = valueOk and type(getValue) == "function"
       if hasValue or Call(kid, "GetObjectType") == "StatusBar" then
         if not parts.healthbar then parts.healthbar = kid
         elseif not parts.castbar then parts.castbar = kid end
@@ -502,19 +517,20 @@ function np.ResolveText(parts)
 end
 
 local function MuteTexture(region)
-  pcall(function() region:SetTexture(nil) end)
-  pcall(function() region:SetAlpha(0) end)
+  if not region then return end
+  pcall(region.SetTexture, region, nil)
+  pcall(region.SetAlpha, region, 0)
 end
 
 -- Alpha alone leaves a native fill drawn (statusbar.native_fill_hide_routes):
 -- a transparent fill texture, collapsed, and its own regions muted.
 local function MuteBar(bar)
   if not bar then return end
-  pcall(function() bar:SetStatusBarTexture(np.clearTexture) end)
-  pcall(function() bar:SetAlpha(0) end)
-  pcall(function() bar:SetHeight(0.01) end)
-  pcall(function() bar:SetWidth(0.01) end)
-  local ok, regions = pcall(function() return { bar:GetRegions() } end)
+  pcall(bar.SetStatusBarTexture, bar, np.clearTexture)
+  pcall(bar.SetAlpha, bar, 0)
+  pcall(bar.SetHeight, bar, 0.01)
+  pcall(bar.SetWidth, bar, 0.01)
+  local ok, regions = pcall(PackRegions, bar)
   if not ok or type(regions) ~= "table" then return end
   local i
   for i = 1, table.getn(regions) do
@@ -526,20 +542,20 @@ end
 -- and drew it despite alpha 0, but keeps our anchor (emulator 2026-12-04).
 -- GetText still reads it.
 local function MuteFont(fs)
+  if not fs then return end
   local _, size, flags = Call(fs, "GetFont")
-  pcall(function() fs:SetFont(np.invisibleFont, tonumber(size) or 12, flags) end)
-  pcall(function() fs:SetAlpha(0) end)
-  pcall(function()
-    fs:ClearAllPoints()
-    fs:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", -2000, -2000)
-  end)
+  pcall(fs.SetFont, fs, np.invisibleFont, tonumber(size) or 12, flags)
+  pcall(fs.SetAlpha, fs, 0)
+  if pcall(fs.ClearAllPoints, fs) then
+    pcall(fs.SetPoint, fs, "TOPRIGHT", UIParent, "BOTTOMLEFT", -2000, -2000)
+  end
 end
 
 -- Every fontstring of the plate, its child frames and theirs (user report
 -- 2026-12-02: a second, native level showed under the bar): the plate's own
 -- region list at discovery time missed it. Our overlay is skipped.
 local function MuteFonts(frame, overlay, depth)
-  local ok, regions = pcall(function() return { frame:GetRegions() } end)
+  local ok, regions = pcall(PackRegions, frame)
   local i
   if ok and type(regions) == "table" then
     for i = 1, table.getn(regions) do
@@ -549,7 +565,7 @@ local function MuteFonts(frame, overlay, depth)
     end
   end
   if depth <= 0 then return end
-  local kidsOk, kids = pcall(function() return { frame:GetChildren() } end)
+  local kidsOk, kids = pcall(PackChildren, frame)
   if not kidsOk or type(kids) ~= "table" then return end
   for i = 1, table.getn(kids) do
     if kids[i] ~= overlay then MuteFonts(kids[i], overlay, depth - 1) end
@@ -566,7 +582,7 @@ function np.Mute(parts, plate, overlay)
   for i = 1, table.getn(parts.textures) do
     local region = parts.textures[i]
     if region == parts.raidicon then
-      pcall(function() region:SetAlpha(0) end)
+      if region then pcall(region.SetAlpha, region, 0) end
     else
       MuteTexture(region)
     end
@@ -574,13 +590,14 @@ function np.Mute(parts, plate, overlay)
   for i = 1, table.getn(parts.fontstrings) do
     MuteFont(parts.fontstrings[i])
   end
-  local ok, children = pcall(function() return { plate:GetChildren() } end)
+  local ok, children = pcall(PackChildren, plate)
   if not ok or type(children) ~= "table" then return end
   for i = 1, table.getn(children) do
     local child = children[i]
-    if child ~= overlay and child ~= parts.healthbar and child ~= parts.castbar then
-      pcall(function() child:Hide() end)
-      pcall(function() child:SetAlpha(0) end)
+    if child and child ~= overlay and child ~= parts.healthbar and
+       child ~= parts.castbar then
+      pcall(child.Hide, child)
+      pcall(child.SetAlpha, child, 0)
     end
   end
 end
@@ -1039,7 +1056,8 @@ function np.Scan()
     np.nextSweep = now + np.SWEEP
     np.scanned = 0
   end
-  local ok, kids = pcall(function() return { world:GetChildren() } end)
+  if not world then return end
+  local ok, kids = pcall(PackChildren, world)
   if not ok or type(kids) ~= "table" then return end
   local last = math.min(count, np.scanned + np.CLASSIFY_PER_TICK)
   local i

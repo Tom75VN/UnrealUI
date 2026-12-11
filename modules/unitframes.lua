@@ -405,6 +405,12 @@ local function SuppressStockFrames(units, party)
   end
 
   if party then
+    -- The client's own dark backdrop behind its party rows, a UIParent child
+    -- (frame scan on a player's screen: PartyMemberBackground 134x10, shown
+    -- only while grouped; the black box vanished when they left the party).
+    -- Nothing hid it, so it stayed as a black box once our rows replaced the
+    -- native ones. Same "party" group as the rows: re-hidden on roster events.
+    U.SuppressNativeFrame("PartyMemberBackground", "party")
     local i
     for i = 1, PARTY_COUNT do
       local root = "PartyMemberFrame" .. i
@@ -2755,6 +2761,7 @@ local function BuildHappinessIndicator(frame, border)
     topOffset = MODERN_HAPPINESS_TOP_OFFSET
     rightOffset = MODERN_HAPPINESS_RIGHT_OFFSET
   end
+  if U.mobile then size = size * M.petHappiness.mobileScale end
 
   local badge = CreateFrame("Frame", nil, box)
   badge:SetWidth(size)
@@ -2945,7 +2952,10 @@ function UF.restIconFX.Start(frame)
   frame.restIconLastTick = UF.restIconFX.Now()
   UF.restIconFX.SetCell(frame, frame.restIconCell)
   pcall(frame.restIcon.Show, frame.restIcon)
-  U.RegisterUpdate(UF.restIconFX.updateId, 0, UF.restIconFX.Tick)
+  -- At the flipbook's own cell rate rather than every rendered frame: Tick
+  -- steps by real elapsed time, so the animation speed is unchanged.
+  U.RegisterUpdate(UF.restIconFX.updateId, M.unitFrame.restIconFX.interval or 0,
+                   UF.restIconFX.Tick)
 end
 
 -- Same raised-child-layer guard as the classification icon and happiness
@@ -5563,6 +5573,107 @@ end
 -- Keeping these in one callback prevents separate timers from stacking their
 -- work on the same render tick once per second.
 local refreshCycle = 0
+-- ---------------------------------------------------------------------------
+-- Target distance
+--
+-- Yards to the target beside the target frame (core/targetrange.lua) while
+-- the nameplates' "Show target distance" is on and the target's nameplate is
+-- not up to show it (no separate option, user request 2026-12-10): the
+-- locator keeps a still target's place past the nameplate's reach and every
+-- spell's range. The side of the frame and the offsets are the nameplates'
+-- frameDistancePos / frameDistanceX / frameDistanceY (user request
+-- 2026-12-10), read on every tick so a change shows within 0.2 s; LEFT by
+-- default, facing the player frame: the right side holds the classification
+-- icon and `modern`'s portrait square, above and below the aura rows and the
+-- target-of-target. Under Classic the client's art is drawn around a smaller
+-- anchor, so the text clears that art's drawn edges and centres on it
+-- (classicNative.Outline); under `modern` RIGHT clears the portrait square.
+-- Built on first use; rides the 0.2 s unit tick.
+-- ---------------------------------------------------------------------------
+UF.distance = { GAP = 4 }
+
+function UF.distance.Place(frame)
+  local d = UF.distance
+  local modules = U.db and U.db.modules
+  local cfg = modules and modules.nameplates
+  local pos = cfg and cfg.frameDistancePos or "LEFT"
+  local ox = cfg and cfg.frameDistanceX or 0
+  local oy = cfg and cfg.frameDistanceY or 0
+
+  -- How far the drawn frame reaches past the anchor on each side, and its
+  -- centre from the anchor's.
+  local left, right, bottom, top = classicNative.Outline(frame, "target")
+  local cx, cy = 0, 0
+  if left then
+    cx, cy = (right - left) / 2, (top - bottom) / 2
+    left, right = math.max(left, 0), math.max(right, 0)
+    bottom, top = math.max(bottom, 0), math.max(top, 0)
+  else
+    left, right, bottom, top = 0, 0, 0, 0
+    local box = frame.portrait
+    if box and box.uuiSquareRight and box:IsShown() then
+      right = math.max((tonumber(box:GetWidth()) or 0) - U.BorderSize(), 0)
+    end
+  end
+
+  local gap = d.GAP
+  local point, relative, x, y
+  if pos == "RIGHT" then
+    point, relative, x, y = "LEFT", "RIGHT", gap + right, cy
+  elseif pos == "TOP" then
+    point, relative, x, y = "BOTTOM", "TOP", cx, gap + top
+  elseif pos == "BOTTOM" then
+    point, relative, x, y = "TOP", "BOTTOM", cx, -gap - bottom
+  elseif pos == "CENTER" then
+    point, relative, x, y = "CENTER", "CENTER", cx, cy
+  else
+    point, relative, x, y = "RIGHT", "LEFT", -gap - left, cy
+  end
+  x, y = math.floor(x + ox + 0.5), math.floor(y + oy + 0.5)
+  if x == d.x and y == d.y and point == d.point then return end
+  d.x, d.y, d.point = x, y, point
+  d.label:ClearAllPoints()
+  d.label:SetPoint(point, frame, relative, x, y)
+end
+
+function UF.distance.Refresh()
+  local d = UF.distance
+  local frame = frames.target
+  if not frame then return end
+  local text
+  local measure = U.TargetRangeOffPlate
+  if measure then text = measure() end
+  if not text then
+    if d.shown then
+      d.label:Hide()
+      d.shown = false
+    end
+    return
+  end
+  if not d.label then
+    d.label = U.CreateLabel(frame, {
+      size = M.fontSize.normal,
+      color = M.color.text,
+      inherits = "GameFontNormalSmall",
+      fontRole = "unitframe",
+      justify = "RIGHT",
+    })
+    if not d.label then return end
+    pcall(U.SetFont, d.label, M.fontSize.normal, "OUTLINE", "unitframe", true)
+    pcall(U.ClearTextShadow, d.label)
+    d.shown = true
+  end
+  d.Place(frame)
+  if text ~= d.text then
+    d.text = text
+    d.label:SetText(text)
+  end
+  if not d.shown then
+    d.label:Show()
+    d.shown = true
+  end
+end
+
 local function RefreshScheduledUnits()
   if U.PerfDisabled and U.PerfDisabled("frames") then return end
 
@@ -5580,6 +5691,7 @@ local function RefreshScheduledUnits()
   -- rides the same tick the frames do.
   RefreshDruidMana()
   if comboPips and comboPips.druid then RefreshComboPoints() end
+  UF.distance.Refresh()
 
   -- Reflows the party block when a member's pet appears or disappears, and
   -- when edit mode opens or closes. Nothing here has an event either, and the
@@ -6101,15 +6213,13 @@ function U.PartyAnchorFrame()
   return frames[PARTY_ANCHOR]
 end
 
--- Party unit tokens stay populated with the player's raid subgroup. While the
--- raid frames (modules/raidframes.lua) draw the raid, keep the party block out
--- of it; with them off the party block stays. Edit mode still previews it so
--- its mover remains configurable.
+-- Party unit tokens stay populated with the player's raid subgroup. In a raid
+-- the party block always steps aside, whether UnrealUI's raid frames or
+-- another addon draw the raid (user decision 2026-12-11: it used to stay
+-- while UnrealUI's raid frames were off, and overlapped the other addon's).
+-- Edit mode still previews it so its mover remains configurable.
 function U.PartyFramesSuppressedByRaid()
   if type(U.IsUnlocked) == "function" and U.IsUnlocked() then return false end
-  if type(U.RaidFramesEnabled) ~= "function" or not U.RaidFramesEnabled() then
-    return false
-  end
   return ApiTruth("GetNumRaidMembers") and true or false
 end
 

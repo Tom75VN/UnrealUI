@@ -164,6 +164,9 @@ function np.BuildParts(overlay)
   overlay.guild = np.Label(overlay, np.GUILD_SIZE)
   overlay.guild:Hide()
 
+  overlay.distance = np.Label(overlay, np.Config().healthTextSize)
+  overlay.distance:Hide()
+
   local totem = overlay:CreateTexture(nil, "ARTWORK")
   totem:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   totem:SetPoint("CENTER", overlay.health, "CENTER", 0, 0)
@@ -569,24 +572,37 @@ function np.AuraIcon(overlay, index)
   local icon = np.Frame(overlay, auras.frame)
   icon.uuiRaise = 2
   -- Made after np.SetLevel ran: take the plate's level now.
-  pcall(icon.SetFrameLevel, icon, (overlay.isTarget and np.TARGET_LEVEL or 0) + 2)
+  local level = (overlay.isTarget and np.TARGET_LEVEL or 0) + 2
+  pcall(icon.SetFrameLevel, icon, level)
   local texture = icon:CreateTexture(nil, "ARTWORK")
   texture:SetAllPoints(icon)
   local art = auras.art
   local crop = art and art.iconCrop or 0.08
   texture:SetTexCoord(crop, 1 - crop, crop, 1 - crop)
   icon.texture = texture
+  -- A raised child for the radial timer, so the wipe covers the artwork and
+  -- the chrome and stack count stay on top of it (desktop modules/auras.lua).
+  local top = np.Frame(overlay, icon)
+  top.uuiRaise = 3
+  pcall(top.SetFrameLevel, top, level + 1)
+  icon.top = top
   if art and art.overlay and art.texture and art.sheet then
+    top:SetAllPoints(icon)
     local cell = art.overlay
-    local chrome = icon:CreateTexture(nil, "OVERLAY")
+    local chrome = top:CreateTexture(nil, "OVERLAY")
     chrome:SetTexture(art.texture)
     chrome:SetTexCoord(cell[1] / art.sheet[1], cell[3] / art.sheet[1],
                        cell[2] / art.sheet[2], cell[4] / art.sheet[2])
     icon.chrome = chrome
   else
+    -- Inset one unit: the wipe never covers the outline.
+    top:SetPoint("TOPLEFT", icon, "TOPLEFT", 1, -1)
+    top:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -1, 1)
     icon.edges = np.Edges(icon)
   end
-  icon.count = np.Label(icon, 9)
+  local U = UnrealUI
+  if U and U.CreateRadialWipe then icon.wipe = U.CreateRadialWipe(top) end
+  icon.count = np.Label(top, 9)
   icon.count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", art and 3 or 1, art and -2 or 0)
   icon.size = nil
   auras.icons[index] = icon
@@ -598,6 +614,9 @@ function np.SizeAuraIcon(icon, size, art)
   icon.size = size
   icon:SetWidth(size)
   icon:SetHeight(size)
+  if icon.wipe then
+    UnrealUI.SizeRadialWipe(icon.wipe, icon.chrome and size or size - 2)
+  end
   if icon.chrome then
     local inset = art.overlayInset or { left = 0, top = 0, right = 0, bottom = 0 }
     icon.chrome:ClearAllPoints()
@@ -641,40 +660,75 @@ function np.RefreshAuras(overlay)
   local gap = tonumber(cfg.auraGap) or 0
   local health = overlay.health
   local fn = np.Global("UnitDebuff")
+  -- Without UnitAura the caster is unknown, so everything stays drawn.
+  local U = UnrealUI
+  -- Timer starts and casters, tracked as the target frame's rows track them.
+  local track = nil
+  if not preview and U and U.TrackTargetDebuffs then
+    track = auras.track
+    if not track then
+      track = {}
+      auras.track = track
+    end
+    U.TrackTargetDebuffs(track)
+  end
+  local timers = U and U.GetAuraSetting and U.GetAuraSetting("showTimers")
+  local onlyMine = cfg.onlyMyAuras and
+                   (preview or (U and U.UnitAuraReady and U.UnitAuraReady()))
   local count = 0
   local i
   for i = 1, 16 do
-    local ok, texture, stacks, kind
+    local ok, texture, stacks, kind, mine, progress
     if preview then
       local aura = preview[i]
       ok = aura ~= nil
-      if aura then texture, stacks, kind = aura.texture, aura.count, aura.kind end
+      if aura then
+        texture, stacks, kind, mine = aura.texture, aura.count, aura.kind, aura.mine
+        if aura.duration then progress = aura.elapsed / aura.duration end
+      end
     else
       if type(fn) ~= "function" then break end
       ok, texture, stacks, kind = pcall(fn, "target", i)
     end
     if count >= np.AURA_MAX or not ok or not texture then break end
-    count = count + 1
-    local icon = np.AuraIcon(overlay, count)
-    np.SizeAuraIcon(icon, size, art)
-    icon.texture:SetTexture(texture)
-    stacks = tonumber(stacks) or 0
-    icon.count:SetText(stacks > 1 and tostring(stacks) or "")
-    if icon.edges then
-      local c = np.DEBUFF_COLOR[kind or "none"] or np.DEBUFF_COLOR.none
-      np.ShowEdges(icon.edges, true, c[1], c[2], c[3])
+    if track then
+      -- Same index as UnitDebuff.
+      mine = track.mine[i]
+      local entry = track.entry[i]
+      if entry and entry.duration then
+        progress = (now - entry.start) / entry.duration
+      end
     end
-    local x = (count - 1) * (size + spacing)
-    icon:ClearAllPoints()
-    if bottom then
-      icon:SetPoint(right and "TOPRIGHT" or "TOPLEFT", health,
-                    right and "BOTTOMRIGHT" or "BOTTOMLEFT", right and -x or x, -gap)
-    else
-      icon:SetPoint(right and "BOTTOMRIGHT" or "BOTTOMLEFT", health,
-                    right and "TOPRIGHT" or "TOPLEFT", right and -x or x,
-                    gap + overlay.overArt)
+    if mine or not onlyMine then
+      count = count + 1
+      local icon = np.AuraIcon(overlay, count)
+      np.SizeAuraIcon(icon, size, art)
+      icon.texture:SetTexture(texture)
+      stacks = tonumber(stacks) or 0
+      icon.count:SetText(stacks > 1 and tostring(stacks) or "")
+      if icon.wipe then
+        if timers and progress then
+          U.SetRadialWipeProgress(icon.wipe, progress)
+        else
+          U.HideRadialWipe(icon.wipe)
+        end
+      end
+      if icon.edges then
+        local c = np.DEBUFF_COLOR[kind or "none"] or np.DEBUFF_COLOR.none
+        np.ShowEdges(icon.edges, true, c[1], c[2], c[3])
+      end
+      local x = (count - 1) * (size + spacing)
+      icon:ClearAllPoints()
+      if bottom then
+        icon:SetPoint(right and "TOPRIGHT" or "TOPLEFT", health,
+                      right and "BOTTOMRIGHT" or "BOTTOMLEFT", right and -x or x, -gap)
+      else
+        icon:SetPoint(right and "BOTTOMRIGHT" or "BOTTOMLEFT", health,
+                      right and "TOPRIGHT" or "TOPLEFT", right and -x or x,
+                      gap + overlay.overArt)
+      end
+      icon:Show()
     end
-    icon:Show()
   end
   for i = count + 1, table.getn(auras.icons) do auras.icons[i]:Hide() end
   if count > 0 then auras.frame:Show() else auras.frame:Hide() end
@@ -815,6 +869,79 @@ function np.RefreshCombo(overlay)
   if count > 0 then combo.layer:Show() else combo.layer:Hide() end
 end
 
+-- Room debuffs take past the bar's top (side "TOP") or bottom edge while they
+-- show there.
+function np.AuraReach(overlay, side)
+  local auras = overlay.auras
+  local cfg = np.Config()
+  local corner = cfg.auraPosition
+  local at = (corner == "BOTTOMLEFT" or corner == "BOTTOMRIGHT") and "BOTTOM" or
+             "TOP"
+  if not auras or not cfg.showAuras or at ~= side then return 0 end
+  local icon = auras.icons[1]
+  if not icon or not icon:IsShown() or not auras.frame:IsShown() then return 0 end
+  return (tonumber(cfg.auraGap) or 0) + (side == "TOP" and overlay.overArt or 0) +
+         (auras.art and auras.art.size or 18)
+end
+
+-- The target's estimated distance (desktop style.RefreshDistance). After the
+-- combo points: BOTTOM sits under every row that shows there.
+function np.RefreshDistance(overlay)
+  local label = overlay.distance
+  local U = UnrealUI
+  if not label or not U or type(U.TargetRange) ~= "function" then return end
+  local cfg = np.Config()
+  local text = false
+  if cfg.showDistance and overlay.isTarget then
+    if overlay.preview then
+      text = U.TargetRangeText(10, 30)
+    else
+      text = U.TargetRange(overlay.plate) or false
+    end
+  end
+  local pos = cfg.distancePos
+  -- The rows the chosen side has to clear: under the bar, or the name row and
+  -- the debuffs above it.
+  local clear = 0
+  if text and pos == "BOTTOM" then
+    clear = np.BelowOffset(overlay, true)
+    if overlay.combo and overlay.combo.layer:IsShown() then
+      clear = clear + np.COMBO_GAP + cfg.comboSize
+    end
+    clear = math.max(clear, np.AuraReach(overlay, "BOTTOM"))
+  elseif text and pos == "TOP" then
+    clear = cfg.nameSize + 4 + overlay.overArt
+    local auras = np.AuraReach(overlay, "TOP")
+    if auras > 0 then clear = math.max(clear, auras + 4) end
+  end
+  if text == overlay.cache.distance and clear == overlay.cache.distanceClear then
+    return
+  end
+  overlay.cache.distance = text
+  overlay.cache.distanceClear = clear
+  if not text then
+    label:Hide()
+    return
+  end
+
+  local health = overlay.health
+  local x, y = cfg.distanceX, cfg.distanceY
+  label:ClearAllPoints()
+  if pos == "TOP" then
+    label:SetPoint("BOTTOM", health, "TOP", x, y + clear)
+  elseif pos == "BOTTOM" then
+    label:SetPoint("TOP", health, "BOTTOM", x, y - clear - 2)
+  elseif pos == "LEFT" then
+    label:SetPoint("RIGHT", health, "LEFT", x - 4, y)
+  elseif pos == "CENTER" then
+    label:SetPoint("CENTER", health, "CENTER", x, y)
+  else
+    label:SetPoint("LEFT", health, "RIGHT", x + 4 + np.LevelReach(overlay), y)
+  end
+  label:SetText(text)
+  label:Show()
+end
+
 -- After the health bar, in the desktop's order (cast before the rows under it).
 function np.RefreshParts(overlay, name)
   np.RefreshRaidIcon(overlay)
@@ -822,4 +949,5 @@ function np.RefreshParts(overlay, name)
   np.RefreshCast(overlay)
   np.RefreshGuild(overlay, name)
   np.RefreshCombo(overlay)
+  np.RefreshDistance(overlay)
 end

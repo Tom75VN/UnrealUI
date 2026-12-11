@@ -77,6 +77,8 @@ local function Geometry(native)
   end
   return x * factor, y * factor, width * factor, factor
 end
+-- Also used by mobile/camerastick.lua for the right stick.
+stick.Measure = Geometry
 
 -- Shared with mobile/pagebuttons.lua and mobile/petbar.lua, in UIParent
 -- units: the stick's centre, the client's width times Edit Mode's scale (what
@@ -457,9 +459,10 @@ end
 -- Interface\Icons\Ability_Rogue_Sprint, found by a frame scan read through
 -- adb 2026-11-30) is created at the first touch, after the strip above has
 -- run, so it is hidden on every move and every Sync. The frame stays shown and
--- keeps any input; only its alpha and textures go.
-function stick.HideBadge()
-  local badge = Global("LeftThumbstickTapBadge")
+-- keeps any input; only its alpha and textures go. `name`: another stick's
+-- badge (mobile/camerastick.lua).
+function stick.HideBadge(name)
+  local badge = Global(name or "LeftThumbstickTapBadge")
   if not badge then return end
   Call(badge, "SetAlpha", 0)
   StripTextures(badge)

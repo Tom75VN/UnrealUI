@@ -364,7 +364,7 @@ function mv.Preview(key)
     art:SetAllPoints(slot)
     art:EnableMouse(false)
     st = { art = art, strips = {}, inDisc = {}, disc = round.stripDisc,
-      view = round.ringView }
+      view = round.ringView, plain = true }   -- not an action slot: no tint
     local n
     for n = 1, round.strips do
       st.strips[n] = art:CreateTexture(nil, "BACKGROUND")

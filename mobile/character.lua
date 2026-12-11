@@ -5,14 +5,13 @@
 -- (quickmicrobar.lua).
 --
 --   Header: portrait in the journal's emblem ring, name, "Level n Race
---   Class", faction crest at the centre, Close at the right.
+--   Class", faction crest at the centre, Transmogrify and Close at the right.
 --   Left:   five tabs, all pages of this window. Reputation, Skills and
 --           Honor are drawn by mobile/characterpages.lua (CH.PAGES); a tab
 --           whose page did not build opens the client's own Character
 --           window on that page instead.
 --   Character page: the paper doll (four slot columns, the weapon row, the
---           model, turned by dragging it), the
---           Transmogrify button and the Quick View stat panel.
+--           model, turned by dragging it) and the Quick View stat panel.
 --   Stats page: the desktop stats panel's readout (modules/characterstats.lua)
 --           in three columns, each scrolled by finger; tapping a row shows
 --           the breakdown the desktop shows on hover.
@@ -100,7 +99,6 @@ CH.NEW = {
   tabSkills = "character-tab-skills",
   tabHonor = "character-tab-honor",
   ammoArrow = "character-ammo-arrow",
-  flourish = "character-button-flourish",     -- left half; mirrored on the right
 }
 CH.READY = {
   -- tools/make_mobile_character_tab_icons.py (user art, 2026-12-03)
@@ -144,11 +142,11 @@ CH.SPEC = {
   -- Most the holder's width may be of its height (about 0.56 on 16:9).
   MODEL_MAX_ASPECT = 0.58,
   WEAPON_TOP = 458, WEAPON_GAP = 22, AMMO_SIZE = 22,
-  TRANSMOG_TOP = 624, TRANSMOG_WIDTH = 460, TRANSMOG_HEIGHT = 88, TRANSMOG_SIZE = 34,
+  -- Header button, TRANSMOG_GAP left of Close.
+  TRANSMOG_WIDTH = 300, TRANSMOG_HEIGHT = 68, TRANSMOG_SIZE = 30, TRANSMOG_GAP = 20,
   -- Full-height doll (CH:DollScale): the most its heights stretch and its
   -- slots grow, and the least share of its alcove's width the slots leave.
   DOLL_MAX_STRETCH = 1.8, DOLL_MAX_GROW = 1.3, DOLL_MIN_ALCOVE = 0.75,
-  FLOURISH = 34,
   QUICK_TOP = 20, QUICK_HEIGHT = 560,
   QUICK_TITLE_X = 28, QUICK_TITLE_Y = 46, QUICK_TITLE_SIZE = 44, QUICK_HINT_SIZE = 23,
   QUICK_RULE_Y = 88, QUICK_RULE = 24, QUICK_ROWS_Y = 116, QUICK_ROW = 58,
@@ -202,7 +200,6 @@ CH.TABS = {
 -- a cursor move after TOUCH_GAP starts a new touch.
 CH.ROTATE_SPEED = 0.01
 CH.TOUCH_GAP = 0.2
-CH.TRANSMOG = "CharacterFrameTransmogButton"
 
 CH.built = false
 CH.buildFailed = false
@@ -550,6 +547,7 @@ function CH:Build()
     self.close.art = art(self.close, "ARTWORK", "Close")
     CH.Cover(self.close.art, self.close)
   end
+  self.transmog = self:FacedButton("Transmog", root, "Button_Dark", "transmog")
 
   -- Tabs.
   self.tabs = {}
@@ -599,13 +597,6 @@ function CH:Build()
 
   -- Mouse-less hit area for drag rotation (CH:StepTouch).
   self.dragArea = Client.CreateMobileJournalPanel(CH.NAME .. "DragArea", doll, 1)
-
-  self.transmog = self:FacedButton("Transmog", doll, "Button_Dark", "transmog")
-  if self.transmog then
-    self.transmog.flourishL = CH.Texture(self.transmog, "OVERLAY")
-    self.transmog.flourishR = CH.Texture(self.transmog, "OVERLAY")
-    Client.RaiseMobileJournalObject(self.transmog, doll, 3)
-  end
 
   -- Quick View.
   local quick = Client.CreateMobileJournalPanel(CH.NAME .. "Quick", content, 1)
@@ -752,6 +743,14 @@ function CH:LayoutHeader(spec, journal)
   CH.Pin(self.subtitle, "LEFT", root, "TOPLEFT", spec.NAME_X + spec.DIAMOND + spec.DIAMOND_GAP, -spec.SUB_Y)
   CH.At(self.close, W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH, journal.CLOSE_TOP,
     journal.CLOSE_WIDTH, journal.CLOSE_HEIGHT)
+  local t = self.transmog
+  if t then
+    CH.At(t, W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH - spec.TRANSMOG_GAP - spec.TRANSMOG_WIDTH,
+      journal.CLOSE_TOP + (journal.CLOSE_HEIGHT - spec.TRANSMOG_HEIGHT) / 2,
+      spec.TRANSMOG_WIDTH, spec.TRANSMOG_HEIGHT)
+    self.Client.PlaceMobileJournalSlices(t.slices, t, CH.S(spec.TRANSMOG_HEIGHT))
+    CH.Pin(t.label, "CENTER", t, "CENTER", 0, 2)
+  end
 end
 
 function CH:LayoutTabs(spec)
@@ -787,9 +786,7 @@ end
 -- character by `v`, so it stays as tall as its alcove. 1 and 1 at the
 -- layout's own height, where nothing moves.
 function CH:DollScale(spec, width, height)
-  local transmog = CH.Mine() and self.transmog and getglobal(CH.TRANSMOG) ~= nil
-  local natural = (transmog and spec.TRANSMOG_TOP + spec.TRANSMOG_HEIGHT or spec.WEAPON_TOP + spec.SLOT)
-    + spec.SLOT_TOP
+  local natural = spec.WEAPON_TOP + spec.SLOT + spec.SLOT_TOP
   local v = math.min(math.max(height / natural, 1), spec.DOLL_MAX_STRETCH)
   -- The alcove is the width less four slots, five gaps and RESIST; the
   -- slots may grow until it is DOLL_MIN_ALCOVE of its width at scale 1.
@@ -864,18 +861,6 @@ function CH:LayoutDoll(spec, x0, width, height)
 
   -- Drag area: the alcove between the slot columns, down to the weapon row.
   CH.At(self.dragArea, spaceLeft, modelTop, spaceRight - spaceLeft, weaponTop - modelTop, doll)
-
-  local t = self.transmog
-  if t then
-    CH.At(t, self.modelCentre - spec.TRANSMOG_WIDTH / 2, spec.TRANSMOG_TOP * v,
-      spec.TRANSMOG_WIDTH, spec.TRANSMOG_HEIGHT, doll)
-    self.Client.PlaceMobileJournalSlices(t.slices, t, CH.S(spec.TRANSMOG_HEIGHT))
-    CH.Pin(t.label, "CENTER", t, "CENTER", 0, 2)
-    CH.Pin(t.flourishL, "LEFT", t, "LEFT", 22, 0)
-    CH.Pin(t.flourishR, "RIGHT", t, "RIGHT", -22, 0)
-    self.Client.SetObjectSize(t.flourishL, CH.S(spec.FLOURISH * 2), CH.S(spec.FLOURISH))
-    self.Client.SetObjectSize(t.flourishR, CH.S(spec.FLOURISH * 2), CH.S(spec.FLOURISH))
-  end
 end
 
 -- Full height beside the doll; its six rows share the height under the rule
@@ -993,6 +978,14 @@ end
 function CH:DrawHeader(who)
   local spec, journal = CH.SPEC, self.Client.MOBILE_JOURNAL
   local color = journal.COLOR
+  local t = self.transmog
+  if t then
+    local available = CH.Mine() and CH.TransmogAvailable()
+    CH.Show(t, available)
+    if available then
+      CH.Fit(t.label, CH.L("TRANSMOG"), spec.TRANSMOG_SIZE, spec.TRANSMOG_WIDTH - 40, color.tabSelected)
+    end
+  end
   -- Out of range, the inspected player's portrait is left as drawn.
   if self.portrait and (CH.Mine() or not CH.inspect or CH.inspect.Live()) then
     CH.Call("SetPortraitTexture", self.portrait, CH.unit)
@@ -1106,6 +1099,17 @@ function CH:DrawSlot(slot)
   end
 end
 
+-- The client's own rule for its Character window button: transmog on, and
+-- no NPC needed. Its CharacterFrameTransmogButton is only made when that
+-- window is laid out, so the button is never looked up (traced on the
+-- emulator, 2026-12-10: TransmogFrame_LayoutCharacterButton).
+function CH.TransmogAvailable()
+  local rule = getglobal("TransmogFrame_ButtonModeAvailable")
+  if type(rule) ~= "function" then return false end
+  local ok, available = pcall(rule)
+  return ok and available and true or false
+end
+
 function CH:DrawDoll(who)
   local spec, color = CH.SPEC, self.Client.MOBILE_JOURNAL.COLOR
   local n
@@ -1127,22 +1131,6 @@ function CH:DrawDoll(who)
 
   CH.Show(self.ammoArrow, CH.Mine() and CH.NewArt("ammoArrow") ~= nil)
   if CH.NewArt("ammoArrow") then CH.SetTexture(self.ammoArrow, CH.NewArt("ammoArrow")) end
-
-  local t = self.transmog
-  if t then
-    local available = CH.Mine() and getglobal(CH.TRANSMOG) ~= nil
-    CH.Show(t, available)
-    if available then
-      CH.Fit(t.label, CH.L("TRANSMOG"), spec.TRANSMOG_SIZE, spec.TRANSMOG_WIDTH - spec.FLOURISH * 4 - 40, color.tabSelected)
-      local flourish = CH.NewArt("flourish")
-      CH.Show(t.flourishL, flourish ~= nil)
-      CH.Show(t.flourishR, flourish ~= nil)
-      if flourish then
-        CH.SetTexture(t.flourishL, flourish)
-        CH.SetTexture(t.flourishR, flourish, { 1, 0, 0, 1 })
-      end
-    end
-  end
 end
 
 function CH:DrawQuick()
@@ -1501,8 +1489,7 @@ function CH:HookNativeReturn()
   local page = getglobal("PaperDollFrame")
   if not page or type(page.HookScript) ~= "function" then return end
   local okShow = pcall(page.HookScript, page, "OnShow", function() CH.returnPending = true end)
-  local okHide = pcall(page.HookScript, page, "OnHide", function() CH.nativeDoll = false end)
-  self.returnHooked = okShow and okHide
+  self.returnHooked = okShow
 end
 
 -- The client's toggle hides its window when asked for the page it already
@@ -1521,26 +1508,18 @@ end
 
 function CH:ReturnFromNative()
   CH.returnPending = false
-  if self.shown or self.nativeDoll or not CH.Visible("PaperDollFrame") then return end
+  if self.shown or not CH.Visible("PaperDollFrame") then return end
   if not self:EnsureBuilt() then return end
   self:Open()
 end
 
--- The client's own Transmog button belongs to its Character window
--- (modules/characterstatspanel.lua): that window opens, then the button's
--- own click runs. Not yet verified on mobile.
+-- What the client's own button does: OpenTransmog raises TRANSMOG_SHOW
+-- and the client shows its TransmogFrame.
 function CH:Transmog()
-  local button = getglobal(CH.TRANSMOG)
-  if not button then return end
-  self.nativeDoll = true
-  self:OpenNative("PaperDollFrame")
-  local ok, handler = pcall(button.GetScript, button, "OnClick")
-  if ok and type(handler) == "function" then
-    local saved = this
-    this = button
-    pcall(handler)
-    this = saved
-  end
+  if not CH.TransmogAvailable() then return end
+  self:Close()
+  CH.Call("PlaySound", "igMainMenuOptionCheckBoxOn")
+  CH.Call("OpenTransmog")
 end
 
 function CH:OnTap(button)
@@ -1604,7 +1583,6 @@ end
 function CH:Open()
   if not self:EnsureBuilt() then return false end
   self.opens = self.opens + 1
-  self.nativeDoll = false
   self:CloseNative()
   if not self.shown then
     self.shown = true

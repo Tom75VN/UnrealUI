@@ -151,8 +151,18 @@ end
 
 -- Panel ---------------------------------------------------------------------------
 
--- Drawn by mobile/editmode.lua from these controls.
+-- Drawn by mobile/editmode.lua from these controls. "Full screen chat" is the
+-- Settings window's option (mobile/settingsdata.lua), here too (user request
+-- 2026-12-11).
 function CL.BuildPanel(frame, contentTop, contentWidth)
+  local full = U.CreateCheckbox(frame, {
+    name = "UnrealUIMobileChatFull",
+    text = M.L("SET_CHAT_FULL"),
+    hint = M.L("SET_CHAT_FULL_HINT"), card = true,
+    value = chat.FullEnabled(),
+    onChange = function(value) chat.SetFullEnabled(value) end,
+  })
+  full.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop)
   local slider = U.CreateSlider(frame, {
     name = "UnrealUIMobileChatTextSize",
     text = M.L("CHAT_LAYOUT_TEXT"),
@@ -162,8 +172,11 @@ function CL.BuildPanel(frame, contentTop, contentWidth)
     onInput = function(value) CL.SetTextSize(value, true) end,
     onChange = function(value) CL.SetTextSize(value) end,
   })
-  slider.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop)
-  return { slider }, function() slider.SetValue(CL.CurrentTextSize()) end
+  slider.SetPoint("TOPLEFT", frame, "TOPLEFT", U.MoverPanelPad(), contentTop - 24 - 18)
+  return { full, slider }, function()
+    full.SetValue(chat.FullEnabled())
+    slider.SetValue(CL.CurrentTextSize())
+  end
 end
 
 -- Resize grip ------------------------------------------------------------------
@@ -288,7 +301,7 @@ function CL.Register()
     U.RegisterMoverPanel(CL.ID, {
       name = "UnrealUIMobileChatMoverSettings",
       width = 280 + U.MoverPanelPad() * 2,
-      height = 80,
+      height = 80 + 24 + 18,
       build = CL.BuildPanel,
       title = function() return M.L("CHAT_LAYOUT_LABEL") end,
     })

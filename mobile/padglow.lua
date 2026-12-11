@@ -111,9 +111,10 @@ function Glow:Layout()
   local ratio = PG.Ratio(holder)
   local pad = self.pad * ratio
   w, h = w * into + 2 * pad, h * into + 2 * pad
-  local sign = math.floor(w * 10) .. "x" .. math.floor(h * 10)
-  if self.laid == sign then return end
-  self.laid = sign
+  -- Compared as numbers: no string built every frame.
+  local sw, sh = math.floor(w * 10), math.floor(h * 10)
+  if self.laid and self.laidW == sw and self.laidH == sh then return end
+  self.laid, self.laidW, self.laidH = true, sw, sh
   holder:ClearAllPoints()
   holder:SetPoint("TOPLEFT", target, "TOPLEFT", -pad / into, pad / into)
   holder:SetWidth(math.max(w, 1))
@@ -158,6 +159,8 @@ end
 -- glow sat on another row than the window's own); they follow its node
 -- instead (PG.node), and its glow stays off them.
 PG.claims = {}
+-- The radial wheel loads before this file (mobile/radial.lua).
+if PG.M.radialPad and PG.M.radialPad.Owns then table.insert(PG.claims, PG.M.radialPad.Owns) end
 
 function PG.Claimed(node)
   local n

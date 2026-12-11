@@ -29,10 +29,11 @@ local PS = {
 }
 U.ProfileShare = PS
 
--- Settings pages hide the share field and buttons (user request, 2026-12-09):
--- the client has no clipboard route for addons (knowledge
--- ui.system_clipboard_unavailable), so a string cannot leave the game. Set
--- true again once the client adds copy to clipboard (ROADMAP.md).
+-- The desktop settings page hides the share field and buttons: addons have no
+-- clipboard route there (knowledge ui.system_clipboard_unavailable), so a
+-- string cannot leave the game. Set true once the client adds copy to
+-- clipboard (ROADMAP.md). Mobile shows them (user request, 2026-12-10): the
+-- phone keyboard copies a field's text (mobile/settingsdata.lua).
 U.PROFILE_SHARE_SHOWN = false
 
 PS.CHAR, PS.VALUE = {}, {}

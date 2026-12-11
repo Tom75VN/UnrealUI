@@ -39,30 +39,37 @@ end
 -- Timed updates: one driver frame, shown only while something is registered.
 -- ---------------------------------------------------------------------------
 local updates = {}
+-- Ids due this tick; one list reused by every tick (no per-frame table).
+local dueIds = {}
 local driver = CreateFrame("Frame", nil, UIParent)
 driver:Hide()
 driver:SetScript("OnUpdate", function()
   local now = GetTime()
-  local due = {}
+  local due, count = dueIds, 0
   local id, entry
   local any = false
   for id, entry in pairs(updates) do
     any = true
-    if now >= entry.at then table.insert(due, id) end
+    if now >= entry.at then
+      count = count + 1
+      due[count] = id
+    end
   end
   if not any then
     driver:Hide()
     return
   end
   local i
-  for i = 1, table.getn(due) do
-    entry = updates[due[i]]
+  for i = 1, count do
+    id = due[i]
+    due[i] = nil
+    entry = updates[id]
     if entry then
       entry.at = now + entry.interval
       local ok, err = pcall(entry.run)
       if not ok then
-        updates[due[i]] = nil
-        U.Print(due[i] .. ": " .. tostring(err))
+        updates[id] = nil
+        U.Print(id .. ": " .. tostring(err))
       end
     end
   end

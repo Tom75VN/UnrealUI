@@ -43,7 +43,7 @@ local U = UnrealUI
 U.mobile = isMobile
 
 U.name      = "unrealUI"
-U.version   = "0.15.2"
+U.version   = "0.16.0"
 U.modules   = {}       -- name -> module table
 U.moduleOrder = {}     -- load/enable order, registration order
 U.ready     = false    -- set once PLAYER_LOGIN work has run
@@ -64,13 +64,26 @@ if not _getglobal then
   end
 end
 
+-- The thread's globals table, read directly: U.G runs in nearly every refresh,
+-- and type() is a Lua wrapper on this client (lua.type_is_client_lua_wrapper),
+-- so neither a type() check nor a pcall'd getglobal belongs on that path.
+-- Indexing honours the same metamethods getglobal does.
+local globalsTable
+if getfenv then
+  local ok, env = pcall(getfenv, 0)
+  if ok and env then globalsTable = env end
+end
+if not globalsTable and _G then globalsTable = _G end
+
 -- U.gOverride is nil in normal play. "/uui party test" (modules/partytest.lua)
 -- sets it to a name -> function table so UnrealUI's own reads see a fake
 -- party; other addons and the client never see it.
 function U.G(name)
-  if type(name) ~= "string" then return nil end
+  if name == nil then return nil end
   local override = U.gOverride
   if override and override[name] then return override[name] end
+  if globalsTable then return globalsTable[name] end
+  if type(name) ~= "string" then return nil end
   local ok, value = pcall(_getglobal, name)
   if ok then return value end
   return nil
@@ -201,7 +214,14 @@ local function ResolveEvent(a, b)
 end
 
 dispatcher:SetScript("OnEvent", function(a, b, c, d, e, f, g, h, i, j)
-  local event, shape = ResolveEvent(a, b)
+  -- This client's documented shape (self, event, ...) is recognised by
+  -- identity, without the two type() calls ResolveEvent makes.
+  local event, shape
+  if a == dispatcher and b ~= nil then
+    event, shape = b, 2
+  else
+    event, shape = ResolveEvent(a, b)
+  end
   if not event then return end
 
   local a1, a2, a3, a4, a5, a6, a7, a8
@@ -329,7 +349,15 @@ end
 -- it just built. Modules must still initialise visible state synchronously and
 -- treat OnUpdate purely as a refresh path.
 -- ---------------------------------------------------------------------------
-local updaters = {}
+-- Two lists: interval-0 updaters run on every rendered frame, timed ones only
+-- once their due time passes. The timed list is walked only when its earliest
+-- deadline is reached, so a permanent every-frame consumer no longer drags
+-- every 0.1-2s timer through the per-frame path (the single walk was 11% of
+-- all idle Lua, perf.addon_instruction_share_sampling). byId makes the
+-- frequent unregister of an absent id a single lookup.
+local frameUpdaters = {}
+local timedUpdaters = {}
+local updaterById = {}
 U.ticks = 0
 
 -- knowledge.json / scripts.onupdate_elapsed_only_via_arg1: this client passes
@@ -356,16 +384,19 @@ local _GetTime = GetTime
 local lastTickAt
 local clockVerified = false
 
+local getTimeIsFunction = type(_GetTime) == "function"
+
 local function ResolveElapsed(a, b)
-  if type(_GetTime) == "function" then
+  if getTimeIsFunction then
     local ok, now = true, nil
     if clockVerified then
       now = _GetTime()
     else
       ok, now = pcall(_GetTime)
-      if ok and type(now) == "number" then clockVerified = true end
+      if ok and type(now) == "number" then clockVerified = true
+      else ok = false end
     end
-    if ok and type(now) == "number" then
+    if ok and now then
       local delta = 0
       if lastTickAt then delta = now - lastTickAt end
       lastTickAt = now
@@ -386,93 +417,93 @@ end
 
 -- The driver still receives every rendered frame because active animations
 -- can request interval 0, but normal HUD timers are much slower. Keep one
--- monotonic scheduler clock and remember the earliest due callback so a
+-- monotonic scheduler clock and remember the earliest due timed callback so a
 -- high-FPS client does not walk every registered 0.1-2s timer on all the
--- intervening frames. Each entry stores when it was last accounted, so a new
+-- intervening frames. Each timed entry stores its absolute due time, so a new
 -- registration never inherits time that elapsed before it existed.
 local schedulerClock = 0
 local nextUpdateAt = nil
 
+-- Recorder brackets (core/perf.lua) only while /uui perf is running. Two
+-- things are measured by bracketing the call: which updaters ran inside this
+-- frame -- there is no intra-frame profiler here, but the delta the NEXT tick
+-- reports describes this frame, so core/perf.lua credits whatever fired in it
+-- -- and how much Lua heap each one leaves behind, which is the thing a
+-- periodic collection pause is made of.
+local function RunUpdater(entry)
+  local perf = U.perfActive
+  if perf and U.PerfUpdater then U.PerfUpdater(entry.id) end
+  local ok, err = pcall(entry.callback, entry.interval)
+  if perf and U.PerfUpdaterEnd then U.PerfUpdaterEnd() end
+  if not ok then
+    U.Error("updater " .. tostring(entry.id) .. ": " .. tostring(err))
+  end
+end
+
 dispatcher:SetScript("OnUpdate", function(a, b)
   local elapsed = ResolveElapsed(a, b)
-  U.ticks = U.ticks + 1
-  schedulerClock = schedulerClock + elapsed
+  local tick = U.ticks + 1
+  U.ticks = tick
+  local clock = schedulerClock + elapsed
+  schedulerClock = clock
 
   -- This delta is the only frame-time measurement this client can produce
   -- (debugprofilestop is a documented no-op here), so the recorder reads it
   -- before any updater has had a chance to add to the next one.
   if U.perfActive then U.PerfTick(elapsed) end
 
-  if nextUpdateAt == nil or schedulerClock < nextUpdateAt then return end
-
-  -- A callback may unregister itself (the enable fallback below does exactly
-  -- that), so entries can disappear mid-loop. Check the current slot after a
-  -- callback: if that entry removed itself, the item shifted into its place is
-  -- still visited rather than being skipped for this pass.
+  -- A callback may unregister itself or another entry, so entries can
+  -- disappear mid-loop. Check the current slot after a callback: if that
+  -- entry removed itself, the item shifted into its place is still visited
+  -- rather than being skipped for this pass. An updater registered by another
+  -- updater starts on the next driver frame; event registrations made between
+  -- frames remain eligible immediately on the next frame.
+  local list = frameUpdaters
   local n = 1
-  while n <= table.getn(updaters) do
-    local entry = updaters[n]
-    -- An updater registered by another updater starts on the next driver
-    -- frame, matching the old fixed-limit numeric loop. Event registrations
-    -- made between frames remain eligible immediately on the next frame.
-    if entry and entry.registeredTick < U.ticks then
-      entry.elapsed = entry.elapsed + (schedulerClock - entry.checkedAt)
-      entry.checkedAt = schedulerClock
-      if entry.elapsed >= entry.interval then
-        -- Carry the overshoot instead of zeroing. Zeroing restarted every
-        -- accumulator from the same point each time it fired, which is what
-        -- locked the equal-interval consumers together: unitframes.refresh,
-        -- auras.refresh and actionbar.state are all 0.2s and were all
-        -- registered inside the same OnEnable frame, so their accumulators
-        -- crossed the threshold on the same tick and stayed in phase for the
-        -- rest of the session. Every fifth of a second one render tick
-        -- inherited the complete unit-frame read, both debuff rows and the
-        -- whole action bar state sweep while the four ticks around it did
-        -- nothing. Subtracting keeps the offsets RegisterUpdate assigns below.
-        if entry.interval > 0 then
-          entry.elapsed = entry.elapsed - entry.interval
-          -- After a load stall the accumulator can be several intervals deep.
-          -- Firing once and dropping the backlog is right for every consumer
-          -- here -- they all recompute current state rather than integrate --
-          -- and it stops a hitch from being followed by a catch-up burst.
-          if entry.elapsed >= entry.interval then entry.elapsed = 0 end
-        else
-          entry.elapsed = 0
-        end
-        -- Recorder only, and only while /uui perf is running. Two things are
-        -- measured by bracketing the call: which updaters ran inside this
-        -- frame -- there is no intra-frame profiler here, but the delta the
-        -- NEXT tick reports describes this frame, so core/perf.lua credits
-        -- whatever fired in it -- and how much Lua heap each one leaves
-        -- behind, which is the thing a periodic collection pause is made of.
-        if U.perfActive and U.PerfUpdater then U.PerfUpdater(entry.id) end
+  local entry = list[1]
+  while entry do
+    if entry.registeredTick < tick then RunUpdater(entry) end
+    if list[n] == entry then n = n + 1 end
+    entry = list[n]
+  end
 
-        local ok, err = pcall(entry.callback, entry.interval)
+  if nextUpdateAt == nil or clock < nextUpdateAt then return end
 
-        if U.perfActive and U.PerfUpdaterEnd then U.PerfUpdaterEnd() end
-        if not ok then
-          U.Error("updater " .. tostring(entry.id) .. ": " .. tostring(err))
-        end
-      end
+  list = timedUpdaters
+  n = 1
+  entry = list[1]
+  while entry do
+    if entry.registeredTick < tick and clock >= entry.dueAt then
+      -- Carry the overshoot instead of restarting from now. Restarting locked
+      -- the equal-interval consumers together: unitframes.refresh,
+      -- auras.refresh and actionbar.state are all 0.2s and were all
+      -- registered inside the same OnEnable frame, so they crossed the
+      -- threshold on the same tick and stayed in phase for the rest of the
+      -- session. Advancing by the interval keeps the offsets RegisterUpdate
+      -- assigns below. After a load stall the deadline can be several
+      -- intervals behind; firing once and dropping the backlog is right for
+      -- every consumer here -- they all recompute current state rather than
+      -- integrate -- and it stops a hitch being followed by a catch-up burst.
+      local interval = entry.interval
+      local dueAt = entry.dueAt + interval
+      if dueAt <= clock then dueAt = clock + interval end
+      entry.dueAt = dueAt
+      RunUpdater(entry)
     end
-
-    if updaters[n] == entry then n = n + 1 end
+    if list[n] == entry then n = n + 1 end
+    entry = list[n]
   end
 
   -- Recompute only after a due pass. Registration can add a sooner deadline
   -- directly; unregistration may leave one harmless early wake, at which point
-  -- this pass corrects it. With no callbacks the driver avoids timer work
-  -- altogether until the next registration.
-  nextUpdateAt = nil
-  for n = 1, table.getn(updaters) do
-    local entry = updaters[n]
-    local remaining = entry.interval - entry.elapsed
-    if entry.interval <= 0 or remaining < 0 then remaining = 0 end
-    local dueAt = schedulerClock + remaining
-    if nextUpdateAt == nil or dueAt < nextUpdateAt then
-      nextUpdateAt = dueAt
-    end
+  -- this pass corrects it. With no timed callbacks the driver avoids timer
+  -- work altogether until the next registration.
+  local nextAt = nil
+  for n = 1, table.getn(list) do
+    local dueAt = list[n].dueAt
+    if nextAt == nil or dueAt < nextAt then nextAt = dueAt end
   end
+  nextUpdateAt = nextAt
 end)
 
 -- Spreads registrations across their own interval so two consumers asking for
@@ -494,33 +525,52 @@ function U.RegisterUpdate(id, interval, callback)
   if type(callback) ~= "function" then return end
   U.UnregisterUpdate(id)
   interval = tonumber(interval) or 0
+  if interval < 0 then interval = 0 end
   local phase = NextPhase(interval)
   local entry = {
     id = id,
     interval = interval,
-    -- Starting the accumulator part-way through the interval both offsets the
-    -- first fire and, because the tick loop now carries the overshoot rather
-    -- than zeroing, keeps that offset for every fire after it.
-    elapsed = phase,
-    checkedAt = schedulerClock,
     registeredTick = U.ticks,
     callback = callback,
   }
-  table.insert(updaters, entry)
+  if id ~= nil then updaterById[id] = entry end
 
-  local remaining = interval - phase
-  if interval <= 0 or remaining < 0 then remaining = 0 end
-  local dueAt = schedulerClock + remaining
+  if interval <= 0 then
+    entry.list = frameUpdaters
+    table.insert(frameUpdaters, entry)
+    return
+  end
+
+  -- Starting part-way through the interval both offsets the first fire and,
+  -- because the timed pass advances by the interval rather than restarting,
+  -- keeps that offset for every fire after it.
+  local dueAt = schedulerClock + (interval - phase)
+  entry.dueAt = dueAt
+  entry.list = timedUpdaters
+  table.insert(timedUpdaters, entry)
   if nextUpdateAt == nil or dueAt < nextUpdateAt then
     nextUpdateAt = dueAt
   end
 end
 
 function U.UnregisterUpdate(id)
+  if id == nil then return end
+  local entry = updaterById[id]
+  if not entry then return end
+  updaterById[id] = nil
+  local list = entry.list
   local n
-  for n = table.getn(updaters), 1, -1 do
-    if updaters[n].id == id then table.remove(updaters, n) end
+  for n = table.getn(list), 1, -1 do
+    if list[n] == entry then
+      table.remove(list, n)
+      return
+    end
   end
+end
+
+-- True while `id` is registered; lets a caller skip a redundant re-register.
+function U.IsUpdateRegistered(id)
+  return id ~= nil and updaterById[id] ~= nil
 end
 
 -- Runs `fn` once on the next shared-driver tick instead of inline, and drops
@@ -532,13 +582,36 @@ end
 -- handler that updates its own widget state after its script returns is still
 -- reporting the pre-click state to an inline hook. A later call with the same
 -- id replaces the pending one rather than queueing a second.
+--
+-- Event storms (UNIT_AURA, roster) call this many times a frame: a pending id
+-- only has its function swapped, and each id's runner is built once, so a
+-- repeated call allocates nothing.
+U.deferredFns = {}
+U.deferRunners = {}
+
 function U.DeferOnce(id, fn)
   if type(fn) ~= "function" then return end
-  U.RegisterUpdate(id, 0, function()
-    U.UnregisterUpdate(id)
-    local ok, err = pcall(fn)
-    if not ok then U.Error("deferred " .. tostring(id) .. ": " .. tostring(err)) end
-  end)
+  -- No id: a key of its own, so it still runs once and drops itself.
+  if id == nil then id = {} end
+  U.deferredFns[id] = fn
+  local entry = updaterById[id]
+  if entry and entry.deferred then return end
+  local runner = U.deferRunners[id]
+  if not runner then
+    runner = function()
+      U.UnregisterUpdate(id)
+      local pending = U.deferredFns[id]
+      U.deferredFns[id] = nil
+      if type(id) == "table" then U.deferRunners[id] = nil end
+      if not pending then return end
+      local ok, err = pcall(pending)
+      if not ok then U.Error("deferred " .. tostring(id) .. ": " .. tostring(err)) end
+    end
+    U.deferRunners[id] = runner
+  end
+  U.RegisterUpdate(id, 0, runner)
+  entry = updaterById[id]
+  if entry then entry.deferred = true end
 end
 
 -- ---------------------------------------------------------------------------

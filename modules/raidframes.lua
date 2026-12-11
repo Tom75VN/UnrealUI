@@ -143,8 +143,8 @@ local function Enabled()
   return U.GetRaidFrameSetting("enabled") and true or false
 end
 
--- Read by modules/unitframes.lua: the party block steps aside in a raid only
--- while these frames draw it.
+-- Whether these frames are on. The party block steps aside in any raid, on or
+-- off (U.PartyFramesSuppressedByRaid, modules/unitframes.lua).
 function U.RaidFramesEnabled()
   return Enabled()
 end

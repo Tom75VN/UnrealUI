@@ -156,6 +156,15 @@ function L.Refresh()
   end
 end
 
+-- Named, not a closure built every period.
+function L.Step()
+  if L.netElapsed >= L.netPeriod then
+    L.netElapsed = 0
+    L.ms = L.Read()
+  end
+  L.Refresh()
+end
+
 L.driver = CreateFrame("Frame", nil, UIParent)
 L.driver:SetScript("OnUpdate", function(a, b)
   local dt = tonumber(b) or tonumber(arg1) or 0
@@ -163,13 +172,7 @@ L.driver:SetScript("OnUpdate", function(a, b)
   L.netElapsed = L.netElapsed + dt
   if L.elapsed < L.period then return end
   L.elapsed = 0
-  local ok, err = pcall(function()
-    if L.netElapsed >= L.netPeriod then
-      L.netElapsed = 0
-      L.ms = L.Read()
-    end
-    L.Refresh()
-  end)
+  local ok, err = pcall(L.Step)
   if not ok and not L.failed then
     L.failed = true
     if UnrealUI and UnrealUI.Error then UnrealUI.Error("mobile latency: " .. tostring(err)) end

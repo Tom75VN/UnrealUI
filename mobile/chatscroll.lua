@@ -300,7 +300,8 @@ function CS.Over(x, y)
   local SC = M.scroll
   if SC.Over(chat.buttons and chat.buttons.close, x, y)
     or SC.Over(chat.buttons and chat.buttons.collapse, x, y)
-    or SC.Over(Global("ChatFrame1BottomButton"), x, y) then return false end
+    or SC.Over(Global("ChatFrame1BottomButton"), x, y)
+    or (chat.tabs and chat.tabs.Over(x, y)) then return false end
   local n
   for n = 1, table.getn(CS.menus) do
     local _, shown = Call(Global(CS.menus[n]), "IsVisible")

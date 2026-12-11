@@ -78,6 +78,9 @@ local PARTY_LAYOUT = {
   sliderWidth = 150,
   sliderColumn = 168,
   height = 292,
+  -- Raid-style frames only: the cell size sliders under the HoT section.
+  sizeSliders = 256,
+  sizeHeight = 104,
 }
 
 -- The party aura icon-size slider sits between the switches and the HoT
@@ -479,6 +482,31 @@ local TARGET_AURA_TOGGLES = {
     column = 1, row = 0 },
   { key = "belowFrame", textKey = "UF_MOVER_AURAS_BELOW",
     column = 0, row = 1 },
+  { key = "targetOnlyMine", textKey = "UF_MOVER_AURAS_ONLY_MINE",
+    column = 1, row = 1,
+    available = function()
+      return type(U.TargetOnlyMineAvailable) == "function" and
+             U.TargetOnlyMineAvailable()
+    end },
+  -- The target nameplate's own switch; nameplates have no mover of their own.
+  { key = "onlyMyAuras", textKey = "UF_MOVER_NAMEPLATE_ONLY_MINE",
+    column = 0, row = 2, width = CONTENT_WIDTH - 20,
+    get = function()
+      if U.mobile then
+        local np = UnrealUIMobile and UnrealUIMobile.nameplates
+        return np and np.Setting("onlyMyAuras")
+      end
+      return type(U.NameplateSetting) == "function" and
+             U.NameplateSetting("onlyMyAuras")
+    end,
+    set = function(value)
+      if U.mobile then
+        local np = UnrealUIMobile and UnrealUIMobile.nameplates
+        if np then np.SetSetting("onlyMyAuras", value) end
+      elseif type(U.SetNameplateSetting) == "function" then
+        U.SetNameplateSetting("onlyMyAuras", value)
+      end
+    end },
 }
 
 local function AuraValue(key)
@@ -509,12 +537,13 @@ local function BuildGroup(frame, pad, contentTop, groupY, specs, widgets,
   local i
   for i = 1, table.getn(specs) do
     local spec = specs[i]
-    if not spec.modernOnly or ModernPortraits() then
+    if (not spec.modernOnly or ModernPortraits()) and
+       (not spec.available or spec.available()) then
       local key = spec.key
       local toggle = U.CreateCheckbox(frame, {
         name = namePrefix .. key,
         text = U.L(spec.textKey),
-        textWidth = LABEL_WIDTH,
+        textWidth = spec.width or LABEL_WIDTH,
         value = SpecValue(spec),
         onChange = function(value)
           if spec.set then spec.set(value) else SetAuraValue(key, value) end
@@ -822,7 +851,26 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
     table.insert(widgets, slider)
   end
 
+  local sizeSliders, refreshSize
+  if raidStyle and type(U.CreateRaidSizeSliders) == "function" then
+    U.MoverPanelSection("layout")
+    sizeSliders, refreshSize = U.CreateRaidSizeSliders(
+      frame, "UnrealUIPartyFrameMover", pad,
+      contentTop - PARTY_LAYOUT.sizeSliders - portraitOffset)
+    for i = 1, table.getn(sizeSliders) do
+      table.insert(widgets, sizeSliders[i])
+    end
+  end
+
   local function Refresh()
+    if sizeSliders then
+      refreshSize()
+      local active = U.PartyRaidStyleActive()
+      local m
+      for m = 1, table.getn(sizeSliders) do
+        U.GateRaidSizeSlider(sizeSliders[m], active)
+      end
+    end
     RefreshHealthTextControls(controls)
     controls.partyPlayer.SetValue(U.GetUnitFramePartySetting("partyPlayer"))
     controls.partyPets.SetValue(U.GetUnitFramePartySetting("partyPets"))
@@ -1025,8 +1073,11 @@ function UFC:OnInit()
     height = function()
       local raidStyle = type(U.PartyRaidStyleAvailable) == "function" and
                         U.PartyRaidStyleAvailable()
+      local sizes = raidStyle and type(U.CreateRaidSizeSliders) == "function" and
+                    U.PartyRaidStyleActive()
       return PARTY_LAYOUT.height + HEALTH_SECTION_HEIGHT +
              PARTY_ICON_SLIDER_HEIGHT +
+             (sizes and PARTY_LAYOUT.sizeHeight or 0) +
              ((ModernPortraits() and 1 or 0) + (raidStyle and 1 or 0)) *
              ROW_PITCH
     end,

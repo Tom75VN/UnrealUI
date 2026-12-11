@@ -80,6 +80,7 @@ local defaults = {
   showHealthText = true,
   showName       = true,   -- the unit's name above the bar
   showAuras      = true,   -- target debuffs at the configured plate corner
+  onlyMyAuras    = false,  -- of those, only the ones the player cast
   auraPosition   = "TOPLEFT", -- TOPLEFT | TOPRIGHT | BOTTOMLEFT | BOTTOMRIGHT
   auraGap        = 16,     -- health-bar edge to the nearest aura-icon edge
   attachTargetCast = true,
@@ -143,6 +144,17 @@ local defaults = {
   raidIconSize   = 16,
   raidIconX      = 0,
   raidIconY      = 0,
+
+  -- Estimated distance on the target's plate (core/targetrange.lua).
+  showDistance   = false,
+  distancePos    = "RIGHT",   -- TOP | BOTTOM | LEFT | RIGHT | CENTER
+  distanceX      = 0,
+  distanceY      = 0,
+  -- The same distance beside the target frame while the plate is not up
+  -- (modules/unitframes.lua UF.distance): side of that frame, and offsets.
+  frameDistancePos = "LEFT",  -- TOP | BOTTOM | LEFT | RIGHT | CENTER
+  frameDistanceX = 0,
+  frameDistanceY = 0,
 }
 
 -- Option behaviour (see ShaguPlates' nameplate settings); one table so the
@@ -391,6 +403,11 @@ local function ReadMethod()
   readResult = readTarget[readMethod]
 end
 
+-- Region and child lists for pcall, by name: the mute pass below runs for
+-- every plate on each 0.1s refresh, and a closure per call was garbage.
+local function PackRegions(frame) return { frame:GetRegions() } end
+local function PackChildren(frame) return { frame:GetChildren() } end
+
 local function Call(object, method)
   if not object then return nil end
   readTarget, readMethod, readResult = object, method, nil
@@ -450,9 +467,9 @@ end
 -- well as the texture cleared.
 local function MuteTexture(region)
   if not region then return end
-  pcall(function() region:SetTexture(nil) end)
-  pcall(function() region:SetTexCoord(0, 0, 0, 0) end)
-  pcall(function() region:SetAlpha(0) end)
+  pcall(region.SetTexture, region, nil)
+  pcall(region.SetTexCoord, region, 0, 0, 0, 0)
+  pcall(region.SetAlpha, region, 0)
 end
 
 local function MuteFontString(region)
@@ -461,16 +478,15 @@ local function MuteFontString(region)
   local invisible = M.fontById and M.fontById.invisible
   if invisible then
     local _, size, flags = Call(region, "GetFont")
-    pcall(function()
-      region:SetFont(invisible.path, tonumber(size) or cfg.levelSize, flags)
-    end)
+    pcall(region.SetFont, region, invisible.path,
+          tonumber(size) or cfg.levelSize, flags)
   end
-  pcall(function() region:SetAlpha(0) end)
+  pcall(region.SetAlpha, region, 0)
   -- The client recolours the level text itself, which can bring its alpha
   -- back; a zero text-colour alpha is re-applied on every refresh.
   local r, g, b = Call(region, "GetTextColor")
   if type(r) == "number" and type(g) == "number" and type(b) == "number" then
-    pcall(function() region:SetTextColor(r, g, b, 0) end)
+    pcall(region.SetTextColor, region, r, g, b, 0)
   end
 end
 
@@ -487,15 +503,15 @@ local function MuteBar(bar)
   -- texture draws nothing whatever the tint, and the tint itself is left alone:
   -- the plate's unit type is read back from it. Re-applied on every refresh
   -- via MuteNativePlate, since the client may restore its own fill.
-  pcall(function() bar:SetStatusBarTexture(M.texture.clear) end)
-  pcall(function() bar:SetAlpha(0) end)
+  pcall(bar.SetStatusBarTexture, bar, M.texture.clear)
+  pcall(bar.SetAlpha, bar, 0)
   -- Belt and braces: collapse both dimensions, so a fill the client redraws
   -- before the next refresh is a sub-pixel dot rather than a line.
   -- GetValue/GetMinMaxValues do not depend on its size.
-  pcall(function() bar:SetHeight(0.01) end)
-  pcall(function() bar:SetWidth(0.01) end)
+  pcall(bar.SetHeight, bar, 0.01)
+  pcall(bar.SetWidth, bar, 0.01)
 
-  local ok, regions = pcall(function() return { bar:GetRegions() } end)
+  local ok, regions = pcall(PackRegions, bar)
   if not ok or type(regions) ~= "table" then return end
   local i
   for i = 1, table.getn(regions) do
@@ -523,7 +539,7 @@ local function MuteNativePlate(parts, plate, overlay)
       -- Alpha only: its texture cell is what style.RaidIndex reads the mark
       -- from, so clearing it would erase the one signal. Same walk, same
       -- wrapper object, so the identity test holds here.
-      pcall(function() region:SetAlpha(0) end)
+      if region then pcall(region.SetAlpha, region, 0) end
     else
       MuteTexture(region)
     end
@@ -534,7 +550,7 @@ local function MuteNativePlate(parts, plate, overlay)
 
   -- Native aura buttons may be added after the plate was first classified.
   -- Hide every direct native child while leaving UnrealUI's owned overlay.
-  local ok, children = pcall(function() return { plate:GetChildren() } end)
+  local ok, children = pcall(PackChildren, plate)
   if not ok or type(children) ~= "table" then return end
 
   for i = 1, table.getn(children) do
@@ -544,9 +560,9 @@ local function MuteNativePlate(parts, plate, overlay)
                   (type(childName) == "string" and
                    string.find(childName, "^UnrealUINamePlate"))
     local nativeBar = child == parts.healthbar or child == parts.castbar
-    if not owned and not nativeBar then
-      pcall(function() child:Hide() end)
-      pcall(function() child:SetAlpha(0) end)
+    if child and not owned and not nativeBar then
+      pcall(child.Hide, child)
+      pcall(child.SetAlpha, child, 0)
     end
   end
 end
@@ -1181,6 +1197,9 @@ function style.Layout(overlay)
     U.SetFont(overlay.name, cfg.nameSize, nil, nil, nil, true)
   end
   if overlay.level then U.SetFont(overlay.level, cfg.levelSize) end
+  if overlay.distance then
+    U.SetFont(overlay.distance, cfg.healthTextSize, nil, nil, nil, true)
+  end
 
   local text = overlay.healthText
   if text then
@@ -1347,6 +1366,78 @@ function style.RefreshCombo(overlay)
     if i <= count then combo.pips[i]:Show() else combo.pips[i]:Hide() end
   end
   if count > 0 then combo.layer:Show() else combo.layer:Hide() end
+end
+
+-- Room a debuff row takes past the bar's top (side "TOP") or bottom edge while
+-- it shows there: its gap plus one row of icons (8 at most), else 0.
+function style.AuraReach(overlay, side)
+  local row = overlay.auraRows and overlay.auraRows.debuffs
+  local corner = cfg.auraPosition
+  local at = (corner == "BOTTOMLEFT" or corner == "BOTTOMRIGHT") and "BOTTOM" or
+             "TOP"
+  if not row or not cfg.showAuras or at ~= side or not Call(row, "IsShown") then
+    return 0
+  end
+  local art = overlay.modernWow and M.modernWow.nameplateAura or nil
+  return cfg.auraGap + (tonumber(Call(row, "GetHeight")) or
+                        (art and art.size or 18))
+end
+
+-- The target's estimated distance (core/targetrange.lua), at the side of the
+-- health bar the player picked. After the combo points: BOTTOM sits under
+-- every row that shows there.
+function style.RefreshDistance(overlay)
+  local label = overlay.distance
+  if not label then return end
+  local text = false
+  if cfg.showDistance and overlay.isTarget then
+    if overlay.preview then
+      text = U.TargetRangeText(10, 30)
+    else
+      text = U.TargetRange(overlay.plate) or false
+    end
+  end
+  local pos = cfg.distancePos
+  -- The rows the chosen side has to clear: under the bar, or the name row and
+  -- the debuffs above it.
+  local clear = 0
+  if text and pos == "BOTTOM" then
+    clear = style.BelowOffset(overlay, true)
+    if overlay.combo and overlay.combo.layer:IsShown() then
+      clear = clear + style.COMBO_GAP + cfg.comboSize
+    end
+    clear = math.max(clear, style.AuraReach(overlay, "BOTTOM"))
+  elseif text and pos == "TOP" then
+    clear = cfg.nameSize + 4
+    local auras = style.AuraReach(overlay, "TOP")
+    if auras > 0 then clear = math.max(clear, auras + 4) end
+  end
+  if text == overlay.cache.distance and clear == overlay.cache.distanceClear then
+    return
+  end
+  overlay.cache.distance = text
+  overlay.cache.distanceClear = clear
+  if not text then
+    label:Hide()
+    return
+  end
+
+  local health = overlay.health
+  local x, y = cfg.distanceX, cfg.distanceY
+  label:ClearAllPoints()
+  if pos == "TOP" then
+    label:SetPoint("BOTTOM", health, "TOP", x, y + clear)
+  elseif pos == "BOTTOM" then
+    label:SetPoint("TOP", health, "BOTTOM", x, y - clear - 2)
+  elseif pos == "LEFT" then
+    label:SetPoint("RIGHT", health, "LEFT", x - 4, y)
+  elseif pos == "CENTER" then
+    label:SetPoint("CENTER", health, "CENTER", x, y)
+  else
+    label:SetPoint("LEFT", health, "RIGHT", x + 4 + style.LevelReach(overlay), y)
+  end
+  label:SetText(text)
+  label:Show()
 end
 
 -- Target zoom: the whole overlay scales, so text and art stay in proportion.
@@ -1716,6 +1807,14 @@ local function BuildOverlay(frame, parts, preview)
   })
   if overlay.guild then overlay.guild:Hide() end
 
+  -- Target distance (style.RefreshDistance), anchored there on refresh.
+  overlay.distance = U.CreateLabel(overlay, {
+    size = cfg.healthTextSize,
+    color = M.color.text,
+    inherits = "GameFontNormal",
+  })
+  if overlay.distance then overlay.distance:Hide() end
+
   -- Totem icon (style.RefreshTotem), centred on the bar's place, cropped like
   -- every other spell icon.
   local totem = overlay:CreateTexture(nil, "ARTWORK")
@@ -1914,6 +2013,8 @@ function style.RefreshPreviewPlate(overlay)
     p.auraWidth, p.auraHeight = U.RefreshNameplateAuraPreview(
       overlay.auraRows, cfg.showAuras and overlay.isTarget)
   end
+  -- After the debuffs, which a TOP distance sits above.
+  style.RefreshDistance(overlay)
 end
 
 -- Redraws both plates, then fits them side by side on one baseline (the
@@ -1984,6 +2085,24 @@ function style.RefreshPreview(preview)
       raidLeft = math.max(raidLeft, overflow)
     else
       raidRight = math.max(raidRight, overflow)
+    end
+  end
+
+  -- The distance text, wherever it was put.
+  if cfg.showDistance then
+    local size = cfg.healthTextSize
+    local reach = size * 4.5 + 4
+    local x, y = cfg.distanceX, cfg.distanceY
+    local pos = cfg.distancePos
+    if pos == "LEFT" then
+      raidLeft = math.max(raidLeft, reach - x)
+    elseif pos == "RIGHT" then
+      raidRight = math.max(raidRight, reach + x + style.LevelReach(target))
+    elseif pos == "TOP" then
+      auraTop = math.max(nameRow, auraTop > 0 and auraTop + 4 or 0) + size + y
+    elseif pos == "BOTTOM" then
+      -- targetBelow already counts a bottom debuff row.
+      targetBelow = targetBelow + size + 2 - y
     end
   end
 
@@ -2427,6 +2546,7 @@ local function RefreshPlate(overlay)
   RefreshTargetCast(overlay)
   style.RefreshGuild(overlay, name)
   style.RefreshCombo(overlay)
+  style.RefreshDistance(overlay)
 end
 
 local function RefreshAll()

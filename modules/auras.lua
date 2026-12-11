@@ -132,6 +132,8 @@ local defaults = {
   showOnTargetFrame = true,
   targetEnabled     = true,
   targetBuffEnabled = true,
+  -- Target frame debuffs: only the ones the player cast (UnitAura caster).
+  targetOnlyMine    = false,
   partyEnabled      = true,
   partyBuffEnabled  = true,
   -- Party aura icons, in percent of their built size (user request,
@@ -272,6 +274,24 @@ local function PassesFilter(debuffType)
   return U.GetAuraSetting(key) and true or false
 end
 
+-- Classic's client-art target frame draws its own auras, which this module
+-- cannot filter, so the target frame switch is not offered there.
+function U.TargetOnlyMineAvailable()
+  if type(U.UnitFrameUsesClientArt) ~= "function" then return true end
+  return not U.UnitFrameUsesClientArt("target")
+end
+
+-- Whether this debuff row is set to draw only the player's own debuffs: the
+-- target nameplate and the target frame each have their own switch.
+local function WantsOnlyMine(row)
+  if not row.harmful or row.beside or row.unit ~= "target" then return false end
+  if row.nameplate then
+    return type(U.NameplateSetting) == "function" and
+           U.NameplateSetting("onlyMyAuras") and true or false
+  end
+  return U.GetAuraSetting("targetOnlyMine") and true or false
+end
+
 -- The nameplate settings preview's placeholder debuffs
 -- (U.RefreshNameplateAuraPreview): a stacked physical one and one per common
 -- dispel school, so the colours and type filters all show. Literal icon
@@ -282,11 +302,11 @@ local previewAuras = {
     { texture = "Interface\\Icons\\Ability_Warrior_Sunder", count = 3,
       elapsed = 12, duration = 30 },
     { texture = "Interface\\Icons\\Spell_Shadow_CurseOfSargeras",
-      type = "Curse", elapsed = 6, duration = 24 },
+      type = "Curse", elapsed = 6, duration = 24, mine = true },
     { texture = "Interface\\Icons\\Spell_Nature_FaerieFire",
       type = "Magic", elapsed = 10, duration = 40 },
     { texture = "Interface\\Icons\\Ability_Hunter_Quickshot",
-      type = "Poison", elapsed = 9, duration = 15 },
+      type = "Poison", elapsed = 9, duration = 15, mine = true },
   },
 }
 
@@ -1308,6 +1328,53 @@ local function AuraName(row, index, texture)
   return name
 end
 
+-- The rows' tracking without the drawing, for a caller with its own target
+-- debuff icons (mobile/nameplateparts.lua). Fills state.entry[slot] (tracked
+-- entry; no duration = no timer) and state.mine[slot]. `state` is the caller's
+-- table, kept between calls: "saw it land" is judged against it.
+function U.TrackTargetDebuffs(state)
+  if not state.slotTex then
+    state.slotTex, state.names, state.entry, state.mine = {}, {}, {}, {}
+    state.unit, state.harmful = "target", true
+  end
+
+  local now = Now()
+  local store, storeKey = UnitStore("target")
+  local bucket = store and store.harmful
+  -- A new unit, or a gap in the calls, breaks continuity (BreakContinuity).
+  local continuous = storeKey ~= nil and state.primedKey == storeKey and
+                     now - state.at <= 1
+  if state.primedKey ~= storeKey then state.names = {} end
+  local prevDepth = continuous and state.scanDepth or 0
+  state.primedKey, state.at, state.scanDepth = storeKey, now, MAX_DEBUFF_SLOTS
+
+  passCount = passCount + 1
+  local pass = passCount
+  local i
+  for i = 1, MAX_DEBUFF_SLOTS do
+    local texture, count, _, name, duration, expires, mine =
+      ReadAura("target", i, true)
+    local witnessed = continuous and i <= prevDepth and
+                      state.slotTex[i] ~= texture
+    state.slotTex[i] = texture
+    local entry = nil
+    if texture then
+      local timeLeft = nil
+      if mine then timeLeft = U.UnitAuraTimeLeft(duration, expires, now) end
+      local key
+      if name then
+        key = mine and (name .. "@player") or name
+      else
+        key = AuraName(state, i, texture)
+      end
+      entry = TrackAura(bucket, key, count, pass, timeLeft, witnessed,
+                        timeLeft and duration or nil)
+    end
+    state.entry[i], state.mine[i] = entry, mine
+  end
+  if bucket then PruneAuras(bucket, pass) end
+end
+
 -- Draws one row and returns the height it used, which is what the row stacked
 -- outside it is offset by. A hidden row returns 0.
 -- Party buff rows sit beside the frame; modules/hots.lua draws the player's own
@@ -1533,6 +1600,10 @@ local function RefreshRow(row, offset)
   local native = IsPlayerUnit(row.unit)
   row.native = native
 
+  -- Without UnitAura the caster is unknown, so everything stays drawn. A
+  -- self-target reads GetPlayerBuff, which has no caster either.
+  local onlyMine = not native and WantsOnlyMine(row) and U.UnitAuraReady()
+
   passCount = passCount + 1
   local pass = passCount
 
@@ -1587,7 +1658,8 @@ local function RefreshRow(row, offset)
       local entry = TrackAura(bucket, key, count, pass, timeLeft, witnessed,
                               timeLeft and duration or nil)
 
-      if row.harmful and not PassesFilter(debuffType) then
+      if row.harmful and (not PassesFilter(debuffType) or
+                          (onlyMine and not mine)) then
         -- Tracked, not drawn.
       elseif HotIndicatorOwns(row, texture) then
         -- Tracked, not drawn: this one is already on the frame as a HoT
@@ -1736,8 +1808,9 @@ local function RefreshUnitToken(token)
     end
   else
     -- UNIT_AURA may carry a token for which this module has no row
-    -- (target-of-target, raid). Do not turn that into an eleven-row rescan.
-    RefreshPrimary()
+    -- (target-of-target, raid). Do not turn that into an eleven-row rescan,
+    -- and a raid's burst of them into one refresh per frame.
+    U.DeferOnce("auras.primary", RefreshPrimary)
   end
 end
 
@@ -2083,10 +2156,11 @@ function U.RefreshNameplateAuraPreview(pair, active)
   local now = Now()
   PositionRow(row, false, 0)
 
+  local onlyMine = WantsOnlyMine(row)
   local shown = 0
   for i = 1, table.getn(previewAuras.list) do
     local aura = previewAuras.list[i]
-    if PassesFilter(aura.type) then
+    if PassesFilter(aura.type) and (aura.mine or not onlyMine) then
       shown = shown + 1
       local icon = row.icons[shown] or CreateIcon(row, shown)
       -- No tooltip: there is no real aura behind the icon.
@@ -2181,10 +2255,12 @@ function U.RefreshUnitFrameAuraPreviewRow(row, list, offset)
   local now = Now()
   PositionRow(row, below, offset)
 
+  local onlyMine = WantsOnlyMine(row)
   local shown = 0
   for i = 1, table.getn(list) do
     local aura = list[i]
-    if shown < maxIcons and (not row.harmful or PassesFilter(aura.type)) then
+    if shown < maxIcons and (not row.harmful or PassesFilter(aura.type)) and
+       (aura.mine or not onlyMine) then
       shown = shown + 1
       local icon = row.icons[shown] or CreateIcon(row, shown)
       -- No tooltip: there is no real aura behind the icon.
@@ -2281,6 +2357,8 @@ local TOGGLES = {
   { key = "playerEnabled",     textKey = "AURAS_PLAYER_DEBUFFS",  column = 0, row = 1 },
   { key = "playerBuffEnabled", textKey = "AURAS_PLAYER_BUFFS",    column = 1, row = 1 },
   { key = "showOnTargetFrame", textKey = "AURAS_ON_TARGET_FRAME", column = 0, row = 2 },
+  { key = "targetOnlyMine",    textKey = "AURAS_TARGET_ONLY_MINE", column = 1, row = 2,
+    available = U.TargetOnlyMineAvailable },
   { key = "targetEnabled",     textKey = "AURAS_TARGET_DEBUFFS",  column = 0, row = 3 },
   { key = "targetBuffEnabled", textKey = "AURAS_TARGET_BUFFS",    column = 1, row = 3 },
   { key = "partyEnabled",      textKey = "AURAS_PARTY_DEBUFFS",   column = 0, row = 4 },
@@ -2335,18 +2413,20 @@ local function BuildSettingsPage(parent)
   local i
   for i = 1, table.getn(TOGGLES) do
     local spec = TOGGLES[i]
-    local check = U.CreateCheckbox(parent, {
-      name = "UnrealUIAuraToggle" .. spec.key,
-      text = U.L(spec.textKey),
-      textWidth = TOGGLE_COLUMN_X - 26,
-      value = ToggleValue(spec),
-      onChange = function(value) SetToggleValue(spec, value) end,
-    })
-    check.SetPoint("TOPLEFT", parent, "TOPLEFT",
-                   spec.column * TOGGLE_COLUMN_X,
-                   -34 - spec.row * 26)
-    controls[spec.key] = check
-    table.insert(widgets, check)
+    if not spec.available or spec.available() then
+      local check = U.CreateCheckbox(parent, {
+        name = "UnrealUIAuraToggle" .. spec.key,
+        text = U.L(spec.textKey),
+        textWidth = TOGGLE_COLUMN_X - 26,
+        value = ToggleValue(spec),
+        onChange = function(value) SetToggleValue(spec, value) end,
+      })
+      check.SetPoint("TOPLEFT", parent, "TOPLEFT",
+                     spec.column * TOGGLE_COLUMN_X,
+                     -34 - spec.row * 26)
+      controls[spec.key] = check
+      table.insert(widgets, check)
+    end
   end
 
   -- One row below where this header used to sit: the toggle grid above grew a

@@ -32,7 +32,9 @@
 -- trade (trade.lua) "Offer".
 --
 -- Text is read from a private scanner tooltip and wrapped here: this client
--- has no FontString:GetStringHeight.
+-- has no FontString:GetStringHeight. Text too long to sit above the buttons
+-- raises the panel and tightens them (dt.fits); what still does not fit scrolls
+-- by finger, so no line of an item is ever left out.
 
 if not UnrealUIMobile then return end
 
@@ -40,13 +42,23 @@ local M = UnrealUIMobile
 local bw = M.bags
 if not bw then return end
 
-local dt = { rows = {}, rights = {}, names = {}, probes = {} }
+local dt = { names = {}, probes = {} }
 bw.detail = dt
 
 dt.width, dt.pad, dt.icon = 456, 28, 96
 dt.nameSize, dt.nameLine = 26, 32
 dt.lineSize, dt.lineHeight = 20, 27
 dt.buttonHeight = 58
+-- Tried in turn until the whole item text fits above the buttons: `top` is the
+-- panel's offset under the window's top, `button` and `gap` size the button
+-- rows, `pair` puts Add to bar and Enchant on one row (player report
+-- 2026-12-11: a chest piece showed no stats).
+dt.fits = {
+  { top = 112, button = 58, gap = 12 },
+  { top = 8, button = 58, gap = 12 },
+  { top = 8, button = 48, gap = 8 },
+  { top = 8, button = 48, gap = 8, pair = true },
+}
 -- Darkness of the shade behind the panel at a merchant, and how far inside the
 -- window's rim it stops.
 dt.shade, dt.shadeInset = 0.72, 8
@@ -129,6 +141,41 @@ function dt.Equippable(link)
     and string.find(equipLoc, "^INVTYPE_") ~= nil
 end
 
+-- The action bar takes what can be used or worn, not a plain material (raw
+-- meat stayed off it, user report 2026-12-11). GetItemSpell: the Use effect.
+function dt.Slottable(link)
+  if dt.Equippable(link) then return true end
+  local _, _, id = string.find(link or "", "item:(%d+)")
+  if not id then return false end
+  if type(GetItemSpell) ~= "function" then return true end
+  local ok, use = pcall(GetItemSpell, tonumber(id))
+  return not ok or use ~= nil
+end
+
+-- Whether a plain "Use" does anything: a Use effect, a text to read, a quest
+-- to start or something to open. `lines`: the item's tooltip (dt.Lines).
+dt.uses = { "ITEM_SPELL_TRIGGER_ONUSE", "ITEM_STARTS_QUEST", "ITEM_OPENABLE" }
+function dt.Usable(e, link, lines)
+  local _, _, id = string.find(link or "", "item:(%d+)")
+  if not id or type(GetItemSpell) ~= "function" then return true end
+  local ok, use = pcall(GetItemSpell, tonumber(id))
+  if not ok or use then return true end
+  local read, _, _, _, _, readable = M.CallGlobal("GetContainerItemInfo", e.bag, e.slot)
+  if read and readable and readable ~= 0 then return true end
+  local i, n
+  for i = 1, table.getn(lines) do
+    for n = 1, table.getn(dt.uses) do
+      local mark = M.G(dt.uses[n])
+      if type(mark) == "string" and mark ~= "" and
+         string.find(lines[i].text, mark, 1, true) then
+        return true
+      end
+    end
+    if string.find(lines[i].text, "Right Click to Open", 1, true) then return true end
+  end
+  return false
+end
+
 -- A carried poison a Rogue may apply. Not while Use means something else:
 -- at a merchant UseContainerItem would sell it.
 function dt.Poison(e)
@@ -198,12 +245,15 @@ function dt.ReadLines(tip, e)
 end
 
 -- Effect lines ("Use:", "Equip:", "Chance on hit:") are green in game; the
--- scanner reads them, and the name's quality colour, back as white.
+-- scanner reads them, and the name's quality colour, back as white. Bonus stats
+-- ("+1 Spirit") are shown green too (user request 2026-12-11).
 dt.effects = { "ITEM_SPELL_TRIGGER_ONUSE", "ITEM_SPELL_TRIGGER_ONEQUIP",
                "ITEM_SPELL_TRIGGER_ONPROC" }
 dt.green = { 0.12, 1.00, 0.00 }
 
+-- Whether a line is drawn green: an effect or a bonus stat.
 function dt.IsEffect(text)
+  if string.find(text, "^%+%d") then return true end
   local i
   for i = 1, table.getn(dt.effects) do
     local prefix = M.G(dt.effects[i])
@@ -394,20 +444,127 @@ function dt.HideFrom(pool, first)
 end
 
 -- ---------------------------------------------------------------------------
+-- A block of item text, one row per line, that scrolls by finger when it is
+-- taller than its room (mobile/scroll.lua). Used here and by compare.lua.
+-- A row: { text, color, right, rightColor }.
+-- ---------------------------------------------------------------------------
+function dt.NewTextRow(body, size)
+  local row = CreateFrame("Frame", nil, body)
+  -- The list would make each row take taps.
+  row.EnableMouse = false
+  row.label = bw.Text(row, size, bw.light)
+  row.label:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+  row.right = bw.Text(row, size, bw.light, "RIGHT")
+  row.right:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+  return row
+end
+
+function dt.DrawTextRow(block, row, item, body)
+  local k, line = bw.k, item.line
+  row:ClearAllPoints()
+  row:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -item.top * k)
+  row:SetWidth(block.width * k)
+  row:SetHeight(block.pitch * k)
+  pcall(row.SetFrameStrata, row, block.owner:GetFrameStrata())
+  row:SetFrameLevel(body:GetFrameLevel() + 1)
+  row.label:SetText(line.text)
+  bw.Color(row.label, line.color)
+  row.right:SetText(line.right or "")
+  bw.Color(row.right, line.rightColor or line.color)
+end
+
+-- The bar beside text that has more below or above.
+function dt.PaintThumb(block)
+  local list, thumb, k = block.list, block.thumb, bw.k
+  if list.max <= 0 then
+    thumb:Hide()
+    return
+  end
+  local height = math.max(24, list.view * list.view / list.content)
+  thumb:SetHeight(height * k)
+  thumb:ClearAllPoints()
+  thumb:SetPoint("TOPLEFT", block.owner, "TOPLEFT", (block.x + block.width + 6) * k,
+                 -(block.y + (list.view - height) * list.offset / list.max) * k)
+  thumb:Show()
+end
+
+function dt.NewText(owner, size, pitch)
+  local block = { owner = owner, pitch = pitch, x = 0, y = 0, width = 0 }
+  block.list = M.scroll.NewList({
+    owner = owner,
+    scale = function() return bw.k end,
+    create = function(_, _, body) return dt.NewTextRow(body, size) end,
+    draw = function(row, item, _, body) dt.DrawTextRow(block, row, item, body) end,
+    moved = function() dt.PaintThumb(block) end,
+  })
+  block.thumb = owner:CreateTexture(nil, "OVERLAY")
+  block.thumb:SetTexture("Interface\\BUTTONS\\WHITE8X8")
+  block.thumb:SetVertexColor(0.75, 0.6, 0.3, 0.8)
+  block.thumb:SetWidth(5 * bw.k)
+  block.thumb:Hide()
+  return block
+end
+
+-- The list's frames follow the owner's strata and level.
+function dt.LevelText(block)
+  local list = block.list
+  local strata, level = block.owner:GetFrameStrata(), block.owner:GetFrameLevel()
+  local frames = { list.frame, list.child, list.body }
+  local pool = list.pools.line or {}
+  local i
+  for i = 1, 3 do
+    pcall(frames[i].SetFrameStrata, frames[i], strata)
+    frames[i]:SetFrameLevel(level + i)
+  end
+  for i = 1, table.getn(pool) do
+    pcall(pool[i].SetFrameStrata, pool[i], strata)
+    pool[i]:SetFrameLevel(level + 4)
+  end
+end
+
+-- `x`, `y`, `width` in units from the owner's top left; at most `most` rows in
+-- view. Returns the height taken.
+function dt.SetRows(block, rows, x, y, width, most)
+  local count = table.getn(rows)
+  local view = math.max(1, math.min(count, most)) * block.pitch
+  local items = {}
+  local i
+  for i = 1, count do
+    items[i] = { kind = "line", top = (i - 1) * block.pitch, height = block.pitch,
+                 line = rows[i] }
+  end
+  block.x, block.y, block.width = x, y, width
+  block.list:Lay(x, y, width, view)
+  block.list:Set(items)
+  dt.LevelText(block)
+  dt.PaintThumb(block)
+  return count > 0 and view or 0
+end
+
+-- A finger on the panel or the comparison scrolls their text, not the item list
+-- under them.
+function dt.Covers(x, y)
+  local cp = M.compare and M.compare.panel
+  return M.scroll.Over(dt.panel, x, y) or (cp and M.scroll.Over(cp.frame, x, y))
+         or false
+end
+
+-- ---------------------------------------------------------------------------
 -- Panel
 -- ---------------------------------------------------------------------------
 -- On the window's inner side.
 function dt.Anchor()
   local panel, k = dt.panel, bw.k
   if not panel then return end
+  local top = dt.top or dt.fits[1].top
   panel:ClearAllPoints()
   -- A bank item's panel lies over the docked bag, beside the bank.
   if dt.Vendor(dt.entry) or dt.Banked(dt.entry) then
-    panel:SetPoint("TOPLEFT", bw.frame, "TOPLEFT", 22 * k, -112 * k)
+    panel:SetPoint("TOPLEFT", bw.frame, "TOPLEFT", 22 * k, -top * k)
   elseif bw.Saved().left and not bw.docked then
-    panel:SetPoint("TOPLEFT", bw.frame, "TOPRIGHT", 10 * k, -112 * k)
+    panel:SetPoint("TOPLEFT", bw.frame, "TOPRIGHT", 10 * k, -top * k)
   else
-    panel:SetPoint("TOPRIGHT", bw.frame, "TOPLEFT", -22 * k, -112 * k)
+    panel:SetPoint("TOPRIGHT", bw.frame, "TOPLEFT", -22 * k, -top * k)
   end
 end
 
@@ -433,6 +590,7 @@ end
 function dt.Raise()
   bw.SetLevel(bw.frame:GetFrameLevel() + (bw.docked and 50 or 10), dt.panel, dt.use)
   dt.Restrata(dt.panel, 1)
+  dt.LevelText(dt.text)
 end
 
 -- At a merchant the panel lies over a window full of items: that window is
@@ -499,6 +657,11 @@ function dt.OverClose(x, y)
          y >= bottom * scale and y <= top * scale
 end
 
+function dt.OnUpdate()
+  if dt.text.list.max > 0 then dt.text.list:Step() end
+  dt.WatchClose()
+end
+
 function dt.Build()
   if dt.panel then return end
   local k = bw.k
@@ -511,7 +674,8 @@ function dt.Build()
   dt.Anchor()
   bw.Frame(panel, bw.smallUnit)
   dt.closeButton = bw.CloseButton(panel, 42, function() dt.Close() end)
-  panel:SetScript("OnUpdate", dt.WatchClose)
+  dt.text = dt.NewText(panel, dt.lineSize, dt.lineHeight)
+  panel:SetScript("OnUpdate", dt.OnUpdate)
 
   local face = bw.Texture(panel, "BORDER", bw.art .. "ItemSlot", dt.icon)
   face:SetPoint("TOPLEFT", panel, "TOPLEFT", dt.pad * k, -dt.pad * k)
@@ -537,6 +701,9 @@ function dt.Build()
   -- A Rogue's poisons only.
   dt.mainHand = Action("BAGS_DETAIL_MAIN_HAND", "Use", function() dt.Apply(16) end)
   dt.offHand = Action("BAGS_DETAIL_OFF_HAND", "Use", function() dt.Apply(17) end)
+  -- Food the Hunter's pet eats: one full-width row on top.
+  dt.feed = bw.Button(panel, dt.width - dt.pad * 2, dt.buttonHeight,
+                      M.L("BAGS_DETAIL_FEED_PET"), "Use", dt.Feed)
   -- Merchant rows only: the merchant window's own Buy, with its quantity.
   dt.buy = Action("MERCHANT_BUY", "Coins", function() M.merchant.Buy() end)
   dt.buy.icon:SetTexture(M.merchant.icons.coins)
@@ -575,6 +742,40 @@ function dt.Build()
                       M.L("BAGS_DETAIL_DROP"), "Trash", dt.Drop)
 end
 
+-- The item text under its name, wrapped into the rows dt.SetRows draws.
+function dt.Rows(lines, inner)
+  local k = bw.k
+  local rows = {}
+  local i, n
+  for i = 2, table.getn(lines) do
+    local line = lines[i]
+    local right = line.right and dt.Measure(line.right, dt.lineSize) + 10 * k or 0
+    local wrapped = dt.Wrap(line.text, inner * k - right, dt.lineSize)
+    for n = 1, math.max(table.getn(wrapped), line.right and 1 or 0) do
+      table.insert(rows, { text = wrapped[n] or "", color = line.color,
+                           right = n == 1 and line.right or nil,
+                           rightColor = line.rightColor })
+    end
+  end
+  return rows
+end
+
+-- The first of dt.fits that holds `need` text rows starting at `y`, else the
+-- last: the fit, its button rows' height and the text rows it holds.
+function dt.Fit(need, y, buttonRows, canPair)
+  local fit, buttons, rows
+  local i
+  for i = 1, table.getn(dt.fits) do
+    fit = dt.fits[i]
+    local count = buttonRows - ((fit.pair and canPair) and 1 or 0)
+    buttons = count * fit.button + (count - 1) * fit.gap
+    local room = bw.height - fit.top - y - (44 + buttons + dt.pad + 24)
+    rows = math.max(3, math.floor(room / dt.lineHeight))
+    if need <= rows then break end
+  end
+  return fit, buttons, rows
+end
+
 function dt.Layout(lines)
   local k, pad = bw.k, dt.pad
   local panel = dt.panel
@@ -599,38 +800,16 @@ function dt.Layout(lines)
   -- What the price row and the buttons below need is kept free.
   local vendorRow = dt.Vendor(dt.entry)
   local lineCount = vendorRow and 1 or
-                    2 + (dt.poisonRow and 1 or 0) + (dt.barRow and 2 or 0) +
+                    2 + (dt.poisonRow and 1 or 0) + (dt.feedRow and 1 or 0) +
+                    (dt.barRow and 1 or 0) + (dt.toBarRow and 1 or 0) +
                     (dt.enchantRow and 1 or 0) + (dt.stackSize and 1 or 0)
-  local buttons = lineCount * dt.buttonHeight + (lineCount - 1) * 12
-  local room = bw.height - 112 - y - (44 + buttons + pad + 24)
-  local maxRows = math.max(3, math.floor(room / dt.lineHeight))
-  local row, rights = 0, 0
-  for i = 2, table.getn(lines) do
-    local line = lines[i]
-    if row >= maxRows then break end
-    local rightWidth = 0
-    if line.right then
-      rights = rights + 1
-      local right = dt.Label(dt.rights, rights, dt.lineSize)
-      right:SetText(line.right)
-      Color(right, line.rightColor)
-      right:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -pad * k, -(y + row * dt.lineHeight) * k)
-      rightWidth = bw.TextWidth(right) + 10 * k
-    end
-    local wrapped = dt.Wrap(line.text, inner * k - rightWidth, dt.lineSize)
-    for n = 1, table.getn(wrapped) do
-      if row >= maxRows then break end
-      row = row + 1
-      local label = dt.Label(dt.rows, row, dt.lineSize)
-      label:SetPoint("TOPLEFT", panel, "TOPLEFT", pad * k,
-                     -(y + (row - 1) * dt.lineHeight) * k)
-      label:SetText(wrapped[n])
-      Color(label, line.color)
-    end
-  end
-  dt.HideFrom(dt.rows, row + 1)
-  dt.HideFrom(dt.rights, rights + 1)
-  y = y + row * dt.lineHeight + 8
+  local canPair = not vendorRow and dt.toBarRow and dt.enchantRow
+  local rows = dt.Rows(lines, inner)
+  local fit, buttons, maxRows = dt.Fit(table.getn(rows), y, lineCount, canPair)
+  local paired = canPair and fit.pair
+  dt.top = fit.top
+  dt.Anchor()
+  y = y + dt.SetRows(dt.text, rows, pad, y, inner, maxRows) + 8
 
   dt.rule:ClearAllPoints()
   dt.rule:SetPoint("TOPLEFT", panel, "TOPLEFT", (pad - 8) * k, -y * k)
@@ -661,8 +840,14 @@ function dt.Layout(lines)
 
   local function Put(button, column, line)
     button:ClearAllPoints()
+    button:SetHeight(fit.button * k)
     button:SetPoint("TOPLEFT", panel, "TOPLEFT", (pad + column * (dt.half + 12)) * k,
-                    -(y + line * (dt.buttonHeight + 12)) * k)
+                    -(y + line * (fit.button + fit.gap)) * k)
+  end
+  -- Add to bar and Enchant: the whole row, or half of a shared one.
+  local function Wide(button, key)
+    button:SetWidth((paired and dt.half or inner) * k)
+    button.SetText(M.L(key))
   end
   local own = { dt.use, dt.move, dt.favorite }
   for i = 1, table.getn(own) do
@@ -679,31 +864,48 @@ function dt.Layout(lines)
     dt.mainHand:Hide()
     dt.offHand:Hide()
   end
+  if not vendorRow and dt.feedRow then
+    dt.feed:Show()
+    Put(dt.feed, 0, first)
+    first = first + 1
+  else
+    dt.feed:Hide()
+  end
   if vendorRow then
     dt.buy:Show()
     dt.buy.SetText(M.L(dt.entry.kind == "buyback" and "MERCHANT_BUY_BACK" or "MERCHANT_BUY"))
     dt.PaintBuy()
     Put(dt.buy, 0, 0)
     Put(dt.link, 1, 0)
+    dt.link:SetWidth(dt.half * k)
   else
     dt.buy:Hide()
-    Put(dt.use, 0, first)
-    Put(dt.link, 1, first)
+    -- Without "Use", Link takes the whole row.
+    if dt.useRow then
+      Put(dt.use, 0, first)
+      Put(dt.link, 1, first)
+    else
+      dt.use:Hide()
+      Put(dt.link, 0, first)
+    end
+    dt.link:SetWidth((dt.useRow and dt.half or inner) * k)
     Put(dt.move, 0, first + 1)
     Put(dt.favorite, 1, first + 1)
   end
   local barRow = not vendorRow and dt.barRow
   local line = first + 2
-  if barRow then
+  if barRow and dt.toBarRow then
     dt.toBar:Show()
+    Wide(dt.toBar, "BAGS_DETAIL_ADD_TO_BAR")
     Put(dt.toBar, 0, line)
-    line = line + 1
+    if not paired then line = line + 1 end
   else
     dt.toBar:Hide()
   end
   if barRow and dt.enchantRow then
     dt.enchant:Show()
-    Put(dt.enchant, 0, line)
+    Wide(dt.enchant, "MOBILE_CHARACTER_ENCHANT")
+    Put(dt.enchant, paired and 1 or 0, line)
     line = line + 1
   else
     dt.enchant:Hide()
@@ -714,11 +916,13 @@ function dt.Layout(lines)
     if splitting then parts[i]:Show() else parts[i]:Hide() end
   end
   if splitting then
+    dt.box:SetHeight(fit.button * k)
+    dt.plus:SetHeight(fit.button * k)
     Put(dt.minus, 0, line)
     Put(dt.split, 1, line)
     line = line + 1
   end
-  -- Last, away from the buttons tapped often. Same items as Add to bar.
+  -- Last, away from the buttons tapped often. Any item carried in the bags.
   if barRow then
     dt.drop:Show()
     Put(dt.drop, 0, line)
@@ -767,7 +971,8 @@ function dt.Refresh()
   -- Gear to enchant: Enchanting learned and a slot an enchant fits.
   local CI = M.characterItems
   local enchant = dt.Barable(e) and link and CI and CI.PartFor(link) and CI.EnchantEntry() and true or false
-  local state = tostring(enchant) .. tostring(held) .. tostring(favorite) .. tostring(vendor) .. tostring(equip)
+  local feed = dt.Barable(e) and UnrealUI.PetEats(link)
+  local state = tostring(feed) .. tostring(enchant) .. tostring(held) .. tostring(favorite) .. tostring(vendor) .. tostring(equip)
                 .. tostring(transfer) .. tostring(mails) .. tostring(trades)
                 .. tostring(poison) .. tostring(mainHand) .. tostring(offHand)
   if dt.shownTexture and dt.state == state then return end
@@ -792,12 +997,18 @@ function dt.Refresh()
   dt.poisonRow = poison
   dt.mainHand.SetOn(mainHand)
   dt.offHand.SetOn(offHand)
+  dt.feedRow = feed
+  dt.feed.SetOn(feed)
   dt.barRow = dt.Barable(e)
+  dt.toBarRow = dt.barRow and (dt.Slottable(link) or UnrealUI.IsPetFood(link))
   dt.enchantRow = enchant
   dt.enchant.SetOn(true)
   dt.stackSize = dt.Stacked(e)
   if dt.stackSize then dt.PaintSplit() end
   local lines = dt.Lines()
+  -- "Use" goes when it would do nothing; the other labels always act.
+  dt.useRow = removable or transfer or mails or trades or equip or
+              (vendor and not e.equipTo) or not item or dt.Usable(e, link, lines)
   dt.Layout(lines)
   dt.Compare(link, lines)
 end
@@ -826,6 +1037,7 @@ function dt.Open(entry)
   dt.shownTexture, dt.shownLink, dt.state = nil, nil, nil
   dt.quantity = nil
   dt.touch = nil -- the cursor still lies on the tapped item
+  dt.text.list:Reset()
   dt.Anchor()
   dt.Refresh()
   if dt.entry then
@@ -950,6 +1162,18 @@ function dt.Apply(inventorySlot)
   host.ApplyPoison(e.bag, e.slot, inventorySlot)
 end
 
+function dt.Feed()
+  local e, link = dt.entry, dt.Link()
+  -- Checked again: the slot or the pet may have changed since drawing.
+  if not (link and dt.Barable(e) and UnrealUI.PetEats(link) and
+          M.ContainerSlotLink(e.bag, e.slot) == link) then
+    return
+  end
+  if M.CursorHasItem() then return end
+  dt.Close()
+  UnrealUI.FeedPet(e.bag, e.slot)
+end
+
 function dt.Notice(key, r, g, b)
   local frame = M.G("UIErrorsFrame")
   if frame then pcall(frame.AddMessage, frame, M.L(key), r, g, b, 1) end
@@ -974,12 +1198,22 @@ function dt.AddToBar()
 end
 
 -- PlaceAction leaves the item in its bag; ClearCursor drops a swapped-out
--- action and returns a refused item.
+-- action and returns a refused item. Pet food the bar refuses goes there as a
+-- feed macro (petfood.lua).
 function dt.PlaceOnBar(bag, slot, link, action)
   if M.ContainerSlotLink(bag, slot) ~= link or M.CursorHasItem() then return end
   M.CallGlobal("ClearCursor")
-  M.PickupContainerSlot(bag, slot)
-  if not M.CursorHasItem() then return end
+  if dt.Slottable(link) then
+    M.PickupContainerSlot(bag, slot)
+    if not M.CursorHasItem() then return end
+  else
+    local index = UnrealUI.PetFoodMacro(link, (M.ContainerSlotInfo(bag, slot)))
+    if not index then
+      dt.Notice("BAGS_DETAIL_MACROS_FULL", 1, 0.1, 0.1)
+      return
+    end
+    M.CallGlobal("PickupMacro", index)
+  end
   M.CallGlobal("PlaceAction", action)
   M.CallGlobal("ClearCursor")
   local ok, has = M.CallGlobal("HasAction", action)

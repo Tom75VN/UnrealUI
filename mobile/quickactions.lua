@@ -410,6 +410,38 @@ function qa.Toggle()
   end
 end
 
+-- Holding the HUD button opens the radial menu. A held touch gets OnMouseDown
+-- and OnMouseUp ~0.44 s in and no OnClick, a tap all three in one frame: an
+-- OnMouseUp with no click by the next frame is a hold.
+qa.menuHold = {}
+
+function qa.MenuClick()
+  local hold = qa.menuHold
+  hold.upAt = nil
+  if hold.frame then hold.frame:Hide() end
+  qa.Toggle()
+end
+
+function qa.HookMenu(button)
+  local hold = qa.menuHold
+  if hold.frame or type(button.HookScript) ~= "function" then return end
+  hold.frame = CreateFrame("Frame", nil, button)
+  hold.frame:Hide()
+  pcall(button.HookScript, button, "OnMouseUp", function()
+    hold.upAt = GetTime()
+    hold.frame:Show()
+  end)
+  hold.frame:SetScript("OnUpdate", function()
+    if not hold.upAt or GetTime() <= hold.upAt then return end
+    hold.upAt = nil
+    hold.frame:Hide()
+    local radial = M.radial
+    if not radial or radial.IsOpen() then return end
+    qa.Close()
+    radial.Open()
+  end)
+end
+
 -- Slots ------------------------------------------------------------------
 
 function qa.Shade(slot)
@@ -852,7 +884,15 @@ function qa.Build()
   drawer:SetHeight(height)
   qa.Place(0)
 
-  qa.Texture(drawer, "BORDER", "panel", 0, 0, qa.width, qa.height)
+  -- The shortcut list's narrower panel, cut in three columns so its 95 px
+  -- corners keep their shape at the drawer's width.
+  local cut, cap = 190 / 840, 95
+  qa.Texture(drawer, "BORDER", "list-panel", 0, 0, cap, qa.height)
+    :SetTexCoord(0, cut, 0, 1)
+  qa.Texture(drawer, "BORDER", "list-panel", cap, 0, qa.width - 2 * cap, qa.height)
+    :SetTexCoord(cut, 1 - cut, 0, 1)
+  qa.Texture(drawer, "BORDER", "list-panel", qa.width - cap, 0, cap, qa.height)
+    :SetTexCoord(1 - cut, 1, 0, 1)
   local faction = type(UnitFactionGroup) == "function" and UnitFactionGroup("player")
   local emblem = qa.Texture(drawer, "ARTWORK",
     faction == "Alliance" and "alliance" or "horde", 24, 34, 88, 88)
@@ -1200,10 +1240,12 @@ function qa.StyleMenu()
   qa.EditMouse(button)
   pcall(qa.RescueMenu, button)
   local ok, handler = pcall(button.GetScript, button, "OnClick")
-  if ok and handler ~= qa.Toggle then button:SetScript("OnClick", qa.Toggle) end
+  if ok and handler ~= qa.MenuClick then button:SetScript("OnClick", qa.MenuClick) end
+  qa.HookMenu(button)
   -- Styled first: the bezel is matched at the native place.
   qa.StyleRound(qa.menu, button, "QuickActionsButton", qa.menuPath)
   qa.PlaceMenu(button)
+  if M.hudArc then M.hudArc.Lift(button) end
 end
 
 -- A slot the player pinned is drawn by the client outside its drawer.
@@ -1285,6 +1327,7 @@ function qa.StylePinned()
           return not qa.running and not qa.toggles[SlotKey(n) or ""]
         end)
       end
+      if M.hudArc then M.hudArc.Lift(button) end
       if qa.mover then pcall(qa.mover.Attach, i, button) end
     end
   end

@@ -345,7 +345,10 @@ function rl.PaintPressed()
     if rl.state[index] and card then
       for i = 1, 3 do
         local native = M.G("GroupLootFrame" .. index .. rl.choices[i].native)
-        local ok, state = pcall(function() return native:GetButtonState() end)
+        local ok, state = false, nil
+        if native and native.GetButtonState then
+          ok, state = pcall(native.GetButtonState, native)
+        end
         local down = ok and state == "PUSHED" and true or false
         local button = card.buttons[i]
         if (button.down and true or false) ~= down then

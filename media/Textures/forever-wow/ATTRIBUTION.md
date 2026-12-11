@@ -100,3 +100,12 @@ sheets, which are imported whole.
 | `ui/tooltip-border-vertical.tga` | 32x16 | `wowdata-art-ui/interface/unlisted/4185474.png (SHA-256 571B6CDC12B1CA80A419180CA30C49ABAD3501327E40ACFE3DF815885B348D04)` | Forever FileDataID 4185474 (atlas 1827), whole sheet: left/right edges. c60 twin 8070610 (atlas 3987) unavailable. |
 
 Keep this table accurate on any later import.
+
+## Item slot frames
+
+Same bundle and licence note, used by the bag slots:
+
+- `ui/item-slot.tga`: `Interface/Buttons/UI-Quickslot2`, cropped to its middle
+  39px (12,12-51,51) and scaled to 64x64.
+  The cut corners are filled dark so a square icon cannot show through them.
+- `ui/item-quality.tga`: `Interface/Common/WhiteIconFrame`, converted only.

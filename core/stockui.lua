@@ -13,6 +13,15 @@ local TAB_TEXT_Y_OFFSET = -1
 -- forwarded as received, so handlers with long payloads keep every argument.
 -- Frame:HookScript would behave the same here (knowledge.json /
 -- frame.hookscript_getscript_setscript_semantics), so chaining is kept.
+--
+-- Hooking the same callback twice on the same script is a no-op while the
+-- first hook is still the frame's script: a repeated styling pass no longer
+-- stacks a second copy that runs the callback twice. When the script was
+-- replaced, or something hooked on top since, the hook is added again, as
+-- before (whether the first one is still in the chain cannot be read).
+-- frame -> script -> callback -> the function this call set on the frame.
+local postHooks = setmetatable({}, { __mode = "k" })
+
 function U.PostHookScript(frame, script, callback)
   if not frame or not frame.GetScript or not frame.SetScript or
      type(script) ~= "string" or type(callback) ~= "function" then
@@ -21,12 +30,32 @@ function U.PostHookScript(frame, script, callback)
 
   local ok, previous = pcall(frame.GetScript, frame, script)
   if not ok then return false end
-  if not previous then return pcall(frame.SetScript, frame, script, callback) end
 
-  return pcall(frame.SetScript, frame, script, function(...)
-    previous(...)
-    callback(...)
-  end)
+  local byScript = postHooks[frame]
+  local byCallback = byScript and byScript[script]
+  local installed = byCallback and byCallback[callback]
+  if installed and previous == installed then return true end
+
+  local handler = callback
+  if previous then
+    handler = function(...)
+      previous(...)
+      callback(...)
+    end
+  end
+  local set, err = pcall(frame.SetScript, frame, script, handler)
+  if not set then return false, err end
+
+  if not byScript then
+    byScript = {}
+    postHooks[frame] = byScript
+  end
+  if not byCallback then
+    byCallback = {}
+    byScript[script] = byCallback
+  end
+  byCallback[callback] = handler
+  return true
 end
 
 -- Post-hooks a native global function through the client's 3.3.5a
@@ -1276,13 +1305,39 @@ function U.StyleStockTabGroup(tabs, defaultIndex, options)
     end
   end
 
+  -- The group's members, in order: a second styling pass of the same group
+  -- reuses each tab's click hook (U.PostHookScript skips it) instead of
+  -- stacking another. A tab in two different groups keeps one hook per group.
+  local parts = {}
   local i
+  for i = 1, table.getn(tabs) do
+    local tab = tabs[i]
+    local name
+    if tab and tab.GetName then
+      local ok, value = pcall(tab.GetName, tab)
+      if ok then name = value end
+    end
+    parts[i] = name or tostring(tab)
+  end
+  local signature = table.concat(parts, "\n")
+
   for i = 1, table.getn(tabs) do
     local tab = tabs[i]
     if tab then
       StyleGroupTab(tab, options)
-      local index = i
-      U.PostHookScript(tab, "OnClick", function() SelectIndex(index) end)
+      local hooks = tab.uuiTabGroupHooks
+      if not hooks then
+        hooks = {}
+        tab.uuiTabGroupHooks = hooks
+      end
+      local hook = hooks[signature]
+      if not hook then
+        hook = {}
+        hook.click = function() hook.select(hook.index) end
+        hooks[signature] = hook
+      end
+      hook.select, hook.index = SelectIndex, i
+      U.PostHookScript(tab, "OnClick", hook.click)
     end
   end
 

@@ -525,7 +525,9 @@ end
 -- only replaces its flat fill with the dark-grey slot face and lays the thin
 -- grey rim above the icon. Quality edges, counts, cooldowns and native button
 -- states remain; hover/pressed take the shared grey wash in both themes.
-function U.StyleModernWowContainerSlot(button, size)
+-- Item slots wear WoW Forever's frames (M.modernWow.bags.itemSlot); `header`
+-- marks an icon-row button, which keeps the slot face and rim.
+function U.StyleModernWowContainerSlot(button, size, header)
   if not button then return false end
   if U.GetActiveThemeStyle() ~= "modern-wow" and
      not (type(U.ModernWowBagFamilyActive) == "function" and
@@ -535,6 +537,7 @@ function U.StyleModernWowContainerSlot(button, size)
 
   local token = M.modernWow and M.modernWow.bags and M.modernWow.bags.slot
   if not token or not token.background or not token.frame then return false end
+  local forever = not header and M.modernWow.bags.itemSlot or nil
 
   local state = button.uuiModernWowContainerSlot
   if type(state) ~= "table" then
@@ -547,11 +550,19 @@ function U.StyleModernWowContainerSlot(button, size)
       return false
     end
 
-    pcall(background.SetTexture, background, token.background)
-    pcall(rim.SetTexture, rim, token.frame)
-    local c = token.frameColor
-    if c then pcall(rim.SetVertexColor, rim, c[1], c[2], c[3], c[4] or 1) end
-    state = { background = background, frame = rim }
+    if forever then
+      local fill = forever.fill
+      pcall(background.SetTexture, background, M.texture.plain)
+      pcall(background.SetVertexColor, background, fill[1], fill[2], fill[3],
+            fill[4])
+      pcall(rim.SetTexture, rim, forever.texture)
+    else
+      pcall(background.SetTexture, background, token.background)
+      pcall(rim.SetTexture, rim, token.frame)
+      local c = token.frameColor
+      if c then pcall(rim.SetVertexColor, rim, c[1], c[2], c[3], c[4] or 1) end
+    end
+    state = { background = background, frame = rim, forever = forever }
     button.uuiModernWowContainerSlot = state
   end
 
@@ -560,13 +571,19 @@ function U.StyleModernWowContainerSlot(button, size)
     local ok, value = pcall(button.GetWidth, button)
     if ok then size = tonumber(value) end
   end
-  size = (size or M.slot.size) + (token.grow or 0)
+  size = size or M.slot.size
+  local bed, rim = size + (token.grow or 0), size + (token.grow or 0)
+  if state.forever then
+    -- The fill stays inside the frame's chamfered corners.
+    bed, rim = size - 2, size * state.forever.border
+  end
 
   pcall(function()
-    for _, texture in ipairs({ state.background, state.frame }) do
+    for texture, side in pairs({ [state.background] = bed,
+                                 [state.frame] = rim }) do
       texture:ClearAllPoints()
-      texture:SetWidth(size)
-      texture:SetHeight(size)
+      texture:SetWidth(side)
+      texture:SetHeight(side)
       texture:SetPoint("CENTER", button, "CENTER", 0, 0)
       texture:Show()
     end
@@ -597,6 +614,24 @@ end
 -- the border palette (U.ItemQualityBorderColor), not the client's text
 -- colours the flat outline uses: only that rare blue gets the Character
 -- window's full-opacity pass and boost. Quest and empty colours pass through.
+-- WoW Forever's quality frame: WhiteIconFrame over the button, tinted.
+local function SetSlotQualityFrame(button, state, color)
+  local frame = state.quality
+  if not U.GearBorderIsRare(color) then
+    if frame then pcall(frame.Hide, frame) end
+    return
+  end
+  if not frame then
+    local ok, texture = pcall(button.CreateTexture, button, nil, "OVERLAY")
+    if not ok or not texture then return end
+    pcall(texture.SetTexture, texture, state.forever.quality)
+    pcall(texture.SetAllPoints, texture, button)
+    state.quality, frame = texture, texture
+  end
+  U.SetColor(frame, color[1], color[2], color[3], 1)
+  pcall(frame.Show, frame)
+end
+
 function U.SetItemSlotRarity(button, color, quality)
   if not button or not color then return end
   if button.uuiModernWowContainerSlot then
@@ -606,7 +641,12 @@ function U.SetItemSlotRarity(button, color, quality)
       color = U.ItemQualityBorderColor(quality) or color
     end
     U.SetBorderColor(button, 0, 0, 0, 0)
-    U.SetGearQualityGlow(button, color)
+    local state = button.uuiModernWowContainerSlot
+    if state.forever then
+      SetSlotQualityFrame(button, state, color)
+    else
+      U.SetGearQualityGlow(button, color)
+    end
   else
     U.SetBorderColor(button, color[1], color[2], color[3], color[4] or 1)
   end
@@ -932,6 +972,35 @@ function U.SetItemSlotJunk(button, junk)
   pcall(layer.Show, layer)
 end
 
+-- A specialty bag's faded picture on its empty slot (U.BagGhostIcon). BORDER is
+-- over every theme's slot face and under the rim, quality edges and count.
+-- nil hides it; the region is built on the first slot that needs one.
+function U.SetItemSlotGhost(button, texture)
+  if not button or button.uuiGhostTexture == texture then return end
+
+  local ghost = button.uuiGhost
+  if not ghost then
+    local ok, region = pcall(button.CreateTexture, button, nil, "BORDER")
+    if not ok or not region then return end
+    ghost = region
+    local edge = U.BorderSize()
+    pcall(ghost.SetPoint, ghost, "TOPLEFT", button, "TOPLEFT", edge, -edge)
+    pcall(ghost.SetPoint, ghost, "BOTTOMRIGHT", button, "BOTTOMRIGHT",
+          -edge, edge)
+    pcall(ghost.SetTexCoord, ghost, 0.1, 0.9, 0.1, 0.9)
+    button.uuiGhost = ghost
+  end
+
+  button.uuiGhostTexture = texture
+  if texture then
+    pcall(ghost.SetTexture, ghost, texture)
+    U.StyleBagGhost(ghost, texture)
+    pcall(ghost.Show, ghost)
+  else
+    pcall(ghost.Hide, ghost)
+  end
+end
+
 -- ---------------------------------------------------------------------------
 -- Quest-starter marker
 --
@@ -949,7 +1018,10 @@ local QS = {
   fallback = "Begins a Quest",
   maxLines = 30,
   retryLimit = 3,
+  -- Capped like core/itemcategory.lua's IC.cache: starts over past the limit.
   cache = {},
+  cacheCount = 0,
+  cacheLimit = 4000,
   queued = {},
   queue = {},
   head = 1,
@@ -1093,6 +1165,12 @@ local function ProcessQuestStarterScan()
   end
 
   if result ~= nil then
+    if QS.cache[entry.link] == nil then
+      if QS.cacheCount >= QS.cacheLimit then
+        QS.cache, QS.cacheCount = {}, 0
+      end
+      QS.cacheCount = QS.cacheCount + 1
+    end
     QS.cache[entry.link] = result and true or false
   elseif source and (entry.attempts or 0) + 1 < QS.retryLimit then
     entry.attempts = (entry.attempts or 0) + 1
@@ -1146,6 +1224,89 @@ local function QueueQuestStarterScan(button, bag, slot, link)
     QS.running = true
     U.RegisterUpdate(QS.update, 0, ProcessQuestStarterScan)
   end
+end
+
+-- ---------------------------------------------------------------------------
+-- Gear advisor arrow
+--
+-- core/gearadvisor.lua decides; this draws its verdict as unrealQuest draws
+-- its reward marks: a green arrow for an upgrade, a red downward arrow for
+-- gear no better than what is worn, flush in the slot's bottom-right corner.
+-- ---------------------------------------------------------------------------
+local function EnsureGearMark(button)
+  if button.uuiGearMark then return button.uuiGearMark end
+  local token = M.gearAdvisor
+  if not token or not token.texture or
+     type(button.GetFrameLevel) ~= "function" then return nil end
+
+  local ok, layer = pcall(CreateFrame, "Frame", nil, button)
+  if not ok or not layer then return nil end
+  pcall(layer.EnableMouse, layer, false)
+
+  local levelOk, level = pcall(button.GetFrameLevel, button)
+  if levelOk and tonumber(level) then
+    pcall(layer.SetFrameLevel, layer, level + 25)
+  end
+
+  local iconOk, icon = pcall(layer.CreateTexture, layer, nil, "OVERLAY")
+  if not iconOk or not icon then return nil end
+  pcall(icon.SetAllPoints, icon, layer)
+  pcall(icon.SetTexture, icon, token.texture)
+
+  pcall(layer.Hide, layer)
+  layer.uuiIcon = icon
+  button.uuiGearMark = layer
+  button.uuiGearState = false
+  return layer
+end
+
+local function ApplyGearMark(button, verdict)
+  local token = M.gearAdvisor
+  local cell = verdict and token and token[verdict]
+  if not cell then
+    if button.uuiGearMark and button.uuiGearState ~= false then
+      button.uuiGearState = false
+      pcall(button.uuiGearMark.Hide, button.uuiGearMark)
+    end
+    return
+  end
+
+  local layer = EnsureGearMark(button)
+  if not layer then return end
+  local ok, width = pcall(button.GetWidth, button)
+  width = ok and tonumber(width) or M.slot.size
+  if width <= 0 then width = M.slot.size end
+  if button.uuiGearSize ~= width then
+    button.uuiGearSize = width
+    local size = math.floor(width * token.share + 0.5)
+    pcall(layer.SetWidth, layer, size)
+    pcall(layer.SetHeight, layer, size)
+    pcall(layer.ClearAllPoints, layer)
+    pcall(layer.SetPoint, layer, "BOTTOMRIGHT", button, "BOTTOMRIGHT",
+          -token.inset, token.inset)
+  end
+  if button.uuiGearState == verdict then return end
+
+  button.uuiGearState = verdict
+  pcall(layer.uuiIcon.SetTexCoord, layer.uuiIcon, cell[1], cell[2], cell[3], cell[4])
+  pcall(layer.SetAlpha, layer, 1)
+  pcall(layer.Show, layer)
+end
+
+-- Gear, talents or level changed: every open bag and bank slot redraws.
+local function GearAdvisorChanged()
+  if type(U.MarkBagsDirty) == "function" then U.MarkBagsDirty() end
+  if type(U.MarkBankLayoutDirty) == "function" then U.MarkBankLayoutDirty() end
+end
+
+local function RequestGearMark(button, bag, slot, link)
+  local advisor = U.gearAdvisor
+  if not advisor then return end
+  if not advisor.uuiItemSlotHooked then
+    advisor.uuiItemSlotHooked = true
+    advisor.OnChanged(GearAdvisorChanged)
+  end
+  advisor.Request(button, bag, slot, link, ApplyGearMark)
 end
 
 -- ---------------------------------------------------------------------------
@@ -1226,8 +1387,9 @@ function U.UpdateItemSlot(button, bag, slot)
     end
   end
 
-  QueueQuestStarterScan(button, bag, slot,
-                        texture and U.ContainerSlotLink(bag, slot) or nil)
+  local link = texture and U.ContainerSlotLink(bag, slot) or nil
+  QueueQuestStarterScan(button, bag, slot, link)
+  RequestGearMark(button, bag, slot, link)
 
   U.UpdateItemSlotCooldown(bag, button)
 end

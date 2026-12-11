@@ -444,8 +444,9 @@ function U.ShowMoverPanel(id, anchor)
 
   active.id, active.spec, active.anchor = id, spec, anchor
   active.pin, active.frozen = nil, false
-  spec.frame:SetHeight(ShownHeight(spec, id))
-  DrawChrome(spec.frame, spec.width, ShownHeight(spec, id))
+  active.height = ShownHeight(spec, id)
+  spec.frame:SetHeight(active.height)
+  DrawChrome(spec.frame, spec.width, active.height)
   if spec.header then spec.header.SetText(Title(spec, id, anchor)) end
   if type(spec.refresh) == "function" then spec.refresh(id, anchor) end
   Place()
@@ -515,5 +516,15 @@ function U.RefreshMoverPanel(id)
   end
   if type(active.spec.refresh) ~= "function" then return false end
   active.spec.refresh(active.id, active.anchor)
+  -- A setting changed in the panel can change its height (the party's size
+  -- sliders come and go with the raid style).
+  local height = ShownHeight(active.spec, active.id)
+  if active.spec.frame and height ~= active.height then
+    active.height = height
+    active.spec.frame:SetHeight(height)
+    DrawChrome(active.spec.frame, active.spec.width, height)
+    ShowScaleRow(active.spec, active.id)
+    Place()
+  end
   return true
 end

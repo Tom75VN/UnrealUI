@@ -751,6 +751,9 @@ function Client.CreateMobileJournal(name)
   pcall(frame.EnableMouse, frame, true)
   pcall(frame.SetAllPoints, frame, parent)
   pcall(frame.Hide, frame)
+  -- The full screen chat hides these by name (mobile/chat.lua).
+  UnrealUIMobile.windowNames = UnrealUIMobile.windowNames or {}
+  UnrealUIMobile.windowNames[name] = true
   return frame
 end
 

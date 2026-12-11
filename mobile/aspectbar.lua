@@ -198,7 +198,10 @@ function A.NewButton(name)
   b:SetHeight(A.Size())
   b:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
   A.Call(b, "RegisterForClicks", "LeftButtonUp")
-  local st = { strips = {}, inDisc = {}, disc = round.stripDisc, view = round.ringView }
+  -- plain: not an action slot. Without it round.Watch tints the icon by
+  -- whatever slot the client answers for this button, so it looks disabled.
+  local st = { strips = {}, inDisc = {}, disc = round.stripDisc, view = round.ringView,
+    plain = true }
   local n
   for n = 1, round.strips do
     st.strips[n] = b:CreateTexture(nil, "BACKGROUND")
@@ -292,14 +295,8 @@ end
 
 -- Above the spell buttons, as the other HUD buttons of the corner.
 function A.Layer(b)
-  if b.uuiLayered then return end
-  local hud = M.G("ActionButton1")
-  local _, level = A.Call(hud, "GetFrameLevel")
-  local _, strata = A.Call(hud, "GetFrameStrata")
-  if not tonumber(level) or not strata then return end
-  A.Call(b, "SetFrameStrata", strata)
-  A.Call(b, "SetFrameLevel", tonumber(level) + 2)
-  b.uuiLayered = true
+  local arc = M.hudArc
+  if arc and arc.Lift then arc.Lift(b) end
 end
 
 -- The name of the player's buff `index`, read off a private tooltip (the only
@@ -513,7 +510,7 @@ function A.RegisterPanel(id)
     width = 220 + U.MoverPanelPad() * 2,
     height = 70,
     build = A.BuildPanel,
-    title = function() return M.L("HUD_STANCE_BAR") end,
+    title = function() return M.L("HUD_ASPECT_BAR") end,
   })
 end
 

@@ -54,6 +54,9 @@ local advanced = {
       movers = { "petbar" } },
     { key = "petunit", labelKey = "MOVER_LABEL_PET_UNIT_FRAME",
       movers = { "unitframes.pet", "castbar.pet" } },
+    -- The Hunter's Feed button (core/petfeed.lua).
+    { key = "petfeed", labelKey = "MOVER_LABEL_PET_FEED",
+      movers = { "petfeed" } },
     { key = "buffs", labelKey = "MOVER_LABEL_BUFFS",
       nativeAuras = true, movers = { "buffs", "debuffs" } },
     { key = "swingbar", labelKey = "MOVER_LABEL_SWING_BAR",
@@ -106,6 +109,7 @@ local advanced = {
     petbar = "petbar",
     ["unitframes.pet"] = "petunit",
     ["castbar.pet"] = "petunit",
+    petfeed = "petfeed",
     buffs = "buffs",
     debuffs = "buffs",
     swingbar = "swingbar",
@@ -167,10 +171,19 @@ local GROUP_ALIGN_DISTANCE = 16
 -- anchor, and the drop settles onto what they show (at most TOL away).
 local hint = { TOL = 3, segs = {} }
 
+-- The stored table that last passed the full check below. Every write to it
+-- goes through this file's typed setters, and a profile change replaces the
+-- table itself, so the same table needs the nine type() reads only once.
+local moverConfigChecked
+
 local function MoverConfig()
   -- Read every frame while a mover is switched off: return the saved table
   -- without building the defaults below (garbage) when nothing needs filling.
   local modules = U.db and U.db.modules
+  if moverConfigChecked and modules and
+     modules.mover == moverConfigChecked then
+    return moverConfigChecked
+  end
   local saved = type(modules) == "table" and modules.mover
   if type(saved) == "table" and type(saved.gridShown) == "boolean" and
      type(saved.gridSize) == type(DEFAULT_GRID_SIZE) and
@@ -179,8 +192,10 @@ local function MoverConfig()
      type(saved.groupTouching) == "boolean" and
      type(saved.anchorEnabled) == "table" and type(saved.scales) == "table" and
      saved.gridMagnetic == true then
+    moverConfigChecked = saved
     return saved
   end
+  moverConfigChecked = nil
   local config = U.ModuleConfig("mover", {
     gridShown = true,
     gridSize = DEFAULT_GRID_SIZE,
@@ -3469,8 +3484,14 @@ function advanced.GroupSettingValue(group)
   end
   local setting = group.setting
   if not setting then return nil end
-  local defaults = {}
-  defaults[setting.key] = setting.default
+  -- Read every frame while a row is switched off; one defaults table per
+  -- group instead of a new one on each read.
+  local defaults = group.settingDefaults
+  if not defaults then
+    defaults = {}
+    defaults[setting.key] = setting.default
+    group.settingDefaults = defaults
+  end
   local config = U.ModuleConfig(setting.module, defaults)
   return config[setting.key] and true or false
 end

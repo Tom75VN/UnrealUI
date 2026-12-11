@@ -192,8 +192,11 @@ IC.notGear = {
 
 -- Category per item link. Links are stable strings that already encode the
 -- item id, and an item's class never changes, so one lookup per distinct link
--- is enough no matter how often the bag relays out.
+-- is enough no matter how often the bag relays out. Capped: a long session
+-- meets new links without end, so past the limit it starts over.
 IC.cache = {}
+IC.cacheCount = 0
+IC.CACHE_LIMIT = 4000
 
 local function Normalise(value)
   if type(value) ~= "string" or value == "" then return nil end
@@ -249,7 +252,11 @@ function IC.FromLink(link)
     key = "misc"
   end
 
+  if IC.cacheCount >= IC.CACHE_LIMIT then
+    IC.cache, IC.cacheCount = {}, 0
+  end
   IC.cache[link] = key
+  IC.cacheCount = IC.cacheCount + 1
   return key
 end
 

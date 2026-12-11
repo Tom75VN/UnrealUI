@@ -24,9 +24,10 @@
 --              once when tapped instead of being staged
 --   option   { kind = "option", key, value, title, desc, get, set, reload }
 --            one row of a list choice (the profiles); rows sharing a key are
---            one choice
+--            one choice; `buttons` = action items drawn on the selected row
 --   action   { kind = "action", title, desc, button, run, enabled, danger,
---            selects }; `selects` = an input key whose whole text is
+--            selects }; `prompt` = { text, detail, value } asks for a
+--            line of text given to run(); `selects` = an input key whose whole text is
 --            selected after run() succeeds; run() may return a second
 --            value, a message shown in the footer until the next tap
 --   info     { kind = "info", title, desc, status, color }, nothing to tap
@@ -201,6 +202,19 @@ function SD.InterfaceItems()
       set = function(value) SD.M.minimap.SetUse24(value == "24") end,
     })
   end
+  -- The same saved value as the desktop checkbox (modules/screenalerts.lua).
+  table.insert(items, { kind = "section", text = SD.UL("SCREEN_ALERTS_PAGE") })
+  table.insert(items, {
+    kind = "toggle", key = "lowHealth",
+    title = SD.UL("SCREEN_ALERTS_LOW_HEALTH"), desc = SD.UL("SCREEN_ALERTS_LOW_HEALTH_HINT"),
+    get = function()
+      return SD.U.ModuleConfig("screenalerts", { lowHealth = true }).lowHealth and true or false
+    end,
+    set = function(value)
+      SD.U.ModuleConfig("screenalerts", { lowHealth = true }).lowHealth = value and true or false
+      if type(SD.U.ApplyScreenAlerts) == "function" then SD.U.ApplyScreenAlerts() end
+    end,
+  })
   table.insert(items, { kind = "section", text = SD.L("SET_HUD") })
   local mover = SD.M.quickActions and SD.M.quickActions.mover
   if mover then
@@ -252,6 +266,17 @@ function SD.InterfaceItems()
       title = SD.L("SET_GAMEPAD_BAR"), desc = SD.L("SET_GAMEPAD_BAR_HINT"),
       get = function() return SD.M.gamepadBar.Enabled() end,
       set = function(value) SD.M.gamepadBar.SetEnabled(value) end,
+    })
+  end
+  if SD.M.cameraStick then
+    table.insert(items, {
+      kind = "toggle", key = "cameraStick",
+      title = SD.L("SET_CAMERA_STICK"), desc = SD.L("SET_CAMERA_STICK_HINT"),
+      get = function() return SD.M.cameraStick.Enabled() end,
+      set = function(value)
+        SD.Store("minimap")   -- makes sure UnrealUIMobileDB exists
+        SD.M.cameraStick.SetEnabled(value)
+      end,
     })
   end
   table.insert(items, {
@@ -306,12 +331,32 @@ function SD.InterfaceItems()
   local radial = SD.U.Radial
   if radial and radial.hud then
     table.insert(items, { kind = "section", text = SD.L("RADIAL_SET_TAB") })
+    table.insert(items, { -- quickactions.lua, qa.HookMenu
+      kind = "info", title = SD.L("RADIAL_SET_HOLD"), desc = SD.L("RADIAL_SET_HOLD_HINT"),
+    })
     table.insert(items, {
       kind = "toggle", key = "radialHud",
       title = SD.L("RADIAL_SET_HUD"), desc = SD.L("RADIAL_SET_HUD_HINT"),
       get = function() return radial.hud.Enabled() end,
       set = function(value) radial.hud.SetEnabled(value) end,
     })
+    table.insert(items, {
+      kind = "toggle", key = "radialQuestHud",
+      title = SD.L("RADIAL_SET_QUEST_HUD"), desc = SD.L("RADIAL_SET_QUEST_HUD_HINT"),
+      get = function() return radial.hud.QuestEnabled() end,
+      set = function(value) radial.hud.SetQuestEnabled(value) end,
+    })
+    if SD.M.radialTap then
+      table.insert(items, {
+        kind = "toggle", key = "radialTap",
+        title = SD.L("RADIAL_SET_TAP"), desc = SD.L("RADIAL_SET_TAP_HINT"),
+        get = function() return SD.M.radialTap.Enabled() end,
+        set = function(value)
+          radial.SetOption("tripleTap", value and true or false)
+          radial.hud.Refresh()
+        end,
+      })
+    end
     table.insert(items, {
       kind = "action", title = SD.L("RADIAL_SET_CUSTOMIZE"),
       desc = SD.L("RADIAL_SET_CUSTOMIZE_HINT"), button = SD.L("RADIAL_CUSTOMIZE_BUTTON"),
@@ -336,6 +381,24 @@ function SD.InterfaceItems()
       title = SD.L("RADIAL_SET_CENTRE"), desc = SD.L("RADIAL_SET_CENTRE_HINT"),
       get = function() return radial.Option("centre") and true or false end,
       set = function(value) radial.SetOption("centre", value and true or false) end,
+    })
+    table.insert(items, {
+      kind = "toggle", key = "radialLight",
+      title = SD.L("RADIAL_SET_LIGHT"), desc = SD.L("RADIAL_SET_LIGHT_HINT"),
+      get = function() return radial.Option("light") and true or false end,
+      set = function(value) radial.SetOption("light", value and true or false) end,
+    })
+    table.insert(items, {
+      kind = "toggle", key = "radialLabels",
+      title = SD.L("RADIAL_SET_LABELS"),
+      get = function() return radial.Option("labels") and true or false end,
+      set = function(value) radial.SetOption("labels", value and true or false) end,
+    })
+    table.insert(items, {
+      kind = "toggle", key = "radialTips",
+      title = SD.L("RADIAL_SET_TIPS"),
+      get = function() return radial.Option("tips") and true or false end,
+      set = function(value) radial.SetOption("tips", value and true or false) end,
     })
     table.insert(items, {
       kind = "stepper", key = "radialScale", min = radial.scaleMin, max = radial.scaleMax,
@@ -508,6 +571,10 @@ SD.NP_FORMATS = {
 }
 SD.NP_TEXT_POS = { { "LEFT", "NP_POS_LEFT" }, { "CENTER", "NP_POS_CENTER" }, { "RIGHT", "NP_POS_RIGHT" } }
 SD.NP_RAID_POS = { { "LEFT", "NP_POS_LEFT" }, { "TOP", "NP_POS_TOP" }, { "RIGHT", "NP_POS_RIGHT" } }
+SD.NP_DISTANCE_POS = {
+  { "TOP", "NP_POS_TOP" }, { "BOTTOM", "NP_POS_BOTTOM" }, { "LEFT", "NP_POS_LEFT" },
+  { "RIGHT", "NP_POS_RIGHT" }, { "CENTER", "NP_POS_CENTER" },
+}
 
 function SD.NameplateItems()
   local items = {}
@@ -522,6 +589,7 @@ function SD.NameplateItems()
   SD.NpToggle(items, "showName", "NP_SHOW_NAME")
   SD.NpToggle(items, "abbrevNames", "NP_ABBREV_NAMES")
   SD.NpToggle(items, "showAuras", "SETTINGS_NAMEPLATE_AURAS")
+  SD.NpToggle(items, "onlyMyAuras", "NP_ONLY_MY_AURAS")
   SD.NpChoice(items, "auraPosition", "NP_AURA_POSITION", SD.NP_CORNERS)
   SD.NpStepper(items, "auraGap", "NP_AURA_GAP", 0, 60, 1)
   SD.NpToggle(items, "attachTargetCast", "SETTINGS_NAMEPLATE_CASTBAR")
@@ -573,6 +641,15 @@ function SD.NameplateItems()
   SD.NpToggle(items, "targetOutline", "NP_TARGET_OUTLINE")
   table.insert(items, SD.NpColorItem())
 
+  Section("NP_HEADER_DISTANCE")
+  SD.NpToggle(items, "showDistance", "NP_SHOW_DISTANCE", "NP_DISTANCE_HINT")
+  SD.NpChoice(items, "distancePos", "NP_DISTANCE_POS", SD.NP_DISTANCE_POS)
+  SD.NpStepper(items, "distanceX", "NP_RAID_ICON_X", -150, 150, 1)
+  SD.NpStepper(items, "distanceY", "NP_RAID_ICON_Y", -60, 60, 1)
+  SD.NpChoice(items, "frameDistancePos", "NP_FRAME_DISTANCE_POS", SD.NP_DISTANCE_POS)
+  SD.NpStepper(items, "frameDistanceX", "NP_RAID_ICON_X", -150, 150, 1)
+  SD.NpStepper(items, "frameDistanceY", "NP_RAID_ICON_Y", -60, 60, 1)
+
   Section("NP_HEADER_OUTLINES")
   SD.NpToggle(items, "outlineEnemy", "NP_OUTLINE_ENEMY")
   SD.NpToggle(items, "outlineNeutral", "NP_OUTLINE_NEUTRAL")
@@ -601,20 +678,70 @@ function SD.ProfileNotice(key, a, b)
   SD.U.Print(SD.UL("PROFILE_RELOAD_NOTICE", SD.UL(key, a, b)))
 end
 
+-- The selected profile row's own buttons; each is an action item. A profile a
+-- character uses (the current one included) cannot be deleted; `blocked` says who.
+function SD.ProfileButtons(name, deletable, blocked)
+  local U = SD.U
+  return {
+    {
+      kind = "action", button = SD.UL("PROFILE_RENAME"),
+      prompt = { text = SD.UL("PROFILE_RENAME_ASK", name), detail = SD.UL("PROFILE_RENAME_RULE"), value = name },
+      run = function(input)
+        local newName = string.gsub(type(input) == "string" and input or "", "^%s*(.-)%s*$", "%1")
+        if newName == name then return false end
+        local ok, reason = U.RenameProfile(name, newName)
+        if not ok then
+          return false, SD.UL(reason == "exists" and "PROFILE_RENAME_EXISTS" or "PROFILE_RENAME_RULE")
+        end
+        U.Print(SD.UL("PROFILE_RENAMED", name, newName))
+        return true
+      end,
+    },
+    {
+      kind = "action", button = SD.UL("COMMON_DELETE"), danger = true,
+      enabled = deletable and true or false, blocked = blocked,
+      confirm = { text = SD.L("SET_PROFILE_DELETE_DESC", name), detail = SD.UL("COMMON_CANNOT_BE_UNDONE") },
+      run = function()
+        if U.DeleteProfile(name) then
+          SD.ProfileNotice("PROFILE_DELETED", name)
+          return true
+        end
+        return false
+      end,
+    },
+  }
+end
+
 function SD.ProfileItems(selected)
   local U = SD.U
   local items = {}
   local current = U.GetCurrentProfileName()
   selected = selected or current
 
+  local deletable = {}
+  local list = U.GetDeletableProfileNames() or {}
+  local i
+  for i = 1, table.getn(list) do deletable[list[i]] = true end
+
   table.insert(items, { kind = "section", text = SD.UL("PROFILE_SELECT") })
   local names = U.GetProfileNames(false) or {}
   local n
   for n = 1, table.getn(names) do
     local name = names[n]
+    local desc = name == current and SD.L("SET_PROFILE_IN_USE") or nil
+    local blocked = nil
+    if not deletable[name] then
+      local users = U.GetProfileUsers(name)
+      if table.getn(users) > 0 then
+        blocked = SD.UL("PROFILE_DELETE_BLOCKED", table.concat(users, ", "))
+        -- Named under the selected row, whose Delete is greyed.
+        if name == selected then desc = blocked end
+      end
+    end
     table.insert(items, {
       kind = "option", key = "profile", value = name, reload = true,
-      title = name, desc = name == current and SD.L("SET_PROFILE_IN_USE") or nil,
+      title = name, desc = desc,
+      buttons = SD.ProfileButtons(name, deletable[name], blocked),
       get = function() return U.GetCurrentProfileName() end,
       set = function(value)
         if value ~= U.GetCurrentProfileName() and U.SelectProfile(value) then
@@ -624,9 +751,6 @@ function SD.ProfileItems(selected)
     })
   end
 
-  local deletable = {}
-  local list = U.GetDeletableProfileNames() or {}
-  for n = 1, table.getn(list) do deletable[list[n]] = true end
   local other = selected ~= current
 
   table.insert(items, { kind = "section", text = SD.L("SET_SEC_MANAGE") })
@@ -660,20 +784,6 @@ function SD.ProfileItems(selected)
     end,
   })
   table.insert(items, {
-    kind = "action", title = SD.UL("PROFILE_DELETE"),
-    desc = (other and deletable[selected]) and SD.L("SET_PROFILE_DELETE_DESC", selected)
-      or SD.UL("PROFILE_DELETE_HINT"),
-    button = SD.UL("COMMON_DELETE"), danger = true, enabled = other and deletable[selected] and true or false,
-    confirm = { text = SD.L("SET_PROFILE_DELETE_DESC", selected), detail = SD.UL("COMMON_CANNOT_BE_UNDONE") },
-    run = function()
-      if U.DeleteProfile(selected) then
-        SD.ProfileNotice("PROFILE_DELETED", selected)
-        return true
-      end
-      return false
-    end,
-  })
-  table.insert(items, {
     kind = "action", title = SD.UL("PROFILE_RESET"), desc = SD.UL("PROFILE_RESET_HINT"),
     button = SD.L("SET_RESET"), danger = true, reload = true,
     confirm = { text = SD.UL("COMMON_ARE_YOU_SURE"), detail = SD.UL("COMMON_CANNOT_BE_UNDONE") },
@@ -687,53 +797,65 @@ function SD.ProfileItems(selected)
     end,
   })
 
-  if U.PROFILE_SHARE_SHOWN then -- hidden until a client clipboard route (core/profileshare.lua)
-    -- Share (core/profileshare.lua): one field holds the exported string or
-    -- the pasted one; SD.shareText lives only while the game runs.
-    table.insert(items, { kind = "section", text = SD.UL("PROFILE_SHARE_SECTION") })
-    table.insert(items, {
-      kind = "input", key = "profile.share", title = SD.UL("PROFILE_SHARE_FIELD"),
-      hint = SD.UL("PROFILE_SHARE_PASTE_HINT"), selectAll = true,
-      get = function() return SD.shareText or "" end,
-      set = function(value) SD.shareText = value end,
-      -- No Lua call reaches the system clipboard on this client: Copy and
-      -- Export select the whole string and the player copies it (Ctrl+C).
-      button = SD.UL("PROFILE_SHARE_COPY"),
-      run = function()
-        if type(SD.shareText) ~= "string" or SD.shareText == "" then
-          return false, SD.UL("PROFILE_SHARE_COPY_EMPTY")
-        end
-        return true, SD.UL("PROFILE_SHARE_SELECTED")
-      end,
-    })
-    table.insert(items, {
-      kind = "action", title = SD.UL("PROFILE_SHARE_EXPORT"), desc = SD.UL("PROFILE_SHARE_EXPORT_HINT"),
-      button = SD.UL("PROFILE_SHARE_EXPORT_BUTTON"), selects = "profile.share",
-      run = function()
-        local text = U.ExportProfileString and U.ExportProfileString()
-        if not text then
-          return false, SD.UL("PROFILE_SHARE_EXPORT_FAILED")
-        end
-        SD.shareText = text
-        return true, SD.UL("PROFILE_SHARE_SELECTED")
-      end,
-    })
-    table.insert(items, {
-      kind = "action", title = SD.UL("PROFILE_SHARE_IMPORT"), desc = SD.UL("PROFILE_SHARE_IMPORT_HINT"),
-      button = SD.UL("PROFILE_SHARE_IMPORT_BUTTON"), reload = true,
-      run = function()
-        if not U.ImportProfileString then return false end
-        local ok, result = U.ImportProfileString(SD.shareText)
-        if not ok then
-          U.Print(SD.UL(result == "empty" and "PROFILE_SHARE_EMPTY" or "PROFILE_SHARE_INVALID"))
-          return false
-        end
-        SD.shareText = ""
-        SD.ProfileNotice("PROFILE_SHARE_IMPORTED", result)
-        return true
-      end,
-    })
-  end
+  -- Share (core/profileshare.lua): one field holds the exported string or the
+  -- pasted one; SD.shareText lives only while the game runs. Mobile only: no
+  -- Lua call reaches the clipboard (ui.system_clipboard_unavailable), but the
+  -- phone keyboard copies and pastes a field's text. The field is a plain one,
+  -- tapped directly like the chat input, so no selectAll, button or selects.
+  table.insert(items, { kind = "section", text = SD.UL("PROFILE_SHARE_SECTION") })
+  -- In-game send to a party or raid member by name (core/profilesend.lua);
+  -- SD.sendName lives only while the game runs.
+  table.insert(items, {
+    kind = "input", key = "profile.sendName", title = SD.UL("PROFILE_SEND_NAME"),
+    hint = SD.UL("PROFILE_SEND_NAME_HINT"),
+    get = function() return SD.sendName or "" end,
+    set = function(value) SD.sendName = value end,
+  })
+  table.insert(items, {
+    kind = "action", title = SD.UL("PROFILE_SEND_TITLE"), desc = SD.UL("PROFILE_SEND_HINT"),
+    button = SD.UL("PROFILE_SEND_BUTTON"),
+    run = function()
+      if type(U.SendProfileTo) ~= "function" then
+        return false, SD.UL("PROFILE_SEND_UNAVAILABLE")
+      end
+      local ok, message = U.SendProfileTo(SD.sendName)
+      if ok then SD.sendName = "" end
+      return ok, message
+    end,
+  })
+  table.insert(items, {
+    kind = "input", key = "profile.share", title = SD.UL("PROFILE_SHARE_FIELD"),
+    hint = SD.UL("PROFILE_SHARE_PASTE_HINT"),
+    get = function() return SD.shareText or "" end,
+    set = function(value) SD.shareText = value end,
+  })
+  table.insert(items, {
+    kind = "action", title = SD.UL("PROFILE_SHARE_EXPORT"), desc = SD.UL("PROFILE_SHARE_TOUCH_HINT"),
+    button = SD.UL("PROFILE_SHARE_EXPORT_BUTTON"),
+    run = function()
+      local text = U.ExportProfileString and U.ExportProfileString()
+      if not text then
+        return false, SD.UL("PROFILE_SHARE_EXPORT_FAILED")
+      end
+      SD.shareText = text
+      return true, SD.UL("PROFILE_SHARE_TOUCH_EXPORTED")
+    end,
+  })
+  table.insert(items, {
+    kind = "action", title = SD.UL("PROFILE_SHARE_IMPORT"), desc = SD.UL("PROFILE_SHARE_IMPORT_HINT"),
+    button = SD.UL("PROFILE_SHARE_IMPORT_BUTTON"), reload = true,
+    run = function()
+      if not U.ImportProfileString then return false end
+      local ok, result = U.ImportProfileString(SD.shareText)
+      if not ok then
+        U.Print(SD.UL(result == "empty" and "PROFILE_SHARE_EMPTY" or "PROFILE_SHARE_INVALID"))
+        return false
+      end
+      SD.shareText = ""
+      SD.ProfileNotice("PROFILE_SHARE_IMPORTED", result)
+      return true
+    end,
+  })
   return items
 end
 

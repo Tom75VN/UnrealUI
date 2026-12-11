@@ -2,7 +2,7 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.15.2
+## Version: 0.16.0
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
@@ -21,7 +21,6 @@ locales\ruRU.lua
 locales\frFR.lua
 
 core\perf.lua
-core\loginwatch.lua
 core\media.lua
 core\questlogart.lua
 # Quest-log header -> category art key (tools/make_questlog_art_names.py).
@@ -59,13 +58,17 @@ core\unitvitals.lua
 core\playercache.lua
 
 core\compat.lua
+# Estimated target distance for the nameplates; both clients.
+core\targetrange.lua
 core\weapons.lua
 core\config.lua
 core\profileshare.lua
+core\profilesend.lua
 core\style.lua
 core\easing.lua
 core\statusbarfx.lua
 core\itemcompare.lua
+core\gearadvisor.lua
 core\itemslot.lua
 core\itemsortdata.lua
 core\itemcategory.lua
@@ -77,6 +80,8 @@ core\widgets.lua
 # The addon's one search field (game settings, bags, banks).
 core\searchbox.lua
 core\stockui.lua
+# Hunter pet feeding: which bag items to dim, both clients.
+core\petfood.lua
 # The one Modern WoW scrollbar (MinimalScrollBar art over a stock Slider),
 # used by every Modern WoW surface that draws one. Needs core\stockui.lua.
 core\modernwowscrollbar.lua
@@ -99,8 +104,6 @@ core\moverpanel.lua
 core\moversample.lua
 core\windowdrag.lua
 # Controller detection, both clients.
-# Gamepad support is off until 0.16.0; uncomment every "#GAMEPAD-0.16.0#" line
-# to ship it (.claude/reference/gamepad.md section 13).
 core\gamepad.lua
 # The radial main menu (WoW Forever's gamepad wheel), both clients: generated
 # art rectangles, strings, then the drawing and input engine. What each
@@ -109,6 +112,8 @@ core\radialart.lua
 core\radiallocale.lua
 core\radial.lua
 core\radialhud.lua
+# The Hunter's one-tap Feed button. Needs core\petfood.lua.
+core\petfeed.lua
 core\commands.lua
 
 modules\settings.lua
@@ -310,20 +315,23 @@ modules\modernwow.lua
 mobile\locale.lua
 mobile\theme.lua
 # Controller state, and a temporary capture of the client's gamepad API.
-#GAMEPAD-0.16.0#mobile\gamepad.lua
-#GAMEPAD-0.16.0#mobile\gamepaddiag.lua
+mobile\gamepad.lua
+mobile\gamepaddiag.lua
 # Shared finger scrolling (glide, clipped row lists) for the windows below.
 mobile\scroll.lua
 mobile\frameborder.lua
 mobile\uiart.lua
 mobile\movestick.lua
 mobile\cameratouch.lua
+mobile\camerastick.lua
 mobile\roundbuttons.lua
 mobile\xpbar.lua
 mobile\pagebuttons.lua
 mobile\chat.lua
 mobile\chatscroll.lua
 mobile\chatlayout.lua
+mobile\chattabslocale.lua
+mobile\chattabs.lua
 mobile\quickactions.lua
 mobile\quickpicker.lua
 mobile\quickmove.lua
@@ -391,13 +399,14 @@ mobile\emotes.lua
 # The client's macro window; uses the Spellbook's framed icon and scrollbar.
 mobile\macrolocale.lua
 mobile\macro.lua
+mobile\transmog.lua
 mobile\quickminimap.lua
 mobile\quickhud.lua
 # The radial wheel's segments and controller input; the Game Menu tab's
 # "Radial menu" entry (quickmicrobar.lua) opens it.
 mobile\radial.lua
 mobile\padglow.lua
-#GAMEPAD-0.16.0#mobile\quickpad.lua
+mobile\quickpad.lua
 mobile\hudarc.lua
 mobile\hudextra.lua
 # Extra spell buttons added in Edit Mode, each on its own action slot.
@@ -419,6 +428,10 @@ mobile\aspectbar.lua
 mobile\minimap.lua
 # The armour durability figure, placed beside the minimap.
 mobile\durability.lua
+# The breath timer in the HUD bars' art, on its own Edit Mode anchor.
+mobile\breathbar.lua
+# Logout, quit and resurrect popups in the mobile frame style.
+mobile\popups.lua
 mobile\nameplates.lua
 mobile\nameplateparts.lua
 mobile\nameplatepreview.lua
@@ -426,17 +439,17 @@ mobile\unitframes.lua
 mobile\partyframes.lua
 mobile\actionpress.lua
 # The controller action bar and the bindings it needs.
-#GAMEPAD-0.16.0#mobile\gamepadlocale.lua
-#GAMEPAD-0.16.0#mobile\gamepadbinds.lua
-#GAMEPAD-0.16.0#mobile\gamepadbar.lua
+mobile\gamepadlocale.lua
+mobile\gamepadbinds.lua
+mobile\gamepadbar.lua
 # Button glyphs on the client's cursor strip; needs the bar's glyph art.
-#GAMEPAD-0.16.0#mobile\gamepadlegend.lua
+mobile\gamepadlegend.lua
 # The unit menu on a controller.
-#GAMEPAD-0.16.0#mobile\gamepadmenu.lua
+mobile\gamepadmenu.lua
 # The NPC dialogue windows on a controller (dialog.lua, padglow.lua, the pad bar).
-#GAMEPAD-0.16.0#mobile\dialogpad.lua
+mobile\dialogpad.lua
 # The merchant window on a controller (merchant.lua, dialogpad.lua helpers).
-#GAMEPAD-0.16.0#mobile\merchantpad.lua
+mobile\merchantpad.lua
 mobile\interactbutton.lua
 mobile\tutorial.lua
 # The client's tooltips in the mobile frame style; needs the journal client.
@@ -447,6 +460,8 @@ mobile\worldmaplocale.lua
 mobile\worldmapwindow.lua
 mobile\worldmapzoom.lua
 mobile\worldmap.lua
+# Player and touch coordinates, over this map or unrealMap's.
+mobile\worldmapcoords.lua
 # The touch settings window (needs every mobile feature above).
 mobile\settingslocale.lua
 mobile\settingsdata.lua
@@ -459,3 +474,5 @@ mobile\settingswindow.lua
 mobile\editmode.lua
 # Temporary: HUD blink recording, started by /uq hudtest or /uui hudtest.
 mobile\hudblinkdiag.lua
+# Temporary: /uui slotdump, dump of the HUD action buttons for macro-slot reports.
+mobile\slotdump.lua

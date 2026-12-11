@@ -1330,6 +1330,18 @@ end
 -- The veil goes once the map stops ticking (closed) or is minimized. The
 -- fullscreen presentation does not track WorldMapFrame:IsShown reliably, so
 -- the map's own tick going stale is the close signal.
+-- The shared-driver fallback. Once the hooked WorldMapButton OnUpdate has
+-- ticked, it runs Refresh on every map frame, fullscreen or minimized, and a
+-- closed map draws nothing; the shared driver does not even tick under the
+-- fullscreen map (its UIParent is hidden). So after that first proof this
+-- poll only stands in while the mapfps probe has swapped the handler out.
+local function PollRefresh()
+  if state.nativeHooked and state.mapTickAt and not state.probeButtonMode then
+    return
+  end
+  Refresh()
+end
+
 local function CheckHudVeil()
   if not state.hudVeiled then return end
   local now = Now()
@@ -1715,6 +1727,12 @@ end
 function U.WorldMapProbe.ButtonUpdate(mode)
   local button = U.G("WorldMapButton")
   if not button or not button.SetScript then return false end
+  -- Any handler but the wrapped one hands the refresh back to the poll.
+  if mode == "native" or mode == "none" then
+    state.probeButtonMode = mode
+  else
+    state.probeButtonMode = nil
+  end
   local handler = state.hookedButtonUpdate
   if mode == "native" then
     handler = state.nativeButtonUpdate
@@ -1766,7 +1784,7 @@ function WMAP:OnEnable()
     local gotHooked, hooked = pcall(button.GetScript, button, "OnUpdate")
     if gotHooked then state.hookedButtonUpdate = hooked end
   end
-  U.RegisterUpdate("worldmap.zonelevel", 0.05, Refresh)
+  U.RegisterUpdate("worldmap.zonelevel", 0.05, PollRefresh)
   if not state.external then U.RegisterUpdate("worldmap.hudveil", 0.1, CheckHudVeil) end
   Refresh()
 end

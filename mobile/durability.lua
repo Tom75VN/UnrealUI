@@ -163,16 +163,19 @@ function dur.Tick()
   end
 end
 
+-- One frame's work, named so the per-frame pcall below builds no closure.
+function dur.Step()
+  if not dur.registered then
+    dur.registered = dur.Register()
+    if not dur.registered then return end
+  end
+  dur.Tick()
+end
+
 local driver = CreateFrame("Frame", nil, UIParent)
 driver:SetScript("OnUpdate", function()
   if dur.failed then return end
-  local ok, err = pcall(function()
-    if not dur.registered then
-      dur.registered = dur.Register()
-      if not dur.registered then return end
-    end
-    dur.Tick()
-  end)
+  local ok, err = pcall(dur.Step)
   if not ok then
     dur.failed = true
     M.Print("durability: " .. tostring(err))

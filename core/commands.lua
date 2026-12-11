@@ -142,6 +142,8 @@ local DIAGNOSTIC_HELP = {
   "  |cffffff00/uui menu|r - dump the game menu rows and the UnrealUI entries",
   "  |cffffff00/uui bindscan|r - dump the client binding table",
   "  |cffffff00/uui hudtest [seconds|stop]|r - mobile: record the HUD to UnrealUIDiagDB.hudBlink",
+  "  |cffffff00/uui slotdump|r - mobile: dump every HUD action button and its macro to UnrealUIDiagDB.slotDump",
+  "  |cffffff00/uui steer [count|clear]|r - mobile: print the auto-run steering trace (last 20)",
   "  |cffffff00/uui frames|r - list visible frames in the top-centre strip",
   "  |cffffff00/uui keytest|r - measure whether key events reach addon frames",
   "  |cffffff00/uui elite|r - cycle the classification icon test",
@@ -210,6 +212,7 @@ local function ShowHelp(rest)
   U.Print(U.L("CMD_RADIAL"))
   U.Print(U.L("CMD_LANGUAGE"))
   U.Print(U.L("CMD_PROFILE"))
+  U.Print(U.L("CMD_SHARE"))
   U.Print(U.L("CMD_DEBUG"))
   U.Print(U.L("CMD_DIAGNOSTICS"))
 end
@@ -1733,6 +1736,49 @@ handlers["roll"] = function(rest)
   end
   mobile.lootRoll.Test(tonumber(Trim(rest or "")))
 end
+-- Mobile: the auto-run steering trace (mobile/cameratouch.lua), printed to
+-- chat: players' clients have no /dump (player report 2026-12-11).
+handlers["steer"] = function(rest)
+  local arg = string.lower(Trim(rest or ""))
+  local diag = U.G("UnrealUIDiagDB")
+  if arg == "clear" then
+    if type(diag) == "table" then diag.autoRunStick = nil end
+    U.Print("auto-run steering trace cleared")
+    return
+  end
+  local log = type(diag) == "table" and diag.autoRunStick
+  local entries = type(log) == "table" and log.entries
+  local total = type(entries) == "table" and table.getn(entries) or 0
+  if total == 0 then
+    U.Print("no auto-run steering trace yet: start auto-run, swipe, then /uui steer")
+    return
+  end
+  local count = math.floor(tonumber(arg) or 20)
+  if count < 1 then count = 1 end
+  local first = math.max(1, total - count + 1)
+  local fields = { "angle", "mag", "d", "x", "y", "n", "downX",
+                   "left", "bottom", "width", "height", "reason", "err" }
+  local function Flag(value) if value then return "1" end return "0" end
+  local function Value(value)
+    if type(value) == "number" then return tostring(math.floor(value * 100 + 0.5) / 100) end
+    return tostring(value)
+  end
+  U.Print("auto-run steering trace, last " .. (total - first + 1) .. " of " .. total .. ":")
+  local i, f
+  for i = first, total do
+    local e = entries[i]
+    if type(e) == "table" then
+      local line = Value(e.t) .. " " .. tostring(e.ev) ..
+        " auto=" .. Flag(e.auto) .. " steer=" .. Flag(e.steering) ..
+        " shown=" .. Flag(e.shown) .. " mouse=" .. Flag(e.mouse)
+      for f = 1, table.getn(fields) do
+        local value = e[fields[f]]
+        if value ~= nil then line = line .. " " .. fields[f] .. "=" .. Value(value) end
+      end
+      U.Print(line)
+    end
+  end
+end
 handlers["map"] = function()
   if type(U.WorldMapDebugDump) ~= "function" then
     U.Print("map dump unavailable - modules/worldmap.lua did not load")
@@ -1951,6 +1997,15 @@ handlers["hudtest"] = function(rest)
   test.Start(tonumber(rest))
   U.Print("hudtest: recording " .. tostring(test.record and test.record.seconds) ..
     "s -- reproduce, then /uui hudtest stop and /reload")
+end
+
+-- Mobile HUD action button dump (mobile/slotdump.lua): macro slots drawn square.
+handlers["slotdump"] = function()
+  if type(U.SlotDump) ~= "table" then
+    U.Print("slotdump: mobile client only")
+    return
+  end
+  U.SlotDump.Run()
 end
 
 -- Visible frames over the top-centre strip (where mobile showed a black pill with
@@ -2223,13 +2278,22 @@ handlers["perf"] = function(rest)
   U.PerfCommand(rest)
 end
 
-handlers["radial"] = function()
+handlers["radial"] = function(rest)
   if not U.Radial then
     U.Print("radial menu unavailable - core/radial.lua did not load")
     return
   end
   if not U.Radial.Open() and not U.Radial.IsOpen() then
     U.Print("radial menu: nothing to show on this client")
+    return
+  end
+  -- "/uui radial 2" goes straight to custom ring 2, "/uui radial quest" to the
+  -- quest items, e.g. from a macro on a key.
+  local ring = tonumber(rest)
+  if ring then
+    U.Radial.OpenRing(ring)
+  elseif rest and string.find(string.lower(rest), "^%s*quest%s*$") then
+    U.Radial.OpenQuest()
   end
 end
 
@@ -2270,6 +2334,17 @@ handlers["profile"] = function(rest)
   end
 
   U.Print(U.L("CMD_PROFILE_CREATED", name))
+end
+
+-- Sends the active profile to a party or raid member, or the target with no
+-- name (core/profilesend.lua).
+handlers["share"] = function(rest)
+  if type(U.SendProfileTo) ~= "function" then
+    U.Print(U.L("PROFILE_SEND_UNAVAILABLE"))
+    return
+  end
+  local _, message = U.SendProfileTo(Trim(rest or ""))
+  if message then U.Print(message) end
 end
 
 -- Pet bar mode is independent of the overall theme and changes after reload.

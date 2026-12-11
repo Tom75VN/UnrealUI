@@ -113,8 +113,11 @@ function mv.Register(shape)
   anchor:SetHeight(shape.h)
   anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", shape.x, shape.y)
   mv.group = anchor
+  -- A hunter's anchor holds the aspect bar only, and is named for it.
+  local aspects = M.aspectBar
+  local hunter = aspects and aspects.IsHunter()
   mv.entry = U.RegisterMover(mv.id, anchor, {
-    label = M.L("HUD_STANCE_BAR"),
+    label = M.L(hunter and "HUD_ASPECT_BAR" or "HUD_STANCE_BAR"),
     default = { point = "CENTER", relativePoint = "BOTTOMLEFT", x = shape.x, y = shape.y },
     visible = function() return table.getn(mv.items) > 0 end,
     -- Above the client's HUD, under the editor's panels (FULLSCREEN_DIALOG).
@@ -129,8 +132,7 @@ function mv.Register(shape)
     alignGroup = "mobilehud",
   })
   -- A hunter's aspect bar rides on this anchor; its option is in the panel.
-  local aspects = M.aspectBar
-  if aspects and aspects.IsHunter() then
+  if hunter then
     aspects.RegisterPanel(mv.id)
   else
     mv.RegisterPanel()

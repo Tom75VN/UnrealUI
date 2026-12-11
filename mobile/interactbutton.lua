@@ -235,13 +235,16 @@ function interact.Place()
   pcall(frame.SetPoint, frame, "CENTER", interact.anchor, "CENTER", 0, 0)
 end
 
+-- Named, not a closure: the driver runs every frame (no garbage per frame).
+function interact.Step()
+  if not interact.anchor and not interact.Register() then return end
+  interact.Place()
+end
+
 interact.driver = CreateFrame("Frame", nil, UIParent)
 interact.driver:SetScript("OnUpdate", function()
   if interact.failed then return end
-  local ok, err = pcall(function()
-    if not interact.anchor and not interact.Register() then return end
-    interact.Place()
-  end)
+  local ok, err = pcall(interact.Step)
   if not ok then
     interact.failed = true
     M.Print("interact button: " .. tostring(err))

@@ -455,13 +455,21 @@ function bw.NewButton(owner)
   b:SetWidth(bw.slot * k)
   b:SetHeight(bw.slot * k)
   b:EnableMouse(true)
-  local face = bw.Texture(b, "BACKGROUND", bw.art .. "ItemSlot")
-  face:SetAllPoints(b)
+  -- WoW Forever's slot and quality frames (user request, 2026-12-11), over
+  -- the icon as its ItemButtonTemplate draws them.
+  local frames = bw.media .. "Textures\\forever-wow\\ui\\"
+  local face = b:CreateTexture(nil, "BACKGROUND")
+  face:SetTexture("Interface\\Buttons\\WHITE8X8")
+  face:SetVertexColor(0.086, 0.078, 0.078, 1)
+  face:SetPoint("TOPLEFT", b, "TOPLEFT", 2 * k, -2 * k)
+  face:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2 * k, 2 * k)
   b.icon = b:CreateTexture(nil, "BORDER")
-  b.icon:SetPoint("TOPLEFT", b, "TOPLEFT", 5 * k, -5 * k)
-  b.icon:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -5 * k, 5 * k)
+  b.icon:SetPoint("TOPLEFT", b, "TOPLEFT", 2 * k, -2 * k)
+  b.icon:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -2 * k, 2 * k)
   b.icon:SetTexCoord(0.06, 0.94, 0.06, 0.94)
-  b.rim = bw.Texture(b, "ARTWORK", bw.art .. "ItemRim")
+  local edge = bw.Texture(b, "ARTWORK", frames .. "item-slot")
+  edge:SetAllPoints(b)
+  b.rim = bw.Texture(b, "OVERLAY", frames .. "item-quality")
   b.rim:SetAllPoints(b)
   b.rim:Hide()
   b.count = bw.Text(b, bw.font.count, { 1, 1, 1 }, "RIGHT")
@@ -590,6 +598,26 @@ function bw.Paint(b)
     b.count:SetText(text)
   end
 
+  -- A specialty bag's faded icon on its empty slot. Its own region: PaintTimer
+  -- recolours b.icon.
+  local ghost = not e.kind and not texture and M.BagGhostIcon(e.bag) or nil
+  if ghost and not b.ghost then
+    b.ghost = b:CreateTexture(nil, "BORDER")
+    b.ghost:SetAllPoints(b.icon)
+    b.ghost:SetTexCoord(0.1, 0.9, 0.1, 0.9)
+    b.ghost:Hide()
+  end
+  if b.ghost and b.ghostTexture ~= ghost then
+    b.ghostTexture = ghost
+    if ghost then
+      b.ghost:SetTexture(ghost)
+      M.StyleBagGhost(b.ghost, ghost)
+      b.ghost:Show()
+    else
+      b.ghost:Hide()
+    end
+  end
+
   local rim = b.hasItem and not bw.Saved().noRims and
               bw.quality[tonumber(quality) or 0] or nil
   if e.kind == "bag" and b.owner.bagView == e.bag then rim = bw.gold end
@@ -603,12 +631,38 @@ function bw.Paint(b)
     end
   end
 
-  -- Retail's junk coin on a poor-quality bag item while a vendor is open
-  -- (modules/bags.lua does the same on desktop).
-  if M.SetItemSlotJunk then
-    M.SetItemSlotJunk(b, not e.kind and e.bag >= 0 and e.bag <= 4 and
-                      b.hasItem and tonumber(quality) == 0 and
-                      M.MerchantOpen() or false)
+  -- Retail's junk coin on a poor-quality bag item, with or without a vendor open
+  -- (desktop shows it at a vendor only). core/itemslot.lua does not load here,
+  -- so the coin is drawn here with its M.junkCoin geometry (20x18 on a 37 slot,
+  -- 1 in from the top left).
+  local junk = not e.kind and e.bag >= 0 and e.bag <= 4 and b.hasItem and
+               tonumber(quality) == 0 or false
+  if junk and not b.coin then
+    local scale = bw.slot * bw.k / 37
+    b.coin = bw.Texture(b, "OVERLAY", bw.media .. "Textures\\modern-wow\\bags\\junk-coin")
+    b.coin:SetWidth(20 * scale)
+    b.coin:SetHeight(18 * scale)
+    b.coin:SetPoint("TOPLEFT", b, "TOPLEFT", scale, 0)
+    b.coin:Hide()
+  end
+  if b.coin and b.junk ~= junk then
+    b.junk = junk
+    if junk then b.coin:Show() else b.coin:Hide() end
+  end
+
+  -- unrealQuest's gear advisor arrow on gear that can be worn (core/gearadvisor.lua).
+  local advisor = M.gearAdvisor
+  if advisor and not e.kind and e.slot and b.hasItem and link and
+     not (bw.staging and bw.staging.shown[e.bag .. ":" .. e.slot]) then
+    if not bw.gearHooked then
+      bw.gearHooked = true
+      advisor.OnChanged(bw.GearChanged)
+    end
+    advisor.Request(b, e.bag, e.slot, link, bw.PaintGear)
+  else
+    -- A scan still queued for this button's last item must not land here.
+    b.uuiGearLink = nil
+    if b.gearVerdict then bw.PaintGear(b, nil) end
   end
 
   local star = link and not e.kind and e.bag >= 0 and not bw.InBank(e.bag) and
@@ -618,8 +672,11 @@ function bw.Paint(b)
     if star then b.star:Show() else b.star:Hide() end
   end
 
+  -- Feeding the pet, only its food stays lit (core/petfood.lua).
+  local unfit = e.kind ~= "saved" and e.slot and not bw.InBank(e.bag) and
+                UnrealUI.PetFoodDims(link)
   local dim = 1
-  if e.slot and (locked or not bw.Matches(link, b.owner.query)) then
+  if e.slot and (locked or unfit or not bw.Matches(link, b.owner.query)) then
     dim = locked and 0.5 or 0.2
   end
   if b.dim ~= dim then
@@ -627,6 +684,35 @@ function bw.Paint(b)
     b:SetAlpha(dim)
   end
   bw.PaintTimer(b)
+end
+
+-- The gear advisor arrow in the slot's bottom-right corner: green for an
+-- upgrade, red pointing down for gear no better than what is worn.
+function bw.PaintGear(b, verdict)
+  local token = UnrealUI and UnrealUI.media and UnrealUI.media.gearAdvisor
+  local cell = verdict and token and token[verdict]
+  if b.gearVerdict == (cell and verdict or nil) then return end
+  b.gearVerdict = cell and verdict or nil
+  if not cell then
+    if b.gear then b.gear:Hide() end
+    return
+  end
+  if not b.gear then
+    local size = math.floor(bw.slot * bw.k * token.share + 0.5)
+    b.gear = bw.Texture(b, "OVERLAY", token.texture)
+    b.gear:SetWidth(size)
+    b.gear:SetHeight(size)
+    b.gear:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -3 * bw.k, 3 * bw.k)
+  end
+  b.gear:SetTexCoord(cell[1], cell[2], cell[3], cell[4])
+  b.gear:Show()
+end
+
+-- Gear, talents or level changed: open bag windows redraw their arrows.
+function bw.GearChanged()
+  if bw.frame and bw.frame:IsShown() then bw.dirty = true end
+  local bank = M.bankWindow
+  if bank and bank.frame and bank.frame:IsShown() then bank.dirty = true end
 end
 
 -- The gold ring on the selected or moving slot.
@@ -1095,7 +1181,10 @@ function bw.Drag(owner)
   end
   if not owner.scroller then
     owner.scroller = M.scroll.New({
-      over = function(x, y) return bw.OverGrid(x, y, owner) end,
+      -- Not under the item panel or the comparison, which scroll their own.
+      over = function(x, y)
+        return bw.OverGrid(x, y, owner) and not (bw.detail and bw.detail.Covers(x, y))
+      end,
       pixels = function() return owner.scroll:GetEffectiveScale() * bw.k end,
       get = function() return owner.offset or 0 end,
       -- The merchant scrolls its list its own way (mc.ScrollTo).
@@ -1637,6 +1726,9 @@ function bw.Build()
   local i
   for i = 1, table.getn(events) do pcall(frame.RegisterEvent, frame, events[i]) end
   frame:SetScript("OnEvent", function()
+    if frame:IsShown() then bw.dirty = true end
+  end)
+  UnrealUI.OnPetFoodChanged(function()
     if frame:IsShown() then bw.dirty = true end
   end)
   local nextTick, nextTimer = 0, 0

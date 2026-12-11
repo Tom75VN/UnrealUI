@@ -11,8 +11,8 @@
 -- (mouse hover, a tap) or, with a controller, by the D-pad (R.Handle).
 --
 -- OPie's interaction options (RADIAL_ROADMAP.md, Phase 1), in the profile:
--- "release" (OPie's Quick mode: let go of Start, or of the HUD icon held
--- down, on a segment to use it), "centre" (the hub shows and repeats the
+-- "release" (OPie's Quick mode: let go of Start on the focused segment to
+-- use it; controller only, see R.Release), "centre" (the hub shows and repeats the
 -- last segment used), "atMouse" (desktop) and "scale". OPie's key-only mode
 -- (keys 1-8) is left out: a keyboard Frame here gets OnKeyDown only and does
 -- not stop the key's own binding (scripts.keyboard_frame_only_keydown_arg1,
@@ -84,8 +84,9 @@ local R = {
   -- Opening: the dim screen fades, the wheel springs out of a smaller size,
   -- then the title, each segment (sliding out from the hub, growing and
   -- fading, one after another), the page dots and the bottom plate appear.
-  swipeStep = 36,       -- mobile: finger travel on the page dots that turns a page
-  swipeTime = 1.2,      -- seconds a swipe is followed after the touch or a turn
+  swipeStep = 36,       -- mobile: sideways finger travel that turns a page
+  swipeGap = 0.15,      -- a cursor move after this long at rest is a new touch
+  swipeJump = 120,      -- and so is a longer jump
   animLength = 0.8,     -- the opening's stretch (1 = the times below as written)
   animTime = 0.95,      -- seconds, the whole opening, before the stretch
   animFrom = 0.85,      -- starting share of the wheel's size
@@ -94,6 +95,10 @@ local R = {
   animStagger = 0.06,   -- seconds between one segment and the next
   animSegment = 0.3,    -- seconds one segment takes
   animSlide = 34,       -- how far a segment starts from its place, towards the hub
+  closeTime = 0.15,     -- seconds the wheel takes to leave
+  closeTo = 0.9,        -- share of the wheel's size it shrinks to on the way
+  zoom = 1.15,          -- size of the lit segment
+  zoomSpeed = 2,        -- size gained or lost per second on the way there
   fill = 0.9,           -- share of the screen height the wheel may take
   period = 0.25,
   elapsed = 0,
@@ -188,11 +193,22 @@ function R.Emote(token)
   end
 end
 
--- Neither call has a compat record on this client (RunBinding is documented
--- as protected, so it is not used): the toggle is tried, then the emote.
+-- SitOrStand is the client's documented toggle (sits when standing, stands
+-- otherwise; DOCUMENTED_NOT_RUNTIME_VERIFIED). SitStandOrDescendStart is not
+-- on this client, so the old call fell through to the SIT emote, which never
+-- stands (MuMu 2026-12-11). In water SitOrStand starts a swim descend that
+-- the SITORSTAND key stops on key-up; a wheel tap has no key-up, so it is
+-- stopped at once. RunBinding is documented as protected and is not used.
 function R.Sit()
-  local toggle = U.G("SitStandOrDescendStart")
-  if type(toggle) == "function" and pcall(toggle) then return end
+  local toggle = U.G("SitOrStand")
+  if type(toggle) == "function" and pcall(toggle) then
+    local descending, stop = U.G("IsSwimDescending"), U.G("DescendStop")
+    if type(descending) == "function" and type(stop) == "function" then
+      local ok, down = pcall(descending)
+      if ok and down then pcall(stop) end
+    end
+    return
+  end
   local emote = U.G("DoEmote")
   if type(emote) == "function" then pcall(emote, "SIT") end
 end
@@ -218,7 +234,8 @@ end
 -- comes from core/itemcategory.lua (bundled item data first); GetItemSpell,
 -- UseContainerItem from an addon button (also in combat):
 -- items.addon_item_use_questitem_v2, BEHAVIOR_VERIFIED. One segment per item,
--- its stacks counted together, at most eight.
+-- its stacks counted together. The page draws eight; "Customize" there hides
+-- the ones not wanted (OPie's exclude list), kept in config.questHidden.
 R.questExclude = { [8526] = true, [12460] = true, [12451] = true, [12450] = true,
   [12455] = true, [12457] = true, [12458] = true, [12459] = true }
 R.questScanAge = 1 -- seconds a scan is reused (the wheel refreshes every 0.25)
@@ -260,7 +277,7 @@ function R.QuestItems()
             item.count = item.count + stack
           elseif R.QuestCategory(bag, slot) == "quest" then
             local okS, use = pcall(spell, id)
-            if okS and use and table.getn(list) < R.slots then
+            if okS and use then
               item = { id = id, bag = bag, slot = slot, link = itemLink,
                 texture = okI and texture or nil, count = stack, use = use }
               byId[id] = item
@@ -294,6 +311,40 @@ function R.UseQuestItem(item)
   pcall(use, item.bag, item.slot)
 end
 
+function R.QuestHidden(id)
+  local hidden = R.Option("questHidden")
+  return type(hidden) == "table" and hidden[id] == true
+end
+
+function R.ToggleQuestHidden(id)
+  local config = R.Config()
+  if not config or not id then return end
+  if type(config.questHidden) ~= "table" then config.questHidden = {} end
+  config.questHidden[id] = (not config.questHidden[id]) and true or nil
+end
+
+function R.ShowQuestItems()
+  local config = R.Config()
+  if config then config.questHidden = nil end
+  R.Layout()
+end
+
+-- The page's items: those not hidden. While customizing, all of them in bag
+-- order, so a tap changes one in place; past eight the hidden ones go last.
+function R.QuestPage(customizing)
+  local all = R.QuestItems()
+  if customizing and table.getn(all) <= R.slots then return all end
+  local shown, hidden = {}, {}
+  local n
+  for n = 1, table.getn(all) do
+    table.insert(R.QuestHidden(all[n].id) and hidden or shown, all[n])
+  end
+  if customizing then
+    for n = 1, table.getn(hidden) do table.insert(shown, hidden[n]) end
+  end
+  return shown
+end
+
 -- One quest item's segment; its key lets the hub repeat it (R.Remember).
 function R.QuestItemDef(item)
   local getInfo = U.G("GetItemInfo")
@@ -309,6 +360,8 @@ function R.QuestItemDef(item)
   return {
     text = name, texture = item.texture, count = item.count, family = "quests",
     key = "item:" .. item.id,
+    questId = item.id, hidden = R.QuestHidden(item.id),
+    cooldown = R.makers.item(item.id).cooldown,
     run = function() R.UseQuestItem(item) end,
     tooltip = function() return { { name }, { item.use } } end,
   }
@@ -316,11 +369,34 @@ end
 
 function R.QuestItemDefs()
   R.questList = nil
-  local list = R.QuestItems()
+  local list = R.QuestPage(R.customizing)
   local defs = {}
   local n
   for n = 1, table.getn(list) do defs[n] = R.QuestItemDef(list[n]) end
   return defs
+end
+
+-- The icon of the first item the page shows, or nil with none to show.
+function R.QuestIcon()
+  local list = R.QuestItems()
+  local n
+  for n = 1, table.getn(list) do
+    if not R.QuestHidden(list[n].id) then return list[n].texture end
+  end
+  return nil
+end
+
+-- The quest items page straight away: "/uui radial quest" and its HUD icon.
+function R.OpenQuest()
+  if not R.IsOpen() and not R.Open() then return false end
+  local entry = R.QuestItemsEntry()
+  if entry.enabled() then
+    R.customizing = nil
+    entry.run()
+  else
+    R.Notice(R.Text(entry.disabledText))
+  end
+  return true
 end
 
 -- The main page's segment: opens the quest items page, greyed out (with a
@@ -332,10 +408,16 @@ function R.QuestItemsEntry()
     keepOpen = true,
     enabled = function() return table.getn(R.QuestItems()) > 0 end,
     texture = function()
+      local icon = R.QuestIcon()
+      if icon then return icon end
       local first = R.QuestItems()[1]
       return first and first.texture or nil
     end,
-    run = function() R.OpenSub("questitems") end,
+    run = function()
+      R.OpenSub("questitems")
+      -- Everything hidden: open ready to show some again.
+      if table.getn(R.QuestPage()) == 0 then R.Customize(true) end
+    end,
   }
 end
 
@@ -569,7 +651,309 @@ function R.makers.form(arg)
   return entry
 end
 
+-- Macro segments (OPie's macro slices): "macro:<name>", by name because a
+-- macro's index moves when one is added or deleted. From a plain addon
+-- button RunMacro(index) runs a saved macro, /cast lines included
+-- (macro.run_macro_index_from_addon_click.macrorun.v1 and
+-- macro.run_macro_text_cast_line_from_addon_click.macrorun.v1,
+-- BEHAVIOR_VERIFIED out of combat, MuMu 2026-12-11; combat not tested).
+R.macroMax = 54       -- account and character macros, scanned for the picker
+R.macroIcons = {}     -- name -> last icon seen, so a deleted macro keeps its look
+
+-- index, name, icon, body of the macro called `name`, or nil.
+function R.MacroInfo(name)
+  local ok, index = R.Call("GetMacroIndexByName", name)
+  index = ok and tonumber(index) or nil
+  if not index or index < 1 then return nil end
+  local okI, found, icon, body = R.Call("GetMacroInfo", index)
+  if not okI or found ~= name then return nil end
+  return index, found, icon, body
+end
+
+function R.RunMacro(name)
+  local index, _, _, body = R.MacroInfo(name)
+  if not index then return end
+  if R.Call("RunMacro", index) then return end
+  if type(body) == "string" then R.Call("RunMacroText", body) end
+end
+
+function R.makers.macro(name)
+  if type(name) ~= "string" or name == "" then return nil end
+  local entry = { key = "macro:" .. name, text = name, family = "spellbook",
+    disabledText = "RADIAL_NO_MACRO" }
+  entry.enabled = function() return R.MacroInfo(name) ~= nil end
+  entry.texture = function()
+    local _, _, icon = R.MacroInfo(name)
+    if type(icon) == "string" and icon ~= "" then R.macroIcons[name] = icon end
+    return R.macroIcons[name]
+  end
+  entry.run = function() R.RunMacro(name) end
+  -- The name, then the macro's first lines.
+  entry.tooltip = function()
+    local rows = { { name } }
+    local _, _, _, body = R.MacroInfo(name)
+    if type(body) == "string" then
+      local line
+      for line in (string.gmatch or string.gfind)(body, "[^\n]+") do
+        if table.getn(rows) > 3 then break end
+        table.insert(rows, { line })
+      end
+    end
+    return rows
+  end
+  return entry
+end
+
 -- A segment's definition by key: the client file's, else a built one.
+-- Custom rings (RADIAL_ROADMAP.md, Phase 3): the player's own pages of eight
+-- segments. A segment "ring:<id>" opens one, "ring:emotes" the emote page;
+-- "ring:new" is the picker's "make one" choice. Stored flat, config.rings[id] =
+-- true and config.ringSlots[(id - 1) * 8 + slot] = key: the profile loader
+-- keeps only one level of tables in a module's settings (core/config.lua).
+R.ringMax = 8
+
+function R.HasRing(id)
+  local config = R.Config()
+  local rings = config and config.rings
+  return rings ~= nil and rings[tonumber(id) or 0] == true
+end
+
+-- A ring has up to R.ringPageMax pages. Page 1 keeps the index above; the
+-- others follow all eight rings' first pages (192 entries at most, under the
+-- profile loader's cap of 200).
+R.ringPageMax = 3
+R.ringPage = 1
+
+function R.RingIndex(id, slot, page)
+  return (((page or R.ringPage) - 1) * R.ringMax + id - 1) * R.slots + slot
+end
+
+function R.RingKey(id, slot, page)
+  local config = R.Config()
+  local saved = config and config.ringSlots
+  return saved and saved[R.RingIndex(id, slot, page)] or nil
+end
+
+function R.SetRingKey(id, slot, key, page)
+  local config = R.Config()
+  if not config then return end
+  if type(config.ringSlots) ~= "table" then config.ringSlots = {} end
+  config.ringSlots[R.RingIndex(id, slot, page)] = key or nil
+end
+
+function R.RingPageFilled(id, page)
+  local n
+  for n = 1, R.slots do
+    if R.RingKey(id, n, page) then return true end
+  end
+  return false
+end
+
+-- The pages the ring shows: those with something; while customizing also the
+-- first empty one, so another page can be filled.
+function R.RingPages(id, customizing)
+  local pages = {}
+  local spare = customizing
+  local page
+  for page = 1, R.ringPageMax do
+    if R.RingPageFilled(id, page) then
+      table.insert(pages, page)
+    elseif spare then
+      table.insert(pages, page)
+      spare = false
+    end
+  end
+  if table.getn(pages) == 0 then pages[1] = 1 end
+  return pages
+end
+
+-- The pages of what the wheel shows now, and the one it is on.
+function R.PageList()
+  local ring = R.SubRing(R.sub)
+  if ring then return R.RingPages(ring, R.customizing) end
+  if R.sub then return {} end
+  return R.Pages()
+end
+
+function R.CurrentPage()
+  if R.SubRing(R.sub) then return R.ringPage end
+  return R.page
+end
+
+-- Where the last segment used is remembered for a page (R.PreLight).
+function R.LastAtKey()
+  if not R.sub then return R.page end
+  if R.SubRing(R.sub) and R.ringPage > 1 then return R.sub .. "p" .. R.ringPage end
+  return R.sub
+end
+
+-- The ring a page name ("ring:2") shows, or nil.
+function R.SubRing(name)
+  if type(name) ~= "string" then return nil end
+  local _, _, id = string.find(name, "^ring:(%d+)$")
+  id = tonumber(id)
+  if id and R.HasRing(id) then return id end
+  return nil
+end
+
+-- A ring's own settings, flat as its slots: ringNames, ringWho, ringWhen,
+-- ringHud, each [id].
+function R.RingValue(field, id)
+  local config = R.Config()
+  local saved = config and config[field]
+  return saved and saved[id] or nil
+end
+
+function R.SetRingValue(field, id, value)
+  local config = R.Config()
+  if not config then return end
+  if type(config[field]) ~= "table" then config[field] = {} end
+  config[field][id] = value
+end
+
+function R.RingName(id)
+  return R.RingValue("ringNames", id) or string.format(R.Text("RADIAL_RING_NAME"), id)
+end
+
+-- "class:PRIEST" / "char:Name - Realm" for the character now playing, read
+-- once: the ring HUD icons ask four times a second.
+R.me = {}
+function R.Me(kind)
+  local value = R.me[kind]
+  if not value then
+    value = R.ReadMe(kind)
+    R.me[kind] = value
+  end
+  return value
+end
+
+function R.ReadMe(kind)
+  if kind == "class" then
+    local ok, _, token = pcall(U.G("UnitClass"), "player")
+    return ok and token and ("class:" .. token) or nil
+  end
+  local ok, name = pcall(U.G("UnitName"), "player")
+  if not ok or not name then return nil end
+  local found, realm = pcall(U.G("GetRealmName"))
+  return "char:" .. name .. (found and realm and (" - " .. realm) or "")
+end
+
+-- Is this ring for this character?
+function R.RingForMe(id)
+  local who = R.RingValue("ringWho", id)
+  if not who then return true end
+  local kind = string.find(who, "^class:") and "class" or "char"
+  return who == R.Me(kind)
+end
+
+-- May its segments be used now ("Usable")?
+function R.RingNow(id)
+  local when = R.RingValue("ringWhen", id)
+  if not when then return true end
+  if when == "group" then
+    local _, party = R.Call("GetNumPartyMembers")
+    local _, raid = R.Call("GetNumRaidMembers")
+    return (tonumber(party) or 0) > 0 or (tonumber(raid) or 0) > 0
+  end
+  local ok, fighting = R.Call("UnitAffectingCombat", "player")
+  fighting = ok and Truthy(fighting) or false
+  if when == "combat" then return fighting end
+  return not fighting
+end
+
+function R.RingFilled(id)
+  local page
+  for page = 1, R.ringPageMax do
+    if R.RingPageFilled(id, page) then return true end
+  end
+  return false
+end
+
+function R.NewRing()
+  local config = R.Config()
+  if not config then return nil end
+  if type(config.rings) ~= "table" then config.rings = {} end
+  local id
+  for id = 1, R.ringMax do
+    if not config.rings[id] then
+      config.rings[id] = true
+      return id
+    end
+  end
+  return nil
+end
+
+-- Its segments on the main wheel are emptied with it.
+function R.DeleteRing(id)
+  local config = R.Config()
+  if not config or not R.HasRing(id) then return end
+  local key = "ring:" .. id
+  local n
+  local page
+  for page = 1, R.ringPageMax do
+    for n = 1, R.slots do R.SetRingKey(id, n, nil, page) end
+    if config.lastAt then config.lastAt[key .. "p" .. page] = nil end
+  end
+  config.rings[id] = nil
+  local field
+  for _, field in ipairs({ "ringNames", "ringWho", "ringWhen", "ringHud" }) do
+    if config[field] then config[field][id] = nil end
+  end
+  R.dyn[key] = nil
+  if config.lastAt then config.lastAt[key] = nil end
+  local at, value
+  for at, value in pairs(config.slots or {}) do
+    if value == key then config.slots[at] = "none" end
+  end
+end
+
+-- A ring's segment wears its first item or spell icon.
+function R.RingTexture(id)
+  local page, n
+  for page = 1, R.ringPageMax do
+    for n = 1, R.slots do
+      local key = R.RingKey(id, n, page)
+      local entry = key and R.Def(key)
+      local texture = entry and R.Field(entry, "texture")
+      if texture then return texture end
+    end
+  end
+  return nil
+end
+
+function R.makers.ring(arg)
+  if arg == "emotes" then
+    return { label = "RADIAL_EMOTES", family = "chat", keepOpen = true,
+      run = function() R.OpenSub("emotes") end }
+  end
+  if arg == "new" then
+    return { label = "RADIAL_RING_NEW", family = "minimapsettings", keepOpen = true }
+  end
+  local id = tonumber(arg)
+  if not id or not R.HasRing(id) then return nil end
+  return {
+    family = "minimapsettings", keepOpen = true,
+    -- Another profile may not have this ring: the built entry is cached.
+    available = function() return R.HasRing(id) and R.RingForMe(id) end,
+    text = function() return R.RingName(id) end,
+    texture = function() return R.RingTexture(id) end,
+    run = function() R.OpenRing(id) end,
+  }
+end
+
+function R.RingChoices()
+  local keys = { "ring:emotes" }
+  local id, count = nil, 0
+  for id = 1, R.ringMax do
+    if R.HasRing(id) then
+      count = count + 1
+      if R.RingForMe(id) then table.insert(keys, "ring:" .. id) end
+    end
+  end
+  if count < R.ringMax then table.insert(keys, "ring:new") end
+  return keys
+end
+
 function R.Def(key)
   if type(key) ~= "string" then return nil end
   if R.defs[key] then return R.defs[key] end
@@ -598,12 +982,46 @@ function R.ItemChoices()
   return list
 end
 
+-- The spellbook's names, or nil when it cannot be read.
+function R.SpellNames()
+  local total = 0
+  local _, tabs = R.Call("GetNumSpellTabs")
+  local n
+  for n = 1, tonumber(tabs) or 0 do
+    local ok, _, _, offset, count = R.Call("GetSpellTabInfo", n)
+    offset, count = ok and tonumber(offset), ok and tonumber(count)
+    if offset and count and offset + count > total then total = offset + count end
+  end
+  local book = U.G("BOOKTYPE_SPELL") or "spell"
+  local names
+  for n = 1, total do
+    local ok, name = R.Call("GetSpellName", n, book)
+    if ok and type(name) == "string" and name ~= "" then
+      names = names or {}
+      names[name] = true
+    end
+  end
+  return names
+end
+
+-- An action slot can also hold an item (food, a potion), which the Items tab
+-- offers instead, or a macro, which the Macros tab offers. A slot whose name
+-- cannot be read stays.
+function R.IsSpellSlot(slot, spells)
+  local ok, macro = R.Call("GetActionText", slot)
+  if ok and type(macro) == "string" and macro ~= "" then return false end
+  local name = R.ActionName(slot)
+  if not spells or not name then return true end
+  return spells[name] or false
+end
+
 -- One slot per spell: the same spell on several bars is listed once.
 function R.ActionChoices()
   local list, seen = {}, {}
+  local spells = R.SpellNames()
   local slot
   for slot = 1, R.actionMax do
-    if R.HasAction(slot) then
+    if R.HasAction(slot) and R.IsSpellSlot(slot, spells) then
       local ok, texture = R.Call("GetActionTexture", slot)
       local id = (R.ActionName(slot) or "?") .. "|" .. tostring(ok and texture or "")
       if not seen[id] then
@@ -619,6 +1037,20 @@ function R.FormChoices()
   local list = {}
   local n
   for n = 1, R.FormCount() do table.insert(list, "form:" .. n) end
+  return list
+end
+
+-- The player's macros, account then character, by name (once each).
+function R.MacroChoices()
+  local list, seen = {}, {}
+  local n
+  for n = 1, R.macroMax do
+    local ok, name = R.Call("GetMacroInfo", n)
+    if ok and type(name) == "string" and name ~= "" and not seen[name] then
+      seen[name] = true
+      table.insert(list, "macro:" .. name)
+    end
+  end
   return list
 end
 
@@ -716,6 +1148,19 @@ function R.Slots(index)
     for n = 1, R.slots do slots[n] = R.Def(keys[n]) end
     return slots
   end
+  local ring = R.SubRing(index)
+  if ring then
+    for n = 1, R.slots do
+      local key = R.RingKey(ring, n)
+      local entry = key and R.Def(key)
+      if entry and R.Available(entry) then
+        slots[n] = entry
+      elseif R.customizing then
+        slots[n] = R.placeholder
+      end
+    end
+    return slots
+  end
   if not R.layout[index] then return slots end
   for n = 1, R.slots do
     local key = R.KeyAt(index, n)
@@ -754,10 +1199,14 @@ R.placeholder = { label = "RADIAL_EMPTY", placeholder = true }
 R.pickWidth = 400
 R.pickCell = { 100, 92 }
 
+-- Built once: the HUD icons read the settings four times a second.
+R.defaults = { hud = false, release = false, centre = false, atMouse = false,
+  scale = 100, tripleTap = false, light = false, labels = true, tips = true,
+  questHud = false }
+
 function R.Config()
-  if not U.db or type(U.ModuleConfig) ~= "function" then return nil end
-  return U.ModuleConfig("radial", { hud = false, release = false, centre = false,
-    atMouse = false, scale = 100 })
+  if not U.db or not U.ModuleConfig then return nil end
+  return U.ModuleConfig("radial", R.defaults)
 end
 
 -- Interaction options ---------------------------------------------------------
@@ -775,7 +1224,10 @@ function R.SetOption(key, value)
   local config = R.Config()
   if not config then return end
   config[key] = value
-  if key == "centre" and R.root and R.IsOpen() then R.Refresh() end
+  if (key == "centre" or key == "labels" or key == "tips")
+      and R.root and R.IsOpen() then
+    R.Refresh()
+  end
 end
 
 function R.UserScale()
@@ -863,6 +1315,36 @@ end
 function R.Choose(key)
   local page, slot = R.page, R.pickSlot
   if not slot then return end
+  if key ~= nil and R.openedAt and R.Now() - R.openedAt < R.pressGap then return end
+  if key == "ring:new" then
+    local id = R.NewRing()
+    if not id then
+      R.ClosePicker()
+      return
+    end
+    -- Placed like any choice, then opened so it can be filled at once.
+    R.Choose("ring:" .. id)
+    R.OpenRing(id)
+    return
+  end
+  local ring = R.SubRing(R.sub)
+  if ring then
+    local was = R.RingKey(ring, slot)
+    local e, p
+    if key then
+      for p = 1, R.ringPageMax do
+        for e = 1, R.slots do
+          if not (p == R.ringPage and e == slot) and R.RingKey(ring, e, p) == key then
+            R.SetRingKey(ring, e, was, p)
+          end
+        end
+      end
+    end
+    R.SetRingKey(ring, slot, key)
+    R.ClosePicker()
+    R.Layout()
+    return
+  end
   if R.sub then
     local old = R.EmoteKeyAt(slot)
     local e
@@ -893,6 +1375,7 @@ function R.Choose(key)
 end
 
 function R.ClosePicker()
+  R.CloseRingOptions()
   R.pickSlot, R.pickAnim = nil, nil
   if R.pickScroller then R.pickScroller:Stop() end
   if R.picker then R.picker:Hide() end
@@ -929,9 +1412,8 @@ R.mobileArt = "Interface" .. string.char(92) .. "AddOns" .. string.char(92) .. "
   .. string.char(92) .. "media" .. string.char(92) .. "Textures" .. string.char(92)
   .. "Mobile" .. string.char(92)
 
--- A filled, outlined box on `b` (tabs, choices, pager, Cancel): the shared
--- tab look (design/core.md), so every tappable thing in the picker reads as
--- a button. R.PaintBox recolours it.
+-- Mobile: a filled, outlined box round a choice, so it reads as a button.
+-- R.PaintBox recolours it.
 function R.Box(b)
   local box = { edges = {} }
   box.fill = b:CreateTexture(nil, "BACKGROUND")
@@ -958,6 +1440,29 @@ function R.PaintBox(box, fill, edge)
   for e = 1, 4 do box.edges[e]:SetVertexColor(edge[1], edge[2], edge[3], edge[4] or 1) end
 end
 
+-- Desktop: the picker wears the Modern WoW art under every theme, as edit
+-- mode's windows do (design/modern-wow.md); mobile keeps the Quick Menu's.
+-- A choice is a dark bed in the thin metal rim, with a wash for hover and
+-- for the segment there now, and the action bar's border round its icon.
+R.rim = 12            -- drawn size of the rim's pieces
+R.deskInset = 30      -- picker width not used by the cells (inside the frame)
+R.fillBoost = 1.22    -- the frame's bed, more opaque over the wheel
+
+function R.RimBox(b)
+  local function Wash(layer, r, g, bl, a)
+    local t = b:CreateTexture(nil, layer)
+    t:SetTexture(R.flat)
+    t:SetVertexColor(r, g, bl, a)
+    U.ModernWowThinBorderFill(t, b, R.rim)
+    return t
+  end
+  Wash("BACKGROUND", 0.07, 0.06, 0.05, 0.95)
+  b.mark = Wash("ARTWORK", R.gold[1], R.gold[2], R.gold[3], 0.16)
+  b.mark:Hide()
+  U.ModernWowBuildThinBorder(b, R.rim)
+  return Wash("ARTWORK", 1, 1, 1, 0.08)
+end
+
 -- A boxed text button (pager arrows, Cancel).
 function R.BoxButton(p, width, label, onClick)
   local b = CreateFrame("Button", nil, p)
@@ -968,14 +1473,22 @@ function R.BoxButton(p, width, label, onClick)
     -- The Quick Menu's button art, as the Done / Reset buttons under the wheel.
     R.ContextPlate(b, width, R.pickButton)
   else
-    b.box = R.Box(b)
+    U.ModernWowRedButtonFace(b, R.pickButton, false, true)
   end
   b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
   b.text:SetText(label)
-  b:SetScript("OnEnter", function() b.text:SetTextColor(R.white[1], R.white[2], R.white[3]) end)
-  b:SetScript("OnLeave", function() b.text:SetTextColor(R.gold[1], R.gold[2], R.gold[3]) end)
+  b:SetScript("OnEnter", function()
+    b.text:SetTextColor(R.white[1], R.white[2], R.white[3])
+    if not U.mobile then U.ModernWowPaintRedButton(b, true) end
+  end)
+  b:SetScript("OnLeave", function()
+    b.text:SetTextColor(R.gold[1], R.gold[2], R.gold[3])
+    if not U.mobile then U.ModernWowPaintRedButton(b, false) end
+  end)
   b:SetScript("OnClick", onClick)
+  -- After the scripts above: it adds the pressed face to them.
+  if not U.mobile then U.ModernWowRedButtonInput(b, b) end
   return b
 end
 
@@ -986,36 +1499,19 @@ function R.BuildPicker()
     R.titleTop, R.tabTop, R.tabHeight, R.listGap = 20, 58, 42, 24
   end
   local flat = R.flat
-  local p = CreateFrame("Frame", nil, R.root)
+  local p = CreateFrame("Frame", "UnrealUIRadialPicker", R.root)
   p:SetFrameStrata("FULLSCREEN_DIALOG")
   p:SetFrameLevel(R.root:GetFrameLevel() + 30)
   p:SetWidth(R.pickWidth)
   p:SetHeight(200)
   p:EnableMouse(true)
-  local bg = p:CreateTexture(nil, "BACKGROUND")
-  bg:SetAllPoints(p)
-  bg:SetTexture(flat)
-  bg:SetVertexColor(0.04, 0.04, 0.05, 0.96)
-  if U.mobile then
-    bg:Hide()
-    R.PanelFrame(p)
-  end
-  local edges = {
-    { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" },
-    { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" },
-  }
+  -- Desktop's metal frame follows the height, so R.OpenPicker draws it.
+  if U.mobile then R.PanelFrame(p) end
   local n
-  for n = 1, U.mobile and 0 or 4 do
-    local e = p:CreateTexture(nil, "BORDER")
-    e:SetTexture(flat)
-    e:SetVertexColor(R.gold[1] * 0.6, R.gold[2] * 0.6, 0.1, 1)
-    e:SetPoint(edges[n][1], p, edges[n][1], 0, 0)
-    e:SetPoint(edges[n][2], p, edges[n][2], 0, 0)
-    if n <= 2 then e:SetHeight(1) else e:SetWidth(1) end
-  end
   local title = p:CreateFontString(nil, "OVERLAY", U.mobile and "GameFontNormalLarge" or "GameFontNormal")
   title:SetPoint("TOP", p, "TOP", 0, -R.titleTop)
-  title:SetTextColor(R.white[1], R.white[2], R.white[3])
+  local head = U.mobile and R.white or R.gold
+  title:SetTextColor(head[1], head[2], head[3])
   p.title = title
   p.cells = {}
   -- What kind of segment the list shows (main pages only): a strip of tabs
@@ -1028,7 +1524,6 @@ function R.BuildPicker()
     local b = CreateFrame("Button", nil, p)
     b:SetHeight(R.tabHeight)
     b:RegisterForClicks("LeftButtonUp")
-    if not U.mobile then b.box = R.Box(b) end
     b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
     b.text:SetText(R.Text(R.pickTabText[tab]))
@@ -1037,6 +1532,12 @@ function R.BuildPicker()
     end)
     b:SetScript("OnLeave", function() R.PaintTab(b) end)
     b:SetScript("OnClick", function() R.OpenPicker(R.pickSlot, tab, 1) end)
+    -- Modern WoW's tab, rounded at the top, on the rule. After the scripts
+    -- above: it adds its hover to them.
+    if not U.mobile then
+      b:SetFrameLevel(p:GetFrameLevel() + 1)
+      U.ModernWowDressTab(b, true, true)
+    end
     p.tabs[n] = b
   end
   -- Mobile: the Quick Menu's tab bar, its track and the gold under the
@@ -1053,13 +1554,20 @@ function R.BuildPicker()
       p.pill[n] = t
     end
   end
-  -- A rule between the tabs and the list.
-  p.rule = p:CreateTexture(nil, "BORDER")
-  p.rule:SetTexture(flat)
-  p.rule:SetHeight(1)
-  p.rule:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -(R.tabTop + R.tabHeight + R.listGap / 2 - 1))
-  p.rule:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -(R.tabTop + R.tabHeight + R.listGap / 2 - 1))
-  p.rule:SetVertexColor(R.gold[1], R.gold[2], R.gold[3], 0.35)
+  -- A rule between the tabs and the list; desktop: Modern WoW's divider,
+  -- over the tabs' feet.
+  if U.mobile then
+    p.rule = p:CreateTexture(nil, "BORDER")
+    p.rule:SetTexture(flat)
+    p.rule:SetHeight(1)
+    p.rule:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -(R.tabTop + R.tabHeight + R.listGap / 2 - 1))
+    p.rule:SetPoint("TOPRIGHT", p, "TOPRIGHT", -14, -(R.tabTop + R.tabHeight + R.listGap / 2 - 1))
+    p.rule:SetVertexColor(R.gold[1], R.gold[2], R.gold[3], 0.35)
+  else
+    p.rule = U.ModernWowHorizontalBar(p, R.pickWidth - 20, 12)
+    p.rule:SetFrameLevel(p:GetFrameLevel() + 3)
+    p.rule:SetPoint("CENTER", p, "TOP", 0, -(R.tabTop + 31))
+  end
   -- Pages of a long list, above Cancel.
   p.pager = {}
   for n = 1, 2 do
@@ -1090,11 +1598,20 @@ function R.BuildPicker()
     p:SetScript("OnUpdate", R.StepPicker)
   end
   p:Hide()
+  -- A window of its own for the client: its pad cursor walks it, and B or
+  -- Escape hides it.
+  p:SetScript("OnHide", function()
+    -- Still set: hidden by the client, not by R.ClosePicker.
+    local open = R.pickSlot
+    R.pickSlot, R.pickAnim = nil, nil
+    if open and R.IsOpen() then R.Layout() end
+  end)
+  R.Special("UnrealUIRadialPicker")
   R.picker = p
   return p
 end
 
-R.pickTabs = { "menus", "items", "actions", "forms" }
+R.pickTabs = { "menus", "items", "actions", "macros", "forms", "rings" }
 -- Tab strip: shared tab tokens where the media layer has them (M.tab).
 R.tabTop, R.tabGap = 36, 3
 R.titleTop, R.listGap = 14, 14  -- title from the top; tabs to the list
@@ -1103,7 +1620,6 @@ R.tabPad = U.media and U.media.tab and U.media.tab.padding or 10
 R.tabFill = U.media and U.media.tab and U.media.tab.background or { 0.03, 0.03, 0.03, 0.82 }
 R.tabEdge = { 0.4, 0.4, 0.4, 1 }
 R.tabActive = U.media and U.media.color and U.media.color.accent or R.gold
-R.tabIdle = U.media and U.media.tab and U.media.tab.inactiveTextColor or { 0.6, 0.6, 0.6, 0.9 }
 
 -- Mobile: the Quick Menu's tab colours, white on the gold, grey off it.
 R.pillCap = 108 / 366   -- each pointed end's share of the gold art (qa.tabCap)
@@ -1114,7 +1630,9 @@ function R.PaintTab(b)
   if U.mobile then
     c = b.active and R.white or R.tabIdleMobile
   else
-    c = b.active and R.tabActive or R.tabIdle
+    local token = U.media.modernWow.tab
+    b.uuiTabActive = b.active  -- the art follows at its next SetWidth
+    c = b.active and token.activeTextColor or token.inactiveTextColor
   end
   b.text:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 end
@@ -1128,7 +1646,7 @@ function R.PlaceTabs(p, shown)
   local n
   for n = 1, table.getn(shown) do
     local ok, w = pcall(shown[n].text.GetStringWidth, shown[n].text)
-    w = (ok and tonumber(w) or 60) + R.tabPad * 2
+    w = (ok and tonumber(w) or 60) + U.media.modernWow.tab.padding * 2
     widths[n] = w
     total = total + w + (n > 1 and R.tabGap or 0)
   end
@@ -1305,7 +1823,8 @@ function R.ListTop(tabs)
 end
 
 R.pickTabText = { menus = "RADIAL_TAB_MENUS", items = "RADIAL_TAB_ITEMS",
-  actions = "RADIAL_TAB_ACTIONS", forms = "RADIAL_TAB_FORMS" }
+  actions = "RADIAL_TAB_ACTIONS", macros = "RADIAL_TAB_MACROS", forms = "RADIAL_TAB_FORMS",
+  rings = "RADIAL_TAB_RINGS" }
 R.pickRows = 4        -- rows per page (12 a page with three columns)
 R.pickTop = 250       -- picker top above the disc's centre (desktop)
 R.pickButton = 30     -- pager and Cancel height
@@ -1348,6 +1867,8 @@ function R.TabOf(key)
   if string.find(key, "^item:") then return "items" end
   if string.find(key, "^action:") then return "actions" end
   if string.find(key, "^form:") then return "forms" end
+  if string.find(key, "^macro:") then return "macros" end
+  if string.find(key, "^ring:") then return "rings" end
   return "menus"
 end
 
@@ -1355,6 +1876,8 @@ function R.Choices(tab)
   if tab == "items" then return R.ItemChoices() end
   if tab == "actions" then return R.ActionChoices() end
   if tab == "forms" then return R.FormChoices() end
+  if tab == "macros" then return R.MacroChoices() end
+  if tab == "rings" then return R.RingChoices() end
   return R.Pool()
 end
 
@@ -1379,16 +1902,29 @@ function R.PickerCell(n)
   b:SetHeight(R.pickCell[2] - 6)
   b:RegisterForClicks("LeftButtonUp")
   -- Each choice is a button of its own (user request 2026-12-09).
-  b.box = R.Box(b)
-  local hot = b:CreateTexture(nil, "ARTWORK")
-  hot:SetAllPoints(b)
-  hot:SetTexture(R.flat)
-  hot:SetVertexColor(1, 1, 1, 0.08)
+  local hot
+  if U.mobile then
+    b.box = R.Box(b)
+    hot = b:CreateTexture(nil, "ARTWORK")
+    hot:SetAllPoints(b)
+    hot:SetTexture(R.flat)
+    hot:SetVertexColor(1, 1, 1, 0.08)
+  else
+    hot = R.RimBox(b)
+  end
   hot:Hide()
   b.hot = hot
   b.icon = b:CreateTexture(nil, "ARTWORK")
-  b.icon:SetPoint("TOP", b, "TOP", 0, -5)
+  b.icon:SetPoint("TOP", b, "TOP", 0, U.mobile and -5 or -9)
   b.icon:SetTexture(art.path .. art.icons.file)
+  if not U.mobile then
+    b.ring = b:CreateTexture(nil, "OVERLAY")
+    b.ring:SetTexture(U.media.modernWow.texture.actionButtonBorder)
+    b.ring:SetPoint("CENTER", b.icon, "CENTER", 0, 0)
+    b.ring:SetWidth(44)
+    b.ring:SetHeight(44)
+    b.ring:Hide()
+  end
   b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
   b.text:SetWidth(R.pickCell[1] - 12)
   b.text:SetHeight(42)
@@ -1412,24 +1948,35 @@ end
 function R.OpenPicker(slot, tab, page)
   if not slot then return end
   local p = R.BuildPicker()
+  if not R.pickSlot then R.openedAt = R.Now() end
   R.pickSlot = slot
-  local current = R.sub and R.EmoteKeyAt(slot) or R.KeyAt(R.page, slot)
-  local tabs = not R.sub
+  local emotes = R.sub == "emotes"
+  local ring = R.SubRing(R.sub)
+  local current
+  if emotes then
+    current = R.EmoteKeyAt(slot)
+  elseif ring then
+    current = R.RingKey(ring, slot) or false
+  else
+    current = R.KeyAt(R.page, slot)
+  end
+  local tabs = not emotes
   if tabs then
     tab = tab or R.TabOf(current)
     if tab == "forms" and R.FormCount() == 0 then tab = "menus" end
+    if tab == "rings" and ring then tab = "menus" end -- no rings inside rings
   else
     tab = nil
   end
   R.pickTab = tab
   local page_arg = page
-  local pool = R.sub and R.emoteKeys or R.Choices(tab)
+  local pool = emotes and R.emoteKeys or R.Choices(tab)
   local list = { false }
   local n
   for n = 1, table.getn(pool) do table.insert(list, pool[n]) end
   -- Three columns, so item and spell names have room (two lines); four for
   -- the short emote names.
-  local cols = R.sub and 4 or 3
+  local cols = emotes and 4 or 3
   local scrolls = p.body and true or false
   local perPage = scrolls and table.getn(list)
     or (tabs and cols * R.pickRows or table.getn(list))
@@ -1448,8 +1995,9 @@ function R.OpenPicker(slot, tab, page)
   local last = math.min(table.getn(list), first + perPage - 1)
   local top = R.ListTop(tabs)
   local currentRow = 0
-  local w, h = math.floor((R.pickWidth - 10) / cols), R.pickCell[2]
-  local left = (R.pickWidth - cols * w) / 2 + 2
+  local w, h = math.floor((R.pickWidth - (U.mobile and 10 or R.deskInset)) / cols),
+    R.pickCell[2]
+  local left = (R.pickWidth - cols * w) / 2 + (U.mobile and 2 or 3)
   local shown = 0
   for n = first, last do
     local key = list[n]
@@ -1466,7 +2014,10 @@ function R.OpenPicker(slot, tab, page)
     else
       b:SetPoint("TOPLEFT", p, "TOPLEFT", left + col * w, -top - row * h)
     end
-    local def = key and (R.sub and R.EmoteDefs()[key] or R.Def(key))
+    local def
+    if key then
+      if emotes then def = R.EmoteDefs()[key] else def = R.Def(key) end
+    end
     if def then
       R.PaintPickIcon(b, def)
       b.icon:Show()
@@ -1480,7 +2031,17 @@ function R.OpenPicker(slot, tab, page)
     if on then currentRow = row end
     local color = on and R.white or R.gold
     b.text:SetTextColor(color[1], color[2], color[3])
-    R.PaintBox(b.box, R.tabFill, on and R.tabActive or R.tabEdge)
+    if U.mobile then
+      R.PaintBox(b.box, R.tabFill, on and R.tabActive or R.tabEdge)
+    else
+      if on then b.mark:Show() else b.mark:Hide() end
+      -- The border goes round real icons, not the families' glyphs.
+      if def and type(R.Field(def, "texture")) == "string" then
+        b.ring:Show()
+      else
+        b.ring:Hide()
+      end
+    end
     b.hot:Hide()
     b:Show()
   end
@@ -1489,7 +2050,8 @@ function R.OpenPicker(slot, tab, page)
   for n = 1, table.getn(p.tabs) do
     local b = p.tabs[n]
     local mine = R.pickTabs[n]
-    if tabs and (mine ~= "forms" or R.FormCount() > 0) then
+    if tabs and (mine ~= "forms" or R.FormCount() > 0)
+        and (mine ~= "rings" or not ring) then
       b.active = mine == tab
       R.PaintTab(b)
       b:Show()
@@ -1532,14 +2094,197 @@ function R.OpenPicker(slot, tab, page)
     p:SetHeight(R.PickerHeight(top, rows, paged))
   end
   p.title:SetText(R.Text("RADIAL_PICK"))
+  if not U.mobile then
+    U.ModernWowMetalFrame(p, R.pickWidth, p:GetHeight(), true)
+    U.ModernWowMetalFrameFill(p, R.fillBoost)
+  end
   R.PlacePicker(p)
   p:Show()
+end
+
+-- Ring options: name, who it is for, when it is usable, its HUD icon, delete.
+R.whoOrder = { "all", "class", "char" }
+R.whoText = { all = "RADIAL_FOR_ALL", class = "RADIAL_FOR_CLASS", char = "RADIAL_FOR_CHAR" }
+R.whenOrder = { "always", "combat", "nocombat", "group" }
+R.whenText = { always = "RADIAL_WHEN_ALWAYS", combat = "RADIAL_WHEN_COMBAT",
+  nocombat = "RADIAL_WHEN_NOCOMBAT", group = "RADIAL_WHEN_GROUP" }
+R.nameMax = 14
+
+function R.After(order, value)
+  local n
+  for n = 1, table.getn(order) do
+    if order[n] == value then return order[math.mod(n, table.getn(order)) + 1] end
+  end
+  return order[1]
+end
+
+function R.WhoKind(id)
+  local who = R.RingValue("ringWho", id)
+  if not who then return "all" end
+  return string.find(who, "^class:") and "class" or "char"
+end
+
+-- The typed name; an empty one goes back to "Ring N".
+function R.SaveRingName()
+  local panel = R.ringPanel
+  if not panel or not panel.edit or not panel.id then return end
+  local ok, text = pcall(panel.edit.GetText, panel.edit)
+  pcall(panel.edit.ClearFocus, panel.edit)
+  if not ok or not text then return end
+  -- The saved file cannot hold a backslash; "|" starts a colour code.
+  text = string.gsub(text, "[%c|\\]", "")
+  text = string.gsub(text, "^%s*(.-)%s*$", "%1")
+  if text == "" or text == string.format(R.Text("RADIAL_RING_NAME"), panel.id) then text = nil end
+  R.SetRingValue("ringNames", panel.id, text)
+end
+
+function R.PaintRingOptions()
+  local panel = R.ringPanel
+  if not panel or not panel.id then return end
+  local id = panel.id
+  panel.title:SetText(R.Text("RADIAL_RING_OPTIONS"))
+  panel.who.text:SetText(string.format(R.Text("RADIAL_RING_FOR"), R.Text(R.whoText[R.WhoKind(id)])))
+  local when = R.RingValue("ringWhen", id) or "always"
+  panel.when.text:SetText(string.format(R.Text("RADIAL_RING_USABLE"), R.Text(R.whenText[when])))
+  local hud = R.RingValue("ringHud", id) and "RADIAL_ON" or "RADIAL_OFF"
+  panel.hud.text:SetText(string.format(R.Text("RADIAL_RING_HUD"), R.Text(hud)))
+  panel.delete.text:SetText(R.Text(R.confirmDelete and "RADIAL_RING_CONFIRM" or "RADIAL_RING_DELETE"))
+end
+
+-- A panel button's press, unless it is the one that opened the panel.
+function R.RingPress(what)
+  local panel = R.ringPanel
+  local id = panel and panel.id
+  if not id or (R.openedAt and R.Now() - R.openedAt < R.pressGap) then return end
+  if what ~= "delete" then R.confirmDelete = nil end
+  if what == "who" then
+    local kind = R.After(R.whoOrder, R.WhoKind(id))
+    local who
+    if kind ~= "all" then who = R.Me(kind) end
+    R.SetRingValue("ringWho", id, who)
+  elseif what == "when" then
+    local when = R.After(R.whenOrder, R.RingValue("ringWhen", id) or "always")
+    if when == "always" then when = nil end
+    R.SetRingValue("ringWhen", id, when)
+  elseif what == "hud" then
+    local on = true
+    if R.RingValue("ringHud", id) then on = nil end
+    R.SetRingValue("ringHud", id, on)
+    if R.hud then R.hud.Refresh() end
+  elseif what == "delete" then
+    if not R.confirmDelete then
+      -- A second press deletes: the ring cannot be brought back.
+      R.confirmDelete = true
+    else
+      panel.id = nil
+      R.DeleteRing(id)
+      R.sub, R.parent, R.customizing, R.focus = nil, nil, nil, nil
+      R.ClosePicker()
+      R.Layout()
+      if R.hud then R.hud.Refresh() end
+      return
+    end
+  else
+    R.ClosePicker()
+    R.Layout()
+    return
+  end
+  R.PaintRingOptions()
+end
+
+function R.BuildRingOptions()
+  if R.ringPanel then return R.ringPanel end
+  local p = CreateFrame("Frame", "UnrealUIRadialRingOptions", R.root)
+  p:SetFrameStrata("FULLSCREEN_DIALOG")
+  p:SetFrameLevel(R.root:GetFrameLevel() + 30)
+  p:SetWidth(R.pickWidth)
+  p:SetHeight(330)
+  p:EnableMouse(true)
+  if U.mobile then R.PanelFrame(p) end
+  p.title = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  p.title:SetPoint("TOP", p, "TOP", 0, -20)
+
+  -- A plain frame: a button here was a second stop for the pad cursor over
+  -- the edit box (MuMu 2026-12-11).
+  local field = CreateFrame("Frame", nil, p)
+  field:SetWidth(260)
+  field:SetHeight(R.pickButton)
+  field:SetPoint("TOP", p, "TOP", 0, -52)
+  R.PaintBox(R.Box(field), R.tabFill, R.tabEdge)
+  local ok, edit = pcall(CreateFrame, "EditBox", "UnrealUIRadialRingName", field)
+  if ok and edit then
+    edit:SetWidth(240)
+    edit:SetHeight(16)
+    edit:SetPoint("CENTER", field, "CENTER", 0, 0)
+    local font = U.G("GameFontHighlight")
+    if font then pcall(edit.SetFontObject, edit, font) end
+    pcall(edit.SetTextColor, edit, 1, 1, 1)
+    pcall(edit.SetJustifyH, edit, "CENTER")
+    pcall(edit.SetAutoFocus, edit, false)
+    pcall(edit.SetMaxLetters, edit, R.nameMax)
+    edit:SetScript("OnEnterPressed", function() R.SaveRingName() end)
+    edit:SetScript("OnEscapePressed", function() pcall(edit.ClearFocus, edit) end)
+    -- A tap anywhere on the box.
+    pcall(edit.SetHitRectInsets, edit, -10, -10, -7, -7)
+    p.edit = edit
+  end
+
+  local function Row(what, y)
+    local b = R.BoxButton(p, 260, "", function() R.RingPress(what) end)
+    b:SetPoint("TOP", p, "TOP", 0, y)
+    p[what] = b
+  end
+  Row("who", -96)
+  Row("when", -134)
+  Row("hud", -172)
+  Row("delete", -222)
+  Row("done", -272)
+  p.done.text:SetText(R.Text("RADIAL_DONE"))
+  p:Hide()
+  p:SetScript("OnHide", function()
+    local open = p.id
+    if open then R.SaveRingName() end
+    p.id, R.confirmDelete = nil, nil
+    if open and R.IsOpen() then R.Layout() end
+  end)
+  R.Special("UnrealUIRadialRingOptions")
+  R.ringPanel = p
+  return p
+end
+
+function R.OpenRingOptions()
+  local id = R.SubRing(R.sub)
+  if not id then return end
+  R.ClosePicker()
+  local p = R.BuildRingOptions()
+  p.id = id
+  R.openedAt = R.Now()
+  if p.edit then pcall(p.edit.SetText, p.edit, R.RingName(id)) end
+  R.PaintRingOptions()
+  if not U.mobile then
+    U.ModernWowMetalFrame(p, R.pickWidth, p:GetHeight(), true)
+    U.ModernWowMetalFrameFill(p, R.fillBoost)
+  end
+  R.PlacePicker(p)
+  p:Show()
+end
+
+function R.CloseRingOptions()
+  local p = R.ringPanel
+  if not p or not p:IsShown() then return end
+  if p.id then R.SaveRingName() end
+  p.id, R.confirmDelete = nil, nil
+  p:Hide()
+end
+
+function R.RingOptionsShown()
+  return R.ringPanel and R.ringPanel:IsShown() and true or false
 end
 
 -- The wheel itself, with a "+" on every free slot of all three pages.
 function R.Customize(keepSub)
   if not R.IsOpen() and not R.Open() then return false end
-  if not keepSub then R.sub = nil end
+  if not keepSub then R.sub, R.parent = nil, nil end
   R.focus, R.hover = nil, nil
   R.customizing = true
   R.ClosePicker()
@@ -1571,7 +2316,9 @@ function R.Segment(slot)
   btn:SetScript("OnLeave", function()
     if R.hover == slot then R.SetHover(nil) end
   end)
-  btn:SetScript("OnClick", function() R.Trigger(slot) end)
+  btn:SetScript("OnClick", function()
+    if not R.Swiped() then R.Trigger(slot) end
+  end)
   seg.btn = btn
 
   local icon = btn:CreateTexture(nil, "ARTWORK")
@@ -1597,11 +2344,11 @@ function R.Segment(slot)
   seg.cd, seg.cdText = cd, cdText
 
   local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  label:SetWidth(R.labelWidth)
-  label:SetHeight(40)
+  -- No width or height: R.FitLabel breaks the lines itself.
   label:SetPoint("CENTER", icon, "CENTER", R.labelAt[slot][1], R.labelAt[slot][2])
   label:SetJustifyH("CENTER")
   label:SetJustifyV("MIDDLE")
+  label.uuiIcon, label.uuiX, label.uuiY = icon, R.labelAt[slot][1], R.labelAt[slot][2]
   seg.label = label
 
   local off = root:CreateTexture(nil, "BORDER")
@@ -1614,6 +2361,7 @@ function R.Segment(slot)
   seg.off = off
 
   seg.x, seg.y = cx, cy
+  seg.zoom, seg.zoomTo = 1, 1
   R.seg[slot] = seg
 end
 
@@ -1629,7 +2377,9 @@ function R.Build()
   shade:SetAllPoints(dim)
   shade:SetTexture("Interface\\Buttons\\WHITE8X8")
   shade:SetVertexColor(0, 0, 0, R.dim)
-  dim:SetScript("OnClick", function() R.Close() end)
+  dim:SetScript("OnClick", function()
+    if not R.Swiped() then R.Close() end
+  end)
   dim:Hide()
   R.shade = dim
 
@@ -1688,7 +2438,22 @@ function R.Build()
     R.dots[n] = dot
   end
 
-  if U.mobile then R.BuildSwipe(root, header) end
+  if U.mobile then
+    R.BuildSwipe(root, header)
+  else
+    -- Desktop: a dot is clicked to show its page (R.PlaceDots places these).
+    R.dotButtons = {}
+    for n = 1, 3 do
+      local index = n
+      local b = CreateFrame("Button", nil, root)
+      b:SetWidth(20)
+      b:SetHeight(20)
+      b:RegisterForClicks("LeftButtonUp")
+      b:SetScript("OnClick", function() R.GoPage(R.PageList()[index]) end)
+      b:Hide()
+      R.dotButtons[n] = b
+    end
+  end
 
   R.turn = {}
   for n = 1, 2 do
@@ -1723,7 +2488,9 @@ function R.Build()
     text:SetPoint("CENTER", b, "CENTER", 0, 0)
     b.text = text
     local which = n
-    b:SetScript("OnClick", function() R.Context(which) end)
+    b:SetScript("OnClick", function()
+      if not R.Swiped() then R.Context(which) end
+    end)
     b:SetScript("OnEnter", function()
       text:SetTextColor(R.white[1], R.white[2], R.white[3])
     end)
@@ -1744,16 +2511,25 @@ function R.Build()
   mid:SetHeight(R.centre)
   mid:SetPoint("CENTER", root, "CENTER", 0, R.discY)
   mid:RegisterForClicks("LeftButtonUp")
-  mid:SetScript("OnClick", function() R.Hub() end)
+  mid:SetScript("OnClick", function()
+    if not R.Swiped() then R.Hub() end
+  end)
   local hubIcon = mid:CreateTexture(nil, "ARTWORK")
   hubIcon:SetPoint("CENTER", mid, "CENTER", 0, 0)
   hubIcon:Hide()
-  R.hub = { btn = mid, icon = hubIcon }
+  -- The remembered segment's cooldown, drawn as a segment's (R.PaintCooldown).
+  local hubCd = CreateFrame("Frame", nil, mid)
+  hubCd:SetWidth(R.itemBox)
+  hubCd:SetHeight(R.itemBox)
+  hubCd:SetPoint("CENTER", hubIcon, "CENTER", 0, 0)
+  local hubCdText = hubCd:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  hubCdText:SetPoint("CENTER", hubCd, "CENTER", 0, 0)
+  hubCdText:Hide()
+  R.hub = { btn = mid, icon = hubIcon, cd = hubCd, cdText = hubCdText }
 
   -- Runs only while the wheel is shown (a child of the hidden root is idle).
   local mover = CreateFrame("Frame", nil, root)
   mover:SetScript("OnUpdate", function(a, b)
-    if R.pressing then R.PressMove() end
     local dt = tonumber(b) or tonumber(arg1) or 0
     R.cdElapsed = (R.cdElapsed or 0) + dt
     if R.cdElapsed >= R.cdPeriod then
@@ -1762,9 +2538,16 @@ function R.Build()
       for n = 1, R.slots do
         if R.seg[n].cdShown or R.seg[n].cdStart then R.PaintCooldown(R.seg[n]) end
       end
+      local hub = R.hub
+      if hub.cdShown or hub.cdStart then R.PaintCooldown(hub) end
     end
-    if not R.animT then return end
     if dt > 0.05 then dt = 0.05 end
+    if R.closeT then
+      R.CloseStep(dt)
+      return
+    end
+    if R.zooming then R.ZoomStep(dt) end
+    if not R.animT then return end
     R.animT = R.animT + dt
     if not R.AnimStep(R.animT) then R.animT = nil end
   end)
@@ -1772,8 +2555,8 @@ function R.Build()
   root:SetScript("OnShow", function() R.shade:Show() end)
   root:SetScript("OnHide", function()
     R.shade:Hide()
-    R.sub, R.hover, R.focus, R.notice = nil, nil, nil, nil
-    R.customizing, R.animT, R.pressing = nil, nil, nil
+    R.sub, R.parent, R.hover, R.focus, R.notice = nil, nil, nil, nil, nil
+    R.customizing, R.animT, R.closeT, R.zooming = nil, nil, nil, nil
     R.ClosePicker()
     R.Tip(nil)
     if R.onClose then pcall(R.onClose) end
@@ -1797,30 +2580,84 @@ function R.Build()
     R.Refresh()
   end)
 
-  local special = U.G("UISpecialFrames")
-  if type(special) == "table" then table.insert(special, "UnrealUIRadial") end
+  R.EscapeCloses(true)
   return true
 end
 
--- Swiping the page dots (mobile) -----------------------------------------------
-
--- A moving touch sends no mouse event to any frame: the finger is read from
--- the cursor, which follows it (.claude-shared/mobile-client.md).
-function R.CursorX()
-  local get = U.G("GetCursorPosition")
-  if type(get) ~= "function" then return nil end
-  local ok, x = pcall(get)
-  x = ok and tonumber(x) or nil
-  if not x then return nil end
-  local scale = tonumber(UIParent:GetEffectiveScale()) or 1
-  if scale <= 0 then scale = 1 end
-  return x / scale
+-- A window Escape (and a controller's B) hides.
+function R.Special(name)
+  local special = U.G("UISpecialFrames")
+  if type(special) == "table" then table.insert(special, name) end
 end
 
--- One touch on the strip under the title does one thing: a swipe left shows
--- the next page, right the previous (once, until the finger lifts); a tap on
--- its left half goes back, on its right half forward. The arrows and the dots
--- take no touch of their own here, or a swipe over them would turn twice.
+-- Escape closes the wheel (UISpecialFrames), but a controller's B means "back
+-- one level" (R.Handle) and the client also closes that list's windows on B
+-- (MuMu 2026-12-11). So the wheel leaves it while a controller drives.
+function R.EscapeCloses(on)
+  local special = U.G("UISpecialFrames")
+  if type(special) ~= "table" then return end
+  local n
+  for n = table.getn(special), 1, -1 do
+    if special[n] == "UnrealUIRadial" then table.remove(special, n) end
+  end
+  if on then table.insert(special, "UnrealUIRadial") end
+end
+
+-- Swiping to another page (mobile) ---------------------------------------------
+
+-- A moving touch sends no mouse event to any frame: the finger is read from
+-- the cursor, which follows it (.claude-shared/mobile-client.md), so a swipe
+-- works from anywhere on screen.
+function R.CursorPos()
+  local get = U.G("GetCursorPosition")
+  if type(get) ~= "function" then return nil end
+  local ok, x, y = pcall(get)
+  x, y = ok and tonumber(x), ok and tonumber(y)
+  if not x or not y then return nil end
+  local scale = tonumber(UIParent:GetEffectiveScale()) or 1
+  if scale <= 0 then scale = 1 end
+  return x / scale, y / scale
+end
+
+R.swipeState = {}
+
+-- true for the click a swipe's release may send, which must not close the
+-- wheel or use a segment: the cursor is still where the swipe left it (a tap
+-- elsewhere moves it first).
+function R.Swiped()
+  local s = R.swipeState
+  if not s.done then return false end
+  local x, y = R.CursorPos()
+  if x ~= s.x or y ~= s.y then return false end
+  s.done = false
+  return true
+end
+
+-- Every frame while there is a page to turn to: one turn per touch, left for
+-- the next page, right for the previous.
+function R.SwipeStep()
+  local s = R.swipeState
+  local x, y = R.CursorPos()
+  if not x or (x == s.x and y == s.y) then return end
+  local now = GetTime()
+  local jump = s.x and (x - s.x) * (x - s.x) + (y - s.y) * (y - s.y) or 0
+  local fresh = not s.movedAt or now - s.movedAt >= R.swipeGap
+    or jump > R.swipeJump * R.swipeJump
+  s.x, s.y, s.movedAt = x, y, now
+  if fresh then
+    s.fromX, s.fromY, s.done = x, y, false
+    return
+  end
+  if s.done or (R.picker and R.picker:IsShown()) then return end
+  local dx, dy = x - s.fromX, y - s.fromY
+  if math.abs(dx) >= R.swipeStep and math.abs(dx) > math.abs(dy) then
+    s.done = true
+    R.Turn(dx < 0 and 1 or -1)
+  end
+end
+
+-- The strip under the title takes taps: its left half goes back, its right
+-- half forward. The arrows and the dots take no touch of their own.
 function R.BuildSwipe(root, header)
   local zone = CreateFrame("Button", nil, root)
   zone:SetWidth(300)
@@ -1828,22 +2665,14 @@ function R.BuildSwipe(root, header)
   zone:SetPoint("TOP", header, "BOTTOM", 0, -2)
   zone:EnableMouse(true)
   zone:RegisterForClicks("LeftButtonUp")
-  zone:SetScript("OnMouseDown", function()
-    -- The origin is read on the next frame: the cursor may not have reached
-    -- the finger yet.
-    R.swipeX, R.swipeArmed, R.swiped = nil, true, false
-    R.swipeLeft = R.swipeTime
+  zone:SetScript("OnShow", function()
+    local s = R.swipeState
+    s.x, s.y = R.CursorPos()
+    s.movedAt, s.done = nil, false
   end)
-  zone:SetScript("OnMouseUp", function() R.swipeArmed = false end)
-  zone:SetScript("OnHide", function() R.swipeArmed, R.swipeX = false, nil end)
   zone:SetScript("OnClick", function()
-    R.swipeArmed = false
-    if R.swiped then
-      R.swiped = false
-      return
-    end
-    -- A tap: left of the strip's middle goes back, right of it forward.
-    local x = R.CursorX()
+    if R.Swiped() then return end
+    local x = R.CursorPos()
     local centre = zone:GetCenter()
     local scale = tonumber(zone:GetEffectiveScale()) or 1
     local ui = tonumber(UIParent:GetEffectiveScale()) or 1
@@ -1851,25 +2680,7 @@ function R.BuildSwipe(root, header)
     if not x or not centre or ui <= 0 then return end
     R.Turn(x < centre * scale / ui and -1 or 1)
   end)
-  zone:SetScript("OnUpdate", function(a, b)
-    if not R.swipeArmed then return end
-    R.swipeLeft = R.swipeLeft - (tonumber(b) or tonumber(arg1) or 0)
-    if R.swipeLeft <= 0 then
-      R.swipeArmed = false
-      return
-    end
-    local x = R.CursorX()
-    if not x then return end
-    if not R.swipeX then
-      R.swipeX = x
-      return
-    end
-    local dx = x - R.swipeX
-    if dx <= -R.swipeStep or dx >= R.swipeStep then
-      R.swiped, R.swipeArmed = true, false
-      R.Turn(dx < 0 and 1 or -1)
-    end
-  end)
+  zone:SetScript("OnUpdate", function() R.SwipeStep() end)
   zone:Hide()
   R.swipe = zone
 end
@@ -1955,7 +2766,8 @@ end
 -- its own scale so the centre stays where it was.
 function R.AnimSegment(slot, k)
   local seg = R.seg[slot]
-  local scale = 0.35 + 0.65 * OutBack(k)
+  seg.k = k
+  local scale = (0.35 + 0.65 * OutBack(k)) * seg.zoom
   if scale < 0.05 then scale = 0.05 end
   seg.btn:SetScale(scale)
   seg.btn:SetAlpha(OutCubic(k))
@@ -1992,8 +2804,64 @@ function R.AnimStep(t)
 end
 
 function R.AnimStart()
+  local n
+  -- Sizes start over; a pre-lit segment (R.PreLight) still grows.
+  for n = 1, R.slots do R.seg[n].zoom = 1 end
+  R.zooming = true
   R.animT = 0
   R.AnimStep(0)
+end
+
+-- The lit segment grows, the others come back to size (OPie's MIScale).
+function R.Zoom(lit)
+  local n
+  for n = 1, R.slots do
+    local seg = R.seg[n]
+    local to = n == lit and R.zoom or 1
+    if seg.zoomTo ~= to then
+      seg.zoomTo = to
+      R.zooming = true
+    end
+  end
+end
+
+function R.ZoomStep(dt)
+  local moving
+  local n
+  for n = 1, R.slots do
+    local seg = R.seg[n]
+    local zoom, to = seg.zoom, seg.zoomTo
+    if zoom ~= to then
+      local step = dt * R.zoomSpeed
+      if zoom < to then
+        zoom = zoom + step
+        if zoom > to then zoom = to end
+      else
+        zoom = zoom - step
+        if zoom < to then zoom = to end
+      end
+      seg.zoom = zoom
+      R.AnimSegment(n, seg.k or 1)
+      if zoom ~= to then moving = true end
+    end
+  end
+  R.zooming = moving
+end
+
+-- Closing: the wheel shrinks a little and fades with the dim screen, then
+-- hides. The window a segment opened is already up under it.
+function R.CloseStep(dt)
+  R.closeT = R.closeT + dt
+  local k = Clamp01(R.closeT / R.closeTime)
+  if k >= 1 then
+    R.closeT = nil
+    R.root:Hide()
+    return
+  end
+  local left = 1 - OutCubic(k)
+  R.root:SetAlpha(left)
+  R.shade:SetAlpha(left)
+  R.root:SetScale((R.baseScale or 1) * (R.closeTo + (1 - R.closeTo) * left))
 end
 
 -- State ---------------------------------------------------------------------
@@ -2004,8 +2872,9 @@ function R.Pad()
   return false
 end
 
+-- A wheel on its way out takes no more input and counts as closed.
 function R.IsOpen()
-  return R.root and Truthy(R.root:IsShown()) or false
+  return R.root and not R.closeT and Truthy(R.root:IsShown()) or false
 end
 
 function R.Scale()
@@ -2014,6 +2883,7 @@ function R.Scale()
   if scale < 0.4 then scale = 0.4 elseif scale > 2.5 then scale = 2.5 end
   R.baseScale = scale
   R.root:SetScale(scale)
+  R.LabelFont()
 end
 
 function R.Within(value, low, high)
@@ -2053,10 +2923,17 @@ function R.Place()
 end
 
 function R.Layout()
+  -- Done customizing on a ring page left empty: back to one that is shown.
+  local ring = R.SubRing(R.sub)
+  if ring and not R.customizing and not R.RingPageFilled(ring, R.ringPage) then
+    R.ringPage = R.RingPages(ring)[1]
+  end
   local slots = R.Slots(R.sub or R.page)
   R.items = slots
+  R.confirmDelete = nil
   R.PaintHeader()
   R.Refresh()
+  if not R.focus then R.PreLight() end
 end
 
 -- The title, or for a moment the reason a greyed-out segment did nothing.
@@ -2065,9 +2942,11 @@ end
 function R.PaintHeader()
   if not R.header then return end
   local color = R.notice and R.red or R.white
-  local title = R.customizing and "RADIAL_CUSTOMIZE"
+  local title = R.customizing
+    and (R.sub == "questitems" and "RADIAL_QUEST_HIDE" or "RADIAL_CUSTOMIZE")
     or (R.sub and R.subTitle[R.sub] or "RADIAL_TITLE")
-  R.header:SetText(R.notice or R.Text(title))
+  local ring = R.SubRing(R.sub)
+  R.header:SetText(R.notice or (ring and R.RingName(ring)) or R.Text(title))
   R.header:SetTextColor(color[1], color[2], color[3])
 end
 
@@ -2083,7 +2962,7 @@ end
 function R.Tip(slot)
   local entry = slot and R.items[slot]
   local lines
-  if entry and type(entry.tooltip) == "function" then
+  if entry and type(entry.tooltip) == "function" and R.Option("tips") then
     local ok, value = pcall(entry.tooltip)
     if ok and type(value) == "table" and table.getn(value) > 0 then lines = value end
   end
@@ -2126,9 +3005,9 @@ function R.PerfLines()
 end
 
 function R.PlaceDots()
-  local pages = R.Pages()
+  local pages = R.PageList()
   local count = table.getn(pages)
-  local show = count > 1 and not R.sub
+  local show = count > 1
   if R.swipe then
     if show then R.swipe:Show() else R.swipe:Hide() end
   end
@@ -2137,8 +3016,18 @@ function R.PlaceDots()
   for n = 1, 3 do
     local dot = R.dots[n]
     local page = pages[n]
+    local button = R.dotButtons and R.dotButtons[n]
+    if button then
+      if show and page then
+        button:ClearAllPoints()
+        button:SetPoint("CENTER", R.header, "BOTTOM", (n - (count + 1) / 2) * 20, -31)
+        button:Show()
+      else
+        button:Hide()
+      end
+    end
     if show and page then
-      local on = page == R.page
+      local on = page == R.CurrentPage()
       local rect = on and wheel.rects.dotOn or wheel.rects.dotOff
       dot:SetTexCoord(R.Coords(wheel, rect[1], rect[2], rect[3], rect[4]))
       dot:ClearAllPoints()
@@ -2166,15 +3055,29 @@ function R.PaintContext()
   local pad = R.Pad()
   local top, middle, last = R.context[1], R.context[2], R.context[3]
   if R.customizing then
-    top.text:SetText(R.Text("RADIAL_DONE"))
-    middle.text:SetText(R.Text("RADIAL_RESET"))
+    top.text:SetText((pad and "B  " or "") .. R.Text("RADIAL_DONE"))
+    if R.SubRing(R.sub) then
+      middle.text:SetText((pad and "X  " or "") .. R.Text("RADIAL_RING_OPTIONS"))
+    elseif R.sub == "questitems" then
+      middle.text:SetText((pad and "X  " or "") .. R.Text("RADIAL_QUEST_SHOW_ALL"))
+    else
+      middle.text:SetText(R.Text("RADIAL_RESET"))
+    end
     middle:Show()
     last:Hide()
   elseif R.sub then
-    top.text:SetText((pad and "B  " or "") .. R.Text("RADIAL_TITLE"))
-    middle.text:SetText(R.Text("RADIAL_CUSTOMIZE_BUTTON"))
-    -- The quest items page shows what the bags hold: nothing to customize.
-    if pad or R.sub ~= "emotes" then middle:Hide() else middle:Show() end
+    local ring = R.SubRing(R.parent)
+    top.text:SetText((pad and "B  " or "")
+      .. (ring and R.RingName(ring) or R.Text("RADIAL_TITLE")))
+    local mine = R.SubRing(R.sub)
+    middle.text:SetText((pad and "X  " or "") .. R.Text("RADIAL_CUSTOMIZE_BUTTON"))
+    -- A controller fills only the player's own rings; on the quest items page
+    -- it hides and shows them.
+    if mine or R.sub == "questitems" or (R.sub == "emotes" and not pad) then
+      middle:Show()
+    else
+      middle:Hide()
+    end
     last:Hide()
   else
     top.text:SetText((pad and "Y  " or "") .. R.Text("RADIAL_EMOTES"))
@@ -2210,26 +3113,35 @@ end
 
 -- Draws every slot from R.items and its entry's state.
 function R.Refresh()
-  if not R.root then return end
+  if not R.root or R.closeT then return end
+  -- Customizing and an empty slot keep their names: they have nothing else.
+  local names = R.customizing or R.Option("labels")
+  local ring = R.SubRing(R.sub)
+  local sleeping = ring and not R.RingNow(ring) or false
   local slot
   for slot = 1, R.slots do
     local seg, entry = R.seg[slot], R.items[slot]
     seg.count:Hide()
     if entry and entry.placeholder then
       seg.icon:Hide()
-      seg.label:SetText(R.Text(entry.label))
+      R.FitLabel(seg.label, R.Text(entry.label))
       seg.label:SetTextColor(R.grey[1], R.grey[2], R.grey[3])
       seg.off:Hide()
       seg.btn:Show()
       seg.enabled = true
     elseif entry then
       local open = not R.customizing and R.IsOpenEntry(entry)
-      local enabled = R.customizing or R.Enabled(entry)
+      local enabled
+      if R.customizing then
+        enabled = not entry.hidden
+      else
+        enabled = not sleeping and R.Enabled(entry)
+      end
       seg.icon:Show()
       R.PaintIcon(seg, entry, open)
       local tint = enabled and R.white or R.grey
       seg.icon:SetVertexColor(tint[1], tint[2], tint[3])
-      seg.label:SetText(R.Label(entry))
+      R.FitLabel(seg.label, names and R.Label(entry) or "")
       local count = tonumber(R.Field(entry, "count"))
       if count and count > 1 then
         seg.count:SetText(count)
@@ -2259,6 +3171,71 @@ function R.Refresh()
   R.PlaceDots()
   R.PaintContext()
   R.Light()
+end
+
+-- A label breaks only between words, with its own line breaks. The client's
+-- wrapping broke inside a word ("Hearthston/e") and cut a second line to
+-- "Game M..." (MuMu 2026-12-11), so the label has no width of its own. Lines
+-- are measured on R.measure: GetStringWidth is clamped to a set width on this
+-- client (widgets.fontstring_stringwidth_clamped_by_setwidth).
+function R.TextWidth(text)
+  local m = R.measure
+  if not m then
+    m = R.root:CreateFontString(nil, "BACKGROUND", R.labelFonts[R.labelSize or "normal"])
+    m:SetPoint("CENTER", R.root, "CENTER", 0, 0)
+    m:SetAlpha(0)
+    R.measure = m
+  end
+  m:SetText(text)
+  local ok, w = pcall(m.GetStringWidth, m)
+  return ok and tonumber(w) or 0
+end
+
+function R.FitLabel(label, text)
+  text = text or ""
+  -- R.Refresh runs on a timer while the wheel is open: measure on change only.
+  if label.uuiFitText == text and label.uuiFitSize == R.labelSize then return end
+  label.uuiFitText, label.uuiFitSize = text, R.labelSize
+  local width = R.labelWidth * (R.labelGrow or 1)
+  local lines, line, word
+  for word in (string.gmatch or string.gfind)(text, "%S+") do
+    local longer = line and (line .. " " .. word)
+    if not line then
+      line = word
+    elseif R.TextWidth(longer) > width then
+      lines = lines and (lines .. "\n" .. line) or line
+      line = word
+    else
+      line = longer
+    end
+  end
+  if lines then line = lines .. "\n" .. line end
+  label:SetText(line or "")
+  -- Two large lines under an icon would touch it: move them down.
+  local drop = lines and label.uuiY < 0 and R.labelDrops[R.labelSize or "normal"] or 0
+  label:SetPoint("CENTER", label.uuiIcon, "CENTER", label.uuiX, label.uuiY - drop)
+end
+
+-- Small wheels ("Wheel size" under R.labelSmall) draw their labels in a
+-- larger font, so the text stays readable when the whole wheel shrinks
+-- (labels were hard to read at 50 % on a phone, MuMu 2026-12-11).
+R.labelSmall = 0.75
+R.labelFonts = { normal = "GameFontNormalSmall", small = "GameFontNormalLarge" }
+R.labelGrows = { normal = 1, small = 1.4 }
+R.labelDrops = { normal = 6, small = 8 }
+
+function R.LabelFont()
+  local size = R.UserScale() < R.labelSmall and "small" or "normal"
+  if R.labelSize == size then return end
+  R.labelSize, R.labelGrow = size, R.labelGrows[size]
+  local font = U.G(R.labelFonts[size])
+  if not font then return end
+  if R.measure then pcall(R.measure.SetFontObject, R.measure, font) end
+  local n
+  for n = 1, R.slots do
+    local label = R.seg[n] and R.seg[n].label
+    if label then pcall(label.SetFontObject, label, font) end
+  end
 end
 
 -- (start, duration) of a segment's cooldown, or nil; the global cooldown
@@ -2304,23 +3281,30 @@ function R.PaintHub()
   R.hubEntry = entry
   if not entry then
     hub.icon:Hide()
+    hub.cdStart, hub.cdDur = nil, nil
+    R.PaintCooldown(hub)
     return
   end
   R.PaintIcon(hub, entry, false)
   local tint = R.Enabled(entry) and R.white or R.grey
   hub.icon:SetVertexColor(tint[1], tint[2], tint[3])
   hub.icon:Show()
+  hub.cdStart, hub.cdDur = R.Cooldown(entry)
+  R.PaintCooldown(hub)
 end
 
 -- The wedge under the pointer, or the controller's focus.
 function R.Light()
+  if R.closeT then return end
   local slot = R.Pad() and R.focus or R.hover or R.focus
   local seg = slot and R.seg[slot]
   if not seg or not R.items[slot] then
     R.light:Hide()
+    R.Zoom(nil)
     R.Tip(nil)
     return
   end
+  R.Zoom(slot)
   R.light:ClearAllPoints()
   R.light:SetPoint("CENTER", R.root, "CENTER", seg.x, seg.y + R.discY)
   R.light:SetTexCoord(R.CellCoords(art.segments, slot - 1))
@@ -2337,11 +3321,29 @@ end
 
 -- Actions -------------------------------------------------------------------
 
+-- One A press on a pad reaches the wheel twice in the same frame: R.Handle,
+-- then the client cursor's own click on a segment (MuMu 2026-12-11). So a page
+-- that has just opened takes no press for R.pressGap seconds.
+R.pressGap = 0.2
+
 function R.Trigger(slot)
+  if R.closeT then return end
+  if R.openedAt and R.Now() - R.openedAt < R.pressGap then return end
   local entry = R.items[slot]
   if not entry then return end
   if R.customizing then
-    R.OpenPicker(slot)
+    if R.sub == "questitems" then
+      R.ToggleQuestHidden(entry.questId)
+      R.openedAt = R.Now() -- one pad press can arrive twice (R.pressGap)
+      R.Layout()
+    else
+      R.OpenPicker(slot)
+    end
+    return
+  end
+  local ring = R.SubRing(R.sub)
+  if ring and not R.RingNow(ring) then
+    R.Notice(R.Text("RADIAL_RING_NOT_NOW"))
     return
   end
   if R.Enabled(entry) then R.Remember(slot, entry) end
@@ -2369,7 +3371,11 @@ end
 -- A segment that only opens a page is not kept.
 function R.Remember(slot, entry)
   local config = R.Config()
-  if not config or entry.keepOpen then return end
+  if not config then return end
+  if type(config.lastAt) ~= "table" then config.lastAt = {} end
+  config.lastAt[R.LastAtKey()] = slot -- R.PreLight
+  if entry.keepOpen then return end
+  local ring = R.SubRing(R.sub)
   local key
   if R.sub == "emotes" then
     key = R.EmoteKeyAt(slot)
@@ -2379,8 +3385,24 @@ function R.Remember(slot, entry)
   elseif not R.sub then
     key = R.KeyAt(R.page, slot)
     key = key and ("seg:" .. key)
+  elseif ring and R.RingKey(ring, slot) then
+    key = "seg:" .. R.RingKey(ring, slot)
   end
   if key then config.last = key end
+end
+
+-- Option "light": a page opens with the segment last used there already lit.
+-- Not on the quest item and travel pages, whose slots change with the bags.
+function R.PreLight()
+  R.moved = nil
+  if not R.Option("light") or R.customizing then return end
+  if R.sub == "questitems" or R.sub == "travel" then return end
+  local lastAt = R.Option("lastAt")
+  local slot = lastAt and lastAt[R.LastAtKey()]
+  if slot and R.items[slot] then
+    R.focus = slot
+    R.Light()
+  end
 end
 
 -- The remembered segment's definition, when the option is on and it can
@@ -2401,6 +3423,7 @@ end
 
 -- The hub: the last segment used (option "centre", main pages), else back.
 function R.Hub()
+  if R.closeT then return end
   local entry = not R.sub and not R.customizing and R.pickSlot == nil and R.LastEntry()
   if entry then
     R.Run(entry)
@@ -2412,63 +3435,25 @@ end
 -- OPie's "Quick" mode (option "release"): Start let go after the hold that
 -- opened the wheel (mobile/gamepadbar.lua) uses the focused segment; with
 -- none focused the wheel stays open for a normal choice.
+-- Controller only. A touch hold on the HUD icon sends press and release
+-- together ~0.44 s in and nothing when the finger lifts (MuMu 2026-12-01,
+-- 2026-12-10), so a "let go on a segment" by touch cannot be seen; the HUD
+-- icon's pointer version was taken out (RADIAL_ROADMAP.md, 2026-12-11).
 function R.Release()
   if not R.IsOpen() or not R.Option("release") or R.customizing then return false end
-  if not R.focus or not R.items[R.focus] then return false end
+  if not R.moved or not R.focus or not R.items[R.focus] then return false end
   R.Trigger(R.focus)
-  return true
-end
-
--- The same with the pointer: the HUD icon (core/radialhud.lua) held down
--- opens the wheel, the segment under the pointer lights while it moves, and
--- letting go there uses it. The press stays with the icon, so the segment is
--- found from the cursor (api.getcursorposition_usable_for_hit_testing).
-function R.PressStart()
-  if not R.IsOpen() and not R.Open() then return false end
-  R.pressing = true
-  return true
-end
-
-function R.SlotAtCursor()
-  local root = R.root
-  if not root then return nil end
-  local get = U.G("GetCursorPosition")
-  if type(get) ~= "function" then return nil end
-  local ok, x, y = pcall(get)
-  x, y = ok and tonumber(x), ok and tonumber(y)
-  local okS, scale = pcall(root.GetEffectiveScale, root)
-  local okC, cx, cy = pcall(root.GetCenter, root)
-  scale, cx, cy = okS and tonumber(scale), okC and tonumber(cx), okC and tonumber(cy)
-  if not x or not y or not scale or scale <= 0 or not cx or not cy then return nil end
-  local dx, dy = x / scale - cx, y / scale - cy - R.discY
-  local dist = math.sqrt(dx * dx + dy * dy)
-  if dist < R.centre / 2 or dist > R.radius + R.hit / 2 then return nil end
-  local deg = math.mod(math.deg(math.atan2(dy, dx)) + R.step / 2 + 360, 360)
-  local slot = math.floor(deg / R.step) + 1
-  local entry = R.items[slot]
-  if not entry or entry.placeholder then return nil end
-  return slot
-end
-
-function R.PressMove()
-  local slot = R.SlotAtCursor()
-  if slot ~= R.hover then R.SetHover(slot) end
-end
-
--- true when the release used a segment.
-function R.PressEnd()
-  if not R.pressing then return false end
-  R.pressing = nil
-  if not R.IsOpen() or not R.Option("release") or R.customizing then return false end
-  local slot = R.SlotAtCursor()
-  if not slot then return false end
-  R.Trigger(slot)
   return true
 end
 
 -- A page of the wheel's own ("emotes", "questitems"); B or the hub goes back.
 function R.OpenSub(name)
+  R.parent = R.SubRing(R.sub) and R.sub or nil
+  R.openedAt = R.Now()
   R.sub = name
+  -- A ring opens on its first page with something; coming back keeps the page.
+  local ring = R.SubRing(name)
+  if ring then R.ringPage = R.RingPages(ring)[1] end
   R.focus, R.hover = nil, nil
   R.ClosePicker()
   R.Layout()
@@ -2478,14 +3463,34 @@ function R.OpenEmotes()
   R.OpenSub("emotes")
 end
 
+-- An empty ring opens ready to fill.
+function R.OpenRing(id)
+  if not R.HasRing(id) or not R.RingForMe(id) then return false end
+  R.OpenSub("ring:" .. id)
+  if not R.customizing and not R.RingFilled(id) then
+    R.customizing = true
+    R.Layout()
+  end
+  return true
+end
+
 -- The two context actions under the wheel (top: emotes, bottom: sit).
 function R.Context(which)
+  if R.closeT then return end
   if R.customizing then
-    if which == 1 then R.EndCustomize() else R.Reset(R.sub and "emotes" or "slots") end
+    if which == 1 then
+      R.EndCustomize()
+    elseif R.SubRing(R.sub) then
+      R.OpenRingOptions()
+    elseif R.sub == "questitems" then
+      R.ShowQuestItems()
+    else
+      R.Reset(R.sub and "emotes" or "slots")
+    end
   elseif R.sub then
     if which ~= 2 then
       R.Back()
-    elseif R.sub == "emotes" then
+    elseif R.sub == "emotes" or R.sub == "questitems" or R.SubRing(R.sub) then
       R.Customize(true)
     end
   elseif which == 1 then
@@ -2499,12 +3504,13 @@ function R.Context(which)
 end
 
 function R.Back()
-  if R.pickSlot then
+  if R.pickSlot or R.RingOptionsShown() then
     R.ClosePicker()
   elseif R.customizing then
     R.EndCustomize()
   elseif R.sub then
-    R.sub, R.focus = nil, nil
+    -- A page opened from a ring goes back to that ring.
+    R.sub, R.parent, R.focus = R.parent, nil, nil
     R.Layout()
   else
     R.Close()
@@ -2512,18 +3518,30 @@ function R.Back()
 end
 
 function R.Turn(step)
-  if R.sub then return end
-  R.ClosePicker()
-  local pages = R.Pages()
+  if R.closeT then return end
+  local pages = R.PageList()
   local count = table.getn(pages)
   if count < 2 then return end
+  R.ClosePicker()
   local at, n = 1, nil
   for n = 1, count do
-    if pages[n] == R.page then at = n end
+    if pages[n] == R.CurrentPage() then at = n end
   end
   at = at + step
   if at < 1 then at = count elseif at > count then at = 1 end
-  R.page = pages[at]
+  R.GoPage(pages[at])
+end
+
+function R.GoPage(page)
+  if R.closeT or not page or page == R.CurrentPage() then return end
+  if R.SubRing(R.sub) then
+    R.ringPage = page
+  elseif R.sub then
+    return
+  else
+    R.page = page
+  end
+  R.ClosePicker()
   R.focus = nil
   R.Layout()
 end
@@ -2547,7 +3565,7 @@ function R.Open()
     U.Error("radial: " .. tostring(err))
     return false
   end
-  R.customizing = nil
+  R.customizing, R.closeT = nil, nil
   R.ClosePicker()
   local pages = R.Pages()
   if table.getn(pages) == 0 and R.Config() and R.Config().slots then
@@ -2561,8 +3579,9 @@ function R.Open()
   for n = 1, table.getn(pages) do
     if pages[n] == R.default then R.page = R.default end
   end
-  R.sub, R.hover, R.focus, R.notice = nil, nil, nil, nil
+  R.sub, R.parent, R.hover, R.focus, R.notice = nil, nil, nil, nil, nil
   R.CloseGameMenu()
+  R.EscapeCloses(not R.Pad())
   R.Scale()
   R.Place()
   R.Layout()
@@ -2573,7 +3592,14 @@ function R.Open()
 end
 
 function R.Close()
-  if R.root and R.IsOpen() then R.root:Hide() end
+  if not R.IsOpen() then return end
+  -- Out of Escape's list at once: a segment's window (the Game Menu) closes
+  -- every window on that list before it opens.
+  R.EscapeCloses(false)
+  R.ClosePicker()
+  R.Tip(nil)
+  R.animT = nil
+  R.closeT = 0
 end
 
 function R.Toggle()
@@ -2609,6 +3635,7 @@ function R.Move(id)
     end
   end
   if best then
+    R.moved = true
     R.focus = best
     R.Light()
   end
@@ -2619,6 +3646,11 @@ function R.Handle(id, down)
   if not R.IsOpen() then return false end
   if id == "START" then return false end
   if not down then return true end
+  R.EscapeCloses(false) -- also a wheel opened by touch, now on the pad
+  -- The picker and the ring options are the client's pad cursor's: it moves,
+  -- presses, and its B hides the panel (their OnHide). Closing it here first
+  -- made that B open the Game Menu (MuMu 2026-12-11).
+  if R.pickSlot or R.RingOptionsShown() then return true end
   if id == "A" then
     if R.focus then R.Trigger(R.focus) end
   elseif id == "B" then
@@ -2630,7 +3662,7 @@ function R.Handle(id, down)
   elseif id == "Y" then
     if not R.sub then R.OpenEmotes() end
   elseif id == "X" then
-    if not R.sub then R.Context(2) end
+    if not R.sub or R.sub == "questitems" or R.SubRing(R.sub) then R.Context(2) end
   else
     R.Move(id)
   end

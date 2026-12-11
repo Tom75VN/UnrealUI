@@ -272,6 +272,7 @@ function extra.CountText(button)
   button.uuiCount:SetText(text)
   if button.uuiName then
     local _, macro = CallGlobal("GetActionText", slot)
+    if UnrealUI.IsFeedMacroSlot(slot) then macro = nil end
     button.uuiName:SetText(macro or "")
   end
 end

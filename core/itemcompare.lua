@@ -181,10 +181,36 @@ end
 -- ("PvE Power"). Only ASCII letters are matched, which is what string.upper
 -- can raise here; any other script is left exactly as the client wrote it.
 local function TitleCaseWords(text)
+  -- Left alone beyond ASCII: a byte-wise upper would split an accented word.
+  if string.find(text, "[\128-\255]") then return text end
   local result = string.gsub(text, "(%a)([%w']*)", function(first, rest)
     return string.upper(first) .. rest
   end)
   return result
+end
+
+-- Full-width punctuation as a Chinese client writes it, in its ASCII form, so
+-- the shapes below read it.
+local WIDE_PUNCTUATION = {
+  { "\239\188\154", ":" }, { "\239\188\136", "(" }, { "\239\188\137", ")" },
+  { "\227\128\130", "." }, { "\239\188\140", "," },
+}
+-- The Chinese counter word between a value and its stat name ("50" .. it .. "armor").
+local CJK_POINTS = "\231\130\185"
+
+local function Narrow(text)
+  local i
+  for i = 1, table.getn(WIDE_PUNCTUATION) do
+    text = string.gsub(text, WIDE_PUNCTUATION[i][1], WIDE_PUNCTUATION[i][2])
+  end
+  return text
+end
+
+local function WithoutPoints(text)
+  if string.sub(text, 1, string.len(CJK_POINTS)) == CJK_POINTS then
+    return string.sub(text, string.len(CJK_POINTS) + 1)
+  end
+  return text
 end
 
 -- Turns one populated tooltip line into the stat name a change row can be
@@ -210,12 +236,15 @@ end
 local function CompareStatLabel(text)
   if type(text) ~= "string" or text == "" then return nil end
 
-  local body = string.gsub(StripEscapes(text), "^%s+", "")
+  local body = string.gsub(Narrow(StripEscapes(text)), "^%s+", "")
   body = string.gsub(body, "%s+$", "")
+
+  -- "Armor: 50": the name stands before the colon.
+  local _, _, headed = string.find(body, "^([^:%d]-)%s*:%s*[+-]?%d+%.?%d*$")
 
   local trigger
   local _, _, prefixed = string.find(body, "^[^:%d]-:%s*(.+)$")
-  if prefixed then
+  if prefixed and not headed then
     body = prefixed
     trigger = true
   end
@@ -223,16 +252,35 @@ local function CompareStatLabel(text)
   local _, _, inner = string.find(body, "^%((.+)%)$")
   if inner then body = inner end
 
-  local label
-  if trigger then
+  local label = headed
+  if label then
+    -- Done.
+  elseif trigger then
     local _, _, sentence = string.find(body, "^(.-)%s+[+-]?%d+%.?%d*[%s%p]*$")
     if sentence then
       label = string.gsub(sentence, "^%S+%s+", "")
       label = string.gsub(label, "%s+%S%S?$", "")
+    else
+      -- Chinese: no spaces, and the counter word may follow the value.
+      local _, _, whole, rest = string.find(body, "^(.-)%s*[+-]?%d+%.?%d*(.*)$")
+      if whole and string.find(whole, "[\128-\255]") then
+        rest = string.gsub(WithoutPoints(rest), "^[%s%.%%]+", "")
+        if rest == "" then label = whole end
+      end
     end
   else
     local _, _, named = string.find(body, "^[+-]?%d+%.?%d*%s+(.+)$")
-    label = named
+    if not named then
+      -- Chinese: the name touches the value.
+      local _, _, joined = string.find(body, "^[+-]?%d+%.?%d*([\128-\255].*)$")
+      named = joined
+    end
+    -- "(damage per second 7.5)" with the value last, as Chinese writes it.
+    if not named and inner then
+      local _, _, before = string.find(body, "^(.-)%s*%d+%.?%d*$")
+      if before and string.find(before, "[\128-\255]") then named = before end
+    end
+    label = named and WithoutPoints(named)
   end
 
   if type(label) ~= "string" then return nil end
@@ -242,8 +290,12 @@ local function CompareStatLabel(text)
   -- A leftover digit means the line was a range or a second value rather than
   -- one stat ("94 - 134 Damage"), and a label with no letter names nothing.
   if label == "" or string.find(label, "%d") then return nil end
-  if not string.find(label, "%a") then return nil end
-  if string.len(label) > 48 then return nil end
+  -- A letter in any script: "%a" alone dropped every Chinese and Russian name,
+  -- and with them the whole summary (player report 2026-12-11).
+  local wide = string.find(label, "[\128-\255]")
+  if not wide and not string.find(label, "%a") then return nil end
+  -- Bytes: a Chinese or Russian character takes two or three.
+  if string.len(label) > (wide and 150 or 48) then return nil end
   return TitleCaseWords(label)
 end
 

@@ -437,6 +437,8 @@ function pet.LogStanceToggle(frame)
 end
 
 function pet.StyleStanceToggle(frame)
+  -- Before the art and cast button, which take their level from it.
+  if M.hudArc then M.hudArc.Lift(frame) end
   local st = pet.stanceToggleState
   if not st or st.frame ~= frame then
     local art = CreateFrame("Frame", pet.stanceArtName, frame)
@@ -445,7 +447,7 @@ function pet.StyleStanceToggle(frame)
     local _, level = Call(frame, "GetFrameLevel")
     if tonumber(level) then Call(art, "SetFrameLevel", level + 2) end
     st = { frame = frame, art = art, strips = {}, inDisc = {}, disc = round.stripDisc,
-      view = round.ringView }
+      view = round.ringView, plain = true }   -- not an action slot: no tint
     local n
     for n = 1, round.strips do
       st.strips[n] = art:CreateTexture(nil, "BACKGROUND")
@@ -458,13 +460,13 @@ function pet.StyleStanceToggle(frame)
     pet.stanceToggleState = st
   end
 
+  -- Parked off screen too: on each tap the client shows its square icon
+  -- (Mobile_mobileIcon) again for a frame before this walk hides it
+  -- (emulator burst capture 2026-12-10).
   local ok, regions = pcall(function() return { frame:GetRegions() } end)
   if ok then
     local _, region
-    for _, region in ipairs(regions) do
-      local _, shown = Call(region, "IsShown")
-      if shown then Call(region, "Hide") end
-    end
+    for _, region in ipairs(regions) do round.Park(region) end
   end
   -- The square border stayed after the walk (user screenshot 2026-12-03):
   -- a Button shows its state art again on every state change, so it is
@@ -579,11 +581,14 @@ function pet.Style(bar, i)
   local button = Global(name)
   if not button then return end
   local st = round.state[name] or round.Build(button, name)
+  -- Pet and stance buttons are not action slots: their tint is set below, and
+  -- round.Watch must not replace it with some action slot's.
+  st.plain = true
   round.Layout(button, st)
 
   local path, allowed, enabled, usable = bar.info(i)
   enabled = pet.Simulate(name, path, allowed, enabled)
-  Call(Global(name .. "Icon"), "Hide")
+  round.Park(Global(name .. "Icon"))   -- Hide alone let it flash square
   Call(Global(name .. "HotKey"), "Hide")
   Call(button, "SetNormalTexture", "")
   -- Square autocast art (corner brackets, sparkles on a square path): the
@@ -844,6 +849,12 @@ function pet.Layout()
   -- "Show stance bar" off (stancemove.lua): off the HUD, as an empty slot;
   -- Edit Mode keeps the menu button so the option can be turned back on.
   local stanceOff = pet.StanceHidden()
+  -- A hunter has no stances: the aspect bar (aspectbar.lua) is its toggle and
+  -- buttons. The client's empty stance toggle takes no slot then, or the Edit
+  -- Mode anchor sat on that blank spot, one step off the aspect toggle (user
+  -- screenshot 2026-12-11).
+  local aspects = M.aspectBar and M.aspectBar.Items()
+  if aspects and table.getn(stances) == 0 then stanceOff = true end
   if stanceOff then
     pet.Zero(stanceToggle)
     for i = 1, table.getn(stances) do pet.Zero(stances[i]) end
@@ -859,9 +870,7 @@ function pet.Layout()
   for i = 1, table.getn(stances) do
     table.insert(stanceItems, stances[i])
   end
-  -- A hunter has no stances: the aspect bar (aspectbar.lua) is its toggle and
-  -- buttons, placed like any other stance.
-  local aspects = M.aspectBar and M.aspectBar.Items()
+  -- The aspects are placed like any other stance.
   if aspects then
     for i = 1, table.getn(aspects) do
       table.insert(stanceItems, aspects[i])
@@ -907,10 +916,11 @@ function pet.ToggleIcon()
 end
 
 function pet.StyleToggle(toggle)
+  if M.hudArc then M.hudArc.Lift(toggle) end
   local st = pet.toggleState
   if not st or st.frame ~= toggle then
     st = { frame = toggle, strips = {}, inDisc = {}, disc = round.stripDisc,
-      view = round.ringView, own = {} }
+      view = round.ringView, own = {}, plain = true }   -- no action slot tint
     local n
     for n = 1, round.strips do
       st.strips[n] = toggle:CreateTexture(nil, "BACKGROUND")
@@ -930,7 +940,12 @@ function pet.StyleToggle(toggle)
   if ok then
     local _, region
     for _, region in ipairs(regions) do
-      if not st.own[region] then Call(region, "SetAlpha", 0) end
+      -- Parked off screen too, as the stance toggle's: a tap there showed
+      -- the client's square icon for a frame (emulator 2026-12-10).
+      if not st.own[region] then
+        Call(region, "SetAlpha", 0)
+        round.Park(region, true)
+      end
     end
   end
   -- Child frames too, except any that holds a pet or stance button (the

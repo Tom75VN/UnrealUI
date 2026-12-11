@@ -275,8 +275,10 @@ end
 
 -- While the chat input is open ChatFrame1 covers the screen above the input,
 -- over a dark shade, and the rest of the HUD is made invisible. It scrolls by
--- finger (mobile/chatscroll.lua). The input goes
--- to the bottom of the screen, or stays as high as the client lifts the chat.
+-- finger (mobile/chatscroll.lua). The input goes to the bottom of the screen:
+-- opening it makes the client raise the chat by the input's height
+-- (ChatMobile_LayoutOpen, emulator 2026-12-10, no keyboard involved), which
+-- must not be kept.
 -- chat.last, recorded only with the input closed, is what Shrink puts back.
 -- Two anchors set the size: a width and height computed from UIParent's drew
 -- the chat short of the screen (user screenshot).
@@ -964,6 +966,31 @@ function chat.Kind(frame, box)
   return nil
 end
 
+-- Our own windows (UnrealUIMobile.windowNames) are the exception: alpha takes
+-- their art away and leaves their texts over the chat (emulator 2026-12-10,
+-- settings window). They are hidden, not closed, and shown again after.
+chat.windowsHidden = {}     -- frame -> true while we keep it hidden
+chat.windowHooked = {}
+
+function chat.HideWindow(frame)
+  if not chat.windowHooked[frame] and type(hooksecurefunc) == "function" then
+    chat.windowHooked[frame] = true
+    -- Closed by its own module meanwhile: it must not come back.
+    pcall(hooksecurefunc, frame, "Hide", function()
+      if not chat.hidingWindow then chat.windowsHidden[frame] = nil end
+    end)
+  end
+  chat.hidingWindow = true
+  if Call(frame, "Hide") then chat.windowsHidden[frame] = true end
+  chat.hidingWindow = nil
+end
+
+function chat.ShowWindows()
+  local frame
+  for frame in pairs(chat.windowsHidden) do Call(frame, "Show") end
+  chat.windowsHidden = {}
+end
+
 -- Alpha, not Hide: no frame's scripts run and nothing is closed.
 function chat.HideHud()
   chat.HideSlots()
@@ -976,8 +1003,12 @@ function chat.HideHud()
     local frame = list[n]
     local _, visible = Call(frame, "IsVisible")
     if visible and visible ~= 0 then
-      local kind = chat.Kind(frame, box)
-      if not kind then
+      local _, name = Call(frame, "GetName")
+      local window = name and M.windowNames and M.windowNames[name]
+      local kind = not window and chat.Kind(frame, box)
+      if window then
+        chat.HideWindow(frame)
+      elseif not kind then
         chat.Fade(frame)
       elseif kind == "input" then
         local _, strata = Call(frame, "GetFrameStrata")
@@ -1000,6 +1031,7 @@ function chat.ShowHud()
     Call(chat.raised[n].frame, "SetFrameStrata", chat.raised[n].strata)
   end
   chat.faded, chat.raised = {}, {}
+  chat.ShowWindows()
 end
 
 -- How far the input hangs under ChatFrame1; read once per opening.
@@ -1018,22 +1050,13 @@ end
 function chat.Expand()
   if not chat.FullEnabled() then return false end
   local frame = Global("ChatFrame1")
-  local last = frame and chat.last[frame]
-  local rect = last and chat.Rect(frame)
+  -- chat.last is what Shrink puts back: without it, stay closed.
+  local rect = frame and chat.last[frame] and chat.Rect(frame)
   local _, uiWidth = Call(UIParent, "GetWidth")
   local _, uiHeight = Call(UIParent, "GetHeight")
   uiWidth, uiHeight = tonumber(uiWidth), tonumber(uiHeight)
   if not rect or not uiWidth or not uiHeight then return false end
   local drop = chat.InputDrop(rect)
-  -- Where it rests unscrolled (mobile/chatscroll.lua lowers it).
-  local rest = rect.bottom + (chat.scroll and chat.scroll.shift or 0)
-  local bottom
-  if chat.full and chat.fullBottom and math.abs(rest - chat.fullBottom) < 1 then
-    bottom = chat.fullBottom
-  else
-    -- Higher than where it rested: the client lifted it over the keyboard.
-    bottom = rect.bottom > last.bottom + 1 and rect.bottom or drop
-  end
 
   if not chat.full then
     chat.full = true
@@ -1049,10 +1072,11 @@ function chat.Expand()
     if chat.scroll then chat.scroll.Begin() end
   end
 
-  chat.fullBottom = bottom
+  -- The input sits on the screen's bottom edge, the chat on the input.
+  chat.fullBottom = drop
   chat.AnchorFull()
 
-  chat.ShowButtons(math.max(bottom - drop, 0))
+  chat.ShowButtons(0)
   if chat.scroll then chat.scroll.Layout() end
   chat.HideHud()
   return true
@@ -1176,7 +1200,7 @@ end
 
 -- The chat on the player's own anchor (mobile/chatlayout.lua): its place and
 -- size, with the button row under its left edge. Not while the input is open:
--- the client lifts the chat over the keyboard then.
+-- the client raises the chat then.
 function chat.PlaceUser(frame)
   local anchor = chat.layout and chat.layout.Rect()
   local rect = frame and chat.Rect(frame)

@@ -9,6 +9,9 @@
 -- anywhere else is taken and does nothing, so no spell is cast and the camera
 -- does not turn while choosing.
 --
+-- The page buttons beside the stick work meanwhile: a tap keeps its page, with
+-- or without "Tap to keep spell page" (pagebuttons.lua pages.SetPicking).
+--
 -- Targets: every shown HUD button with its action slot. The fan or bar 1
 -- (ActionButton / BonusActionButton 1-10, slot from hudextra.lua PageSlot on
 -- the held page), page 1's slots 9-10 (hudextra.lua), the extra buttons
@@ -57,7 +60,7 @@ end
 
 -- Centre and width of a shown, opaque, on-screen `frame` in UIParent units,
 -- or nil. In a stance the ActionButtons stay shown at alpha 0 under the
--- bonus buttons (hudarc.lua arc.Lift).
+-- bonus buttons (hudarc.lua arc.LiftBonus).
 function BP.Measure(frame)
   local _, visible = BP.Call(frame, "IsVisible")
   if not visible then return nil end
@@ -123,6 +126,15 @@ function BP.Targets()
   if bar and bar.list then
     for _, button in ipairs(bar.list) do Add(button, button.uuiSlot) end
   end
+  local pages = M.pageButtons
+  if pages then
+    for i = 1, table.getn(pages.names) do
+      local x, y, size = BP.Measure(BP.Global(pages.names[i]))
+      if x then
+        table.insert(list, { x = x, y = y, size = size, page = pages.numbers[i] })
+      end
+    end
+  end
   return list
 end
 
@@ -169,10 +181,20 @@ function BP.Catcher(n)
   c:SetFrameLevel(BP.veil:GetFrameLevel() + 20)
   c:EnableMouse(true)
   BP.Call(c, "RegisterForClicks", "LeftButtonUp")
-  c:SetScript("OnClick", function() BP.Stop(c.action) end)
+  c:SetScript("OnClick", function() BP.Tap(c) end)
   if M.padGlow then c.glow = M.padGlow.New(c) end
   BP.catchers[n] = c
   return c
+end
+
+-- A page button turns the page and the choosing goes on; a slot ends it.
+function BP.Tap(c)
+  if not c.page then
+    BP.Stop(c.action)
+    return
+  end
+  M.pageButtons.Select(c.page)
+  BP.Place()
 end
 
 function BP.HideCatcher(c)
@@ -180,14 +202,14 @@ function BP.HideCatcher(c)
   if c.glow then c.glow:Hide() end
 end
 
--- One catcher and glow over each target; the rest hidden.
+-- One catcher over each target, with a glow on the slots; the rest hidden.
 function BP.Place()
   local list = BP.Targets()
   local count = table.getn(list)
   local n
   for n = 1, count do
     local t, c = list[n], BP.Catcher(n)
-    c.action = t.action
+    c.action, c.page = t.action, t.page
     local key = math.floor(t.x) .. ":" .. math.floor(t.y) .. ":" .. math.floor(t.size)
     if c.key ~= key then
       c.key = key
@@ -197,7 +219,9 @@ function BP.Place()
       c:SetHeight(t.size)
     end
     if not c:IsShown() then c:Show() end
-    if c.glow then c.glow:Attach(c, 0) end
+    if c.glow then
+      if t.page then c.glow:Hide() else c.glow:Attach(c, 0) end
+    end
   end
   for n = count + 1, table.getn(BP.catchers) do
     BP.HideCatcher(BP.catchers[n])
@@ -239,6 +263,7 @@ function BP.Start(spec)
     spec.hide:SetAlpha(0)
   end
   BP.nextRead = nil
+  if M.pageButtons then M.pageButtons.SetPicking(true) end
   BP.veil:Show()
   BP.Place()
   return true
@@ -254,6 +279,7 @@ function BP.Stop(action)
   for n = 1, table.getn(BP.catchers) do BP.HideCatcher(BP.catchers[n]) end
   if spec.hide then pcall(spec.hide.SetAlpha, spec.hide, spec.alpha or 1) end
   if action and spec.onPick then pcall(spec.onPick, action) end
+  if M.pageButtons then M.pageButtons.SetPicking(false) end
   if spec.onStop then pcall(spec.onStop) end
 end
 

@@ -6,7 +6,9 @@
 -- driven by this client's documented HasFullControl state.
 --
 -- Mobile client: the low-health warning only (user request, 2026-12-03). The
--- out-of-control frame, its poll and its settings row stay off there.
+-- out-of-control frame, its poll and its settings row stay off there. The same
+-- red edges also warn of a fight while a fullscreen interface covers the
+-- character (user request, 2026-12-10), under the same setting.
 
 if not UnrealUI then return end -- mobile client: see core/init.lua
 local U = UnrealUI
@@ -21,11 +23,70 @@ local PULSE_HALF = 0.5236
 local lowHealth
 local outOfControl
 
+-- One table for every call: Config runs on each player health event and on
+-- the 0.1s control poll, and a fresh literal there was garbage each time.
+local DEFAULTS = {
+  lowHealth = true,
+  outOfControl = true,
+}
+
 local function Config()
-  return U.ModuleConfig("screenalerts", {
-    lowHealth = true,
-    outOfControl = true,
-  })
+  return U.ModuleConfig("screenalerts", DEFAULTS)
+end
+
+local UpdatePulse
+
+-- Mobile client: fullscreen pages missing from UnrealUIMobile.windowNames.
+local COVER_NAMES = {
+  "UnrealUIMobileMacroWindow",
+  "UnrealUIMobileMacroPicker",
+  "UnrealUIMobileProfessions",
+  "UnrealUIMobileGroupFinder",
+  "UnrealUIGameSettings",
+}
+local underAttack = false
+local mapTickAt
+
+local function Visible(name)
+  local frame = U.G(name)
+  if not frame or not frame.IsVisible then return false end
+  local ok, visible = pcall(frame.IsVisible, frame)
+  return ok and visible and visible ~= 0
+end
+
+-- Whether a fullscreen interface hides the character: the world map, the full
+-- screen chat (not the half one) or one of our windows.
+local function ScreenCovered()
+  if mapTickAt and GetTime() - mapTickAt <= 0.2 then return true end
+  local mobile = UnrealUIMobile
+  if not mobile then return false end
+  local chat = mobile.chat
+  if chat and chat.full and not chat.IsHalf() then return true end
+  local name
+  if mobile.windowNames then
+    for name in pairs(mobile.windowNames) do
+      if Visible(name) then return true end
+    end
+  end
+  local n
+  for n = 1, table.getn(COVER_NAMES) do
+    if Visible(COVER_NAMES[n]) then return true end
+  end
+  return false
+end
+
+-- The pulse runs only while an alert is on screen; with none shown there is
+-- nothing to animate and no reason to keep a 0.03s timer alive.
+local function SyncPulse()
+  local any = (lowHealth and lowHealth.shown) or
+              (outOfControl and outOfControl.shown)
+  if any then
+    if not U.IsUpdateRegistered("screenalerts.pulse") then
+      U.RegisterUpdate("screenalerts.pulse", 0.03, UpdatePulse)
+    end
+  else
+    U.UnregisterUpdate("screenalerts.pulse")
+  end
 end
 
 local function SetAlertShown(alert, shown)
@@ -41,12 +102,23 @@ local function SetAlertShown(alert, shown)
   else
     alert.frame:Hide()
   end
+  SyncPulse()
 end
 
+-- Mobile client: the warning must stay visible when a window covers the
+-- character. The map hides or veils UIParent (mobile/worldmapwindow.lua), so
+-- the frame sits on WorldFrame, in TOOLTIP above the mobile windows.
 local function CreateAlert(name, texturePath, minAlpha, maxAlpha, reducedMaxAlpha)
-  local frame = CreateFrame("Frame", name, UIParent)
-  frame:SetAllPoints(UIParent)
-  frame:SetFrameStrata("FULLSCREEN_DIALOG")
+  local world = U.mobile and WorldFrame
+  local parent = world or UIParent
+  local frame = CreateFrame("Frame", name, parent)
+  frame:SetAllPoints(parent)
+  if world then
+    frame:SetFrameStrata("TOOLTIP")
+    frame:SetFrameLevel(100)
+  else
+    frame:SetFrameStrata("FULLSCREEN_DIALOG")
+  end
   frame:Hide()
 
   local texture = frame:CreateTexture(nil, "BACKGROUND")
@@ -85,9 +157,26 @@ local function RefreshLowHealth(event, unit)
   if Config().lowHealth and not PlayerDeadOrGhost() then
     local maximum = tonumber(UnitHealthMax("player")) or 0
     local current = tonumber(UnitHealth("player")) or maximum
-    shown = maximum > 0 and current / maximum <= LOW_HEALTH_START
+    shown = underAttack or
+            (maximum > 0 and current / maximum <= LOW_HEALTH_START)
   end
   SetAlertShown(lowHealth, shown)
+end
+
+local function RefreshAttack()
+  local attacked = UnitAffectingCombat("player") and ScreenCovered() and true or
+                   false
+  if attacked == underAttack then return end
+  underAttack = attacked
+  RefreshLowHealth()
+end
+
+-- The map is not a window of ours, and its IsVisible misreads on this client:
+-- a child of it ticks only while it is drawn.
+local function WatchMap()
+  if not WorldMapFrame then return end
+  local driver = CreateFrame("Frame", nil, WorldMapFrame)
+  driver:SetScript("OnUpdate", function() mapTickAt = GetTime() end)
 end
 
 local function RefreshOutOfControl()
@@ -125,7 +214,7 @@ local function PulseAlert(alert, now)
   U.SetColor(alert.texture, 1, 1, 1, alpha)
 end
 
-local function UpdatePulse()
+function UpdatePulse()
   local now = GetTime()
   PulseAlert(lowHealth, now)
   PulseAlert(outOfControl, now)
@@ -223,7 +312,10 @@ end
 function SA:OnEnable()
   lowHealth = CreateAlert("UnrealUILowHealthFrame",
                           M.texture.fullscreenLowHealth, 0.15, 1.0, 0.5)
-  if not U.mobile then
+  if U.mobile then
+    WatchMap()
+    U.RegisterUpdate("screenalerts.attack", 0.25, RefreshAttack)
+  else
     outOfControl = CreateAlert("UnrealUIOutOfControlFrame",
                                M.texture.fullscreenOutOfControl, 0.2, 0.75)
     U.RegisterUpdate("screenalerts.control", 0.1, RefreshOutOfControl)
@@ -232,7 +324,6 @@ function SA:OnEnable()
   U.RegisterEvent("UNIT_HEALTH", RefreshLowHealth)
   U.RegisterEvent("UNIT_MAXHEALTH", RefreshLowHealth)
   U.RegisterEvent("PLAYER_ENTERING_WORLD", OnEnteringWorld)
-  U.RegisterUpdate("screenalerts.pulse", 0.03, UpdatePulse)
 
   U.ApplyScreenAlerts()
 end

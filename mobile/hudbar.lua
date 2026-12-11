@@ -3,8 +3,9 @@
 -- Mobile client: Bar layout, a choice under free mode (user request
 -- 2026-12-07). Action bars as on desktop: bars 1-5, each enabled on its own,
 -- with desktop's per-bar settings (modules/actionbar.lua: Enabled, Buttons,
--- PerRow, Size, Spacing) on one Edit Mode anchor per bar. Desktop's slot
--- border / slot background come with the "Desktop bar style"
+-- PerRow, Size, Spacing) on one Edit Mode anchor per bar, plus a mobile-only
+-- Shape: grid or arc / circle (Arc angle, Radius, Rotation; B.Geometry).
+-- Desktop's slot border / slot background come with the "Desktop bar style"
 -- choice (square buttons, below).
 --
 -- Slots. Bar 1 is the HUD's spell slots 1-10 (hudarc.lua: pages and stances
@@ -28,6 +29,10 @@
 -- with the cursor on a button is that tap: a still tap moves the cursor to the
 -- finger (knowledge mobile.touch_drag_no_mouse_events).
 --
+-- Free mode without Bar layout mixes free spell slots and bars: "Add bar" on
+-- the spell slots' panel (hudarc.lua) adds bars 3-5, one at a time; "Remove
+-- bar" on the bar's own panel takes it away (B.AddBar, B.RemoveBar).
+--
 -- Sizes are UIParent units, as the fan's (hudarc.lua bigSize etc.); the
 -- anchors are not scaled, so their own units are UIParent's.
 --
@@ -44,12 +49,20 @@ local B = {
     PerRow  = { min = 1, max = 12, step = 1 },
     Size    = { min = 50, max = 180, step = 1 },
     Spacing = { min = -3, max = 40, step = 1 },
+    -- Arc shape (user request 2026-12-11), degrees and UIParent units.
+    Arc      = { min = 30, max = 360, step = 15 },
+    Radius   = { min = 40, max = 400, step = 5 },
+    Rotation = { min = 0, max = 355, step = 5 },
   },
+  -- shape: shown for that shape only (B.Shape).
   sliders = {
     { key = "Buttons", text = "HUD_BAR_BUTTONS" },
-    { key = "PerRow",  text = "HUD_BAR_PER_ROW" },
+    { key = "PerRow",  text = "HUD_BAR_PER_ROW", shape = "grid" },
     { key = "Size",    text = "HUD_BAR_SIZE" },
-    { key = "Spacing", text = "HUD_BAR_SPACING" },
+    { key = "Spacing", text = "HUD_BAR_SPACING", shape = "grid" },
+    { key = "Arc",      text = "HUD_BAR_ARC",      shape = "arc" },
+    { key = "Radius",   text = "HUD_BAR_RADIUS",   shape = "arc" },
+    { key = "Rotation", text = "HUD_BAR_ROTATION", shape = "arc" },
   },
   -- first: first action slot (bars 2-5). Bottom-right, around target and
   -- jump (hudarc.lua arc.native); each grows up and left until moved.
@@ -61,8 +74,10 @@ local B = {
     { max = 12, first = 37, x = -700, y = 230 },
     { max = 12, first = 25, x = -700, y = 420 },
   },
-  defaults = { Enabled = false, Buttons = 12, PerRow = 6, Size = 80, Spacing = 8 },
+  defaults = { Enabled = false, Buttons = 12, PerRow = 6, Size = 80, Spacing = 8,
+    Arc = 180, Radius = 170, Rotation = 90 },
   anchors = {}, panels = {}, cells = {},
+  geo = {},                 -- [bar] cached button centres (B.Geometry)
   buttons = {},             -- [bar][i], bars 3-5
   list = {},                -- every bar 3-5 button, for chat.lua's fade
 }
@@ -115,28 +130,144 @@ function B.Get(n, key)
   return value
 end
 
-function B.Enabled(n)
-  return B.On() and B.Get(n, "Enabled")
+-- Free mode without Bar layout: bars 3-5 added one by one ("Add bar",
+-- hudarc.lua panel) beside the free spell slots (user request 2026-12-11).
+-- Bars 1-2 are the slots and extra buttons themselves, so never added.
+-- Shares the bar's place and settings with Bar layout; its own flag.
+B.firstAdded = 3
+
+function B.Mixed()
+  local arc = M.hudArc
+  return arc and arc.Free and arc.Free() and not arc.Bar() or false
 end
 
--- count, per row, rows, size, spacing, width, height.
-function B.Grid(n)
-  local count, size, gap = B.Get(n, "Buttons"), B.Get(n, "Size"), B.Get(n, "Spacing")
-  local per = math.min(B.Get(n, "PerRow"), count)
-  local rows = math.ceil(count / per)
-  return count, per, rows, size, gap, per * size + (per - 1) * gap,
-    rows * size + (rows - 1) * gap
+function B.Added(n)
+  local config = B.Config()
+  return n >= B.firstAdded and config and config[B.Key(n, "Added")] == true or false
+end
+
+function B.Enabled(n)
+  if B.On() then return B.Get(n, "Enabled") end
+  return B.Mixed() and B.Added(n)
+end
+
+-- Every bar that can be added is: Add bar has nothing left to give.
+function B.AllAdded()
+  local n
+  for n = B.firstAdded, B.count do
+    if not B.Added(n) then return false end
+  end
+  return true
+end
+
+-- The first bar not added, at the place it last had, selected so its panel
+-- (Choose spell, Buttons, Size) opens at once.
+function B.AddBar()
+  local config = B.Config()
+  if not config or not B.Mixed() or not B.Register() then return false end
+  local n
+  for n = B.firstAdded, B.count do
+    if not B.Added(n) then
+      config[B.Key(n, "Added")] = true
+      B.Changed()
+      local U = UnrealUI
+      if type(U.SelectMover) == "function" then pcall(U.SelectMover, B.Id(n)) end
+      return true
+    end
+  end
+  return false
+end
+
+-- Its spells stay in the slots: added again, it comes back with them.
+function B.RemoveBar(n)
+  local config = B.Config()
+  if not n or not config or not B.Added(n) then return end
+  local U = UnrealUI
+  if type(U.ClearMoverSelection) == "function" then U.ClearMoverSelection() end
+  config[B.Key(n, "Added")] = nil
+  B.Changed()
+end
+
+-- Shape (user request 2026-12-11): "grid" rows as on desktop, or "arc":
+-- buttons on a circle of Radius, spread over Arc degrees (180 half, 360
+-- full circle), its middle facing Rotation (0 right, 90 up, counter-
+-- clockwise). Buttons run clockwise; a full circle starts at Rotation.
+function B.Shape(n)
+  local config = B.Config()
+  return config and config[B.Key(n, "Shape")] == "arc" and "arc" or "grid"
+end
+
+function B.ShapeItems()
+  return {
+    { value = "grid", text = M.L("HUD_BAR_SHAPE_GRID") },
+    { value = "arc", text = M.L("HUD_BAR_SHAPE_ARC") },
+  }
+end
+
+-- Button centres from the anchor's centre and the anchor's size, rebuilt
+-- only when a setting changed (read on every placement tick).
+function B.Geometry(n)
+  local count, size, shape = B.Get(n, "Buttons"), B.Get(n, "Size"), B.Shape(n)
+  local a, b, c
+  if shape == "arc" then
+    a, b, c = B.Get(n, "Arc"), B.Get(n, "Radius"), B.Get(n, "Rotation")
+  else
+    a, b, c = math.min(B.Get(n, "PerRow"), count), B.Get(n, "Spacing"), 0
+  end
+  local g = B.geo[n]
+  if g and g.count == count and g.size == size and g.shape == shape
+    and g.a == a and g.b == b and g.c == c then
+    return g
+  end
+  g = g or { xs = {}, ys = {} }
+  B.geo[n] = g
+  g.count, g.size, g.shape, g.a, g.b, g.c = count, size, shape, a, b, c
+  local xs, ys, i = g.xs, g.ys, nil
+  if shape == "grid" then
+    local per, gap = a, b
+    local rows = math.ceil(count / per)
+    g.w = per * size + (per - 1) * gap
+    g.h = rows * size + (rows - 1) * gap
+    for i = 1, count do
+      local row = math.floor((i - 1) / per)
+      local col = i - 1 - row * per
+      xs[i] = -g.w / 2 + size / 2 + col * (size + gap)
+      ys[i] = g.h / 2 - size / 2 - row * (size + gap)
+    end
+    return g
+  end
+  local span, radius = a, b
+  local start, step = c, 0
+  if span >= 360 then
+    step = 360 / count
+  elseif count > 1 then
+    start, step = c + span / 2, span / (count - 1)
+  end
+  local left, right, bottom, top
+  for i = 1, count do
+    local angle = math.rad(start - (i - 1) * step)
+    local x, y = radius * math.cos(angle), radius * math.sin(angle)
+    xs[i], ys[i] = x, y
+    left = left and math.min(left, x) or x
+    right = right and math.max(right, x) or x
+    bottom = bottom and math.min(bottom, y) or y
+    top = top and math.max(top, y) or y
+  end
+  -- The anchor wraps the buttons; centres move with its middle.
+  local mx, my = (left + right) / 2, (bottom + top) / 2
+  for i = 1, count do
+    xs[i], ys[i] = xs[i] - mx, ys[i] - my
+  end
+  g.w, g.h = right - left + size, top - bottom + size
+  return g
 end
 
 -- Centre of button `pos` of bar `n` from the anchor's centre, and its size;
 -- nil past the count.
 function B.Cell(n, pos)
-  local count, per, _, size, gap, w, h = B.Grid(n)
-  if pos < 1 or pos > count then return nil end
-  local col = math.mod(pos - 1, per)
-  local row = math.floor((pos - 1) / per)
-  return -w / 2 + size / 2 + col * (size + gap),
-    h / 2 - size / 2 - row * (size + gap), size
+  local g = B.Geometry(n)
+  if pos < 1 or pos > g.count then return nil end
+  return g.xs[pos], g.ys[pos], g.size
 end
 
 -- Created and registered once the profile is loaded (hudarc.lua arc.Group).
@@ -181,13 +312,35 @@ function B.Register()
 end
 
 -- The anchor takes the grid's size; Edit Mode's handle covers it.
+function B.ProbeSave(key, value)
+  if type(UnrealUIDiagDB) ~= "table" then return end
+  UnrealUIDiagDB.absProbe = UnrealUIDiagDB.absProbe or {}
+  UnrealUIDiagDB.absProbe[key] = value
+end
 function B.Layout(n)
+  local ok, e = pcall(B.LayoutReal, n)
+  local info = debug.getinfo(math.abs, "S")
+  local g = B.Geometry(n)
+  B.ProbeSave("info" .. n, info.what .. " " .. tostring(info.source) .. ":" .. tostring(info.linedefined)
+    .. " w=" .. tostring(g.w) .. " h=" .. tostring(g.h) .. " shape=" .. tostring(g.shape)
+    .. " global=" .. tostring(math.abs == abs) .. " test=" .. tostring(select(2, pcall(math.abs, -1))))
+  if not ok then
+    local a = B.anchors[n]
+    B.ProbeSave("fail" .. n, tostring(e) .. " | ow=" .. tostring(a:GetWidth()) .. " oh=" .. tostring(a:GetHeight()))
+    error(e, 0)
+  end
+end
+function B.LayoutReal(n)
   local anchor = B.anchors[n]
   if not anchor then return end
-  local _, _, _, _, _, w, h = B.Grid(n)
+  local g = B.Geometry(n)
+  local w, h = g.w, g.h
   local _, ow = B.Call(anchor, "GetWidth")
   local _, oh = B.Call(anchor, "GetHeight")
-  if math.abs((tonumber(ow) or 0) - w) > 0.5 or math.abs((tonumber(oh) or 0) - h) > 0.5 then
+  -- No math.abs: the mobile client once raised "bad argument #1 to 'abs'
+  -- (number expected, got no value)" here (2026-12-11, cause not found).
+  local dw, dh = (tonumber(ow) or 0) - w, (tonumber(oh) or 0) - h
+  if dw > 0.5 or dw < -0.5 or dh > 0.5 or dh < -0.5 then
     anchor:SetWidth(w)
     anchor:SetHeight(h)
   end
@@ -314,6 +467,13 @@ end
 
 -- Settings ---------------------------------------------------------------------------
 
+function B.SetShape(n, value)
+  local config = B.Config()
+  if not config then return end
+  config[B.Key(n, "Shape")] = value == "arc" and "arc" or nil
+  B.Changed()
+end
+
 function B.Set(n, key, value)
   local config = B.Config()
   if not config then return end
@@ -391,6 +551,14 @@ function B.BuildPanel(n, frame, contentTop)
       text = M.L("HUD_CHOOSE_SPELL"), onClick = function() B.ChooseSpell(n) end })
     table.insert(widgets, choose)
   end
+  -- An added bar (free mode): Remove bar beside Choose spell, Clear slot under.
+  local remove
+  if type(U.CreateMoverPanelButton) == "function" and n >= B.firstAdded then
+    remove = U.CreateMoverPanelButton(frame, {
+      text = M.L("HUD_REMOVE_BAR"), beside = true,
+      onClick = function() B.RemoveBar(n) end })
+    table.insert(widgets, remove)
+  end
   -- The selected button filled: Clear slot beside Choose spell.
   local clear = M.hudExtra and M.hudExtra.ClearButton(frame, function() return B.CellAction(n) end)
   if clear then table.insert(widgets, clear) end
@@ -415,6 +583,14 @@ function B.BuildPanel(n, frame, contentTop)
     end
   end
   Heading(M.L("HUD_BAR_SETTINGS"))
+  -- Grid or arc; each shows only its own sliders (B.sliders `shape`).
+  local shape = Put(U.CreateDropdown(frame, {
+    name = "UnrealUIMobileSpellBar" .. n .. "Shape",
+    title = M.L("HUD_BAR_SHAPE"),
+    width = 220, height = 24, rowHeight = 20,
+    value = B.Shape(n), items = B.ShapeItems(),
+    onChange = function(value) B.SetShape(n, value) end,
+  }), 48)
   local sliders, i = {}, nil
   for i = 1, table.getn(B.sliders) do
     local key = B.sliders[i].key
@@ -442,7 +618,10 @@ function B.BuildPanel(n, frame, contentTop)
   Flag("HideBackground", U.L("ABC_SLOT_BORDER"), true)
   Flag("SlotBackground", U.L("ABC_SLOT_BACKGROUND"))
   -- Which bars are on: a heading, then two cards a line (editmode.lua `pair`).
+  -- Bar layout only: an added bar (free mode) has Remove bar instead.
+  local before = table.getn(widgets)
   Heading(M.L("HUD_BARS"))
+  local barsHeading = table.getn(widgets) > before and widgets[table.getn(widgets)] or nil
   local enable = {}
   for i = 1, B.count do
     local bar = i
@@ -458,9 +637,14 @@ function B.BuildPanel(n, frame, contentTop)
       choose.text = string.format(M.L("HUD_BAR_CHOOSE"), B.cells[n])
     end
     if clear then clear.Update() end
+    local mixed = B.Mixed()
+    if remove and remove.SetShown then remove.SetShown(mixed) end
+    -- A heading model has no SetShown; the editor reads `hidden` (editmode.lua).
+    if barsHeading then barsHeading.hidden = mixed end
     free.SetValue(arc.Free())
     layout.SetValue(arc.Bar())
     styled.SetValue(B.Styled())
+    if styled.SetEnabled then styled.SetEnabled(arc.Bar()) end
     pages.SetValue(not arc.PagesOff())
     collapse.SetValue(arc.Collapsible())
     for key in pairs(flags) do
@@ -469,8 +653,18 @@ function B.BuildPanel(n, frame, contentTop)
       if flag.widget.SetEnabled then flag.widget.SetEnabled(B.Styled()) end
     end
     local j, key
-    for j = 1, B.count do enable[j].SetValue(B.Get(j, "Enabled")) end
-    for key in pairs(sliders) do sliders[key].SetValue(B.Get(n, key)) end
+    for j = 1, B.count do
+      enable[j].SetValue(B.Get(j, "Enabled"))
+      if enable[j].SetShown then enable[j].SetShown(not mixed) end
+    end
+    local current = B.Shape(n)
+    if shape.SetValue then shape.SetValue(current) end
+    for j = 1, table.getn(B.sliders) do
+      local spec = B.sliders[j]
+      local slider = sliders[spec.key]
+      slider.SetValue(B.Get(n, spec.key))
+      if slider.SetShown then slider.SetShown(not spec.shape or spec.shape == current) end
+    end
   end
 end
 
@@ -513,14 +707,19 @@ function B.CellAt(n, x, y)
   local _, top = B.Call(anchor, "GetTop")
   eff, left, top = tonumber(eff), tonumber(left), tonumber(top)
   if not tonumber(x) or not eff or eff <= 0 or not left or not top then return nil end
-  local count, per, rows, size, gap, w, h = B.Grid(n)
-  local dx, dy = x / eff - left, top - y / eff
-  if dx < 0 or dy < 0 or dx > w or dy > h then return nil end
-  local col = math.min(math.floor(dx / (size + gap)), per - 1)
-  local row = math.min(math.floor(dy / (size + gap)), rows - 1)
-  local pos = row * per + col + 1
-  if pos > count then return nil end
-  return pos
+  local g = B.Geometry(n)
+  -- From the anchor's centre, y up, as the cells.
+  local dx, dy = x / eff - left - g.w / 2, g.h / 2 - (top - y / eff)
+  -- The nearest button whose square holds the tap (either shape).
+  local best, bestD, i
+  local half = g.size / 2
+  for i = 1, g.count do
+    local ox, oy = math.abs(dx - g.xs[i]), math.abs(dy - g.ys[i])
+    if ox <= half and oy <= half and (not bestD or ox + oy < bestD) then
+      best, bestD = i, ox + oy
+    end
+  end
+  return best
 end
 
 -- From bar `n`'s panel refresh: a new selection of the bar with the cursor
@@ -566,21 +765,29 @@ function B.Watch()
   local U = UnrealUI
   local editor = U and U.MobileEditor
   local id
-  if B.registered and B.On() and editor and editor.Selected and
+  -- Bar layout's bars or free mode's added ones (B.Enabled below).
+  if B.registered and editor and editor.Selected and
      U.IsUnlocked and U.IsUnlocked() then
     id = editor.Selected()
   end
+  -- Out of Edit Mode (every frame of play) there is nothing to match: hide
+  -- the glow once, instead of re-hiding it and rebuilding each bar id.
   local n, shown
-  for n = 1, B.count do
-    if id == B.Id(n) and B.Enabled(n) then
-      local mark = B.Mark(n)
-      if mark and B.glow then
-        B.glow:Attach(mark, 2)
-        shown = true
+  if id then
+    for n = 1, B.count do
+      if id == B.Id(n) and B.Enabled(n) then
+        local mark = B.Mark(n)
+        if mark and B.glow then
+          B.glow:Attach(mark, 2)
+          shown = true
+        end
       end
     end
   end
-  if not shown then
+  if shown then
+    B.glowOn = true
+  elseif B.glowOn ~= false then
+    B.glowOn = false
     if B.glow then B.glow:Hide() end
     if B.mark then B.mark:Hide() end
   end

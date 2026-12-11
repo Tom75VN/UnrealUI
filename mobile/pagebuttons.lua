@@ -31,7 +31,11 @@ pages.names = {
   "ActionBarPageButton2", "ActionBarPageButton3", "ActionBarPageButton4",
   "UnrealUIMobilePageOne", "ActionBarPageButton5", "ActionBarPageButton6",
 }
+pages.numbers = { 2, 3, 4, 1, 5, 6 }   -- the page of each name
 pages.extra = { 5, 6 }
+-- Names and setting keys built once: the driver reads them every frame.
+pages.extraNames = { [5] = "ActionBarPageButton5", [6] = "ActionBarPageButton6" }
+pages.extraKeys = { [5] = "show5", [6] = "show6" }
 pages.period = 0.25
 pages.state = {}
 
@@ -85,6 +89,27 @@ function pages.Select(page)
   ChangeActionBarPage()
 end
 
+-- A tap keeps its page: the setting, or while something is being placed on the
+-- bar (barpicker.lua), where a held page cannot be tapped into.
+function pages.Latched()
+  return pages.picking or pages.TapMode()
+end
+
+-- Without the setting the page from before the placing comes back.
+function pages.SetPicking(on)
+  on = on and true or false
+  if on == (pages.picking or false) then return end
+  pages.picking = on
+  local now = tonumber(CURRENT_ACTIONBAR_PAGE) or 1
+  if on then
+    pages.pickFrom = now
+  elseif not pages.TapMode() and now ~= pages.pickFrom then
+    pages.Select(pages.pickFrom)
+  end
+  -- Page 1 comes or goes: the arc moves at once (pages.Angle).
+  pages.settleUntil = GetTime() + pages.settle
+end
+
 function pages.Config()
   if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
   if type(UnrealUIMobileDB.spellPages) ~= "table" then UnrealUIMobileDB.spellPages = {} end
@@ -104,7 +129,7 @@ end
 function pages.ExtraOn(page)
   return type(UnrealUIMobileDB) == "table"
     and type(UnrealUIMobileDB.spellPages) == "table"
-    and UnrealUIMobileDB.spellPages["show" .. page] == true
+    and UnrealUIMobileDB.spellPages[pages.extraKeys[page] or ("show" .. page)] == true
 end
 
 function pages.SetExtra(page, on)
@@ -117,10 +142,10 @@ function pages.SetExtra(page, on)
 end
 
 -- Whether arc button `n` (pages.names) is in use: the client's 2-4 always,
--- own page 1 in tap mode once made, pages 5-6 while turned on.
+-- own page 1 while taps keep the page, once made, pages 5-6 while turned on.
 function pages.InArc(n)
   if n <= 3 then return true end
-  if n == 4 then return pages.first ~= nil and pages.TapMode() end
+  if n == 4 then return pages.first ~= nil and pages.Latched() end
   return pages.ExtraOn(n) or false   -- names 5 and 6 are pages 5 and 6
 end
 
@@ -224,7 +249,7 @@ end
 
 -- Turns the covers on or off with tap mode.
 function pages.SyncCovers()
-  local tap = pages.TapMode() and not pages.editing and true or false
+  local tap = pages.Latched() and not pages.editing and true or false
   if tap == pages.coversOn then return end
   pages.coversOn = tap
   local name, st
@@ -252,7 +277,7 @@ function pages.EditMouse()
 end
 
 function pages.FirstButton()
-  if pages.first or not pages.TapMode() then return end
+  if pages.first or not pages.Latched() then return end
   local button = CreateFrame("Button", "UnrealUIMobilePageOne", UIParent)
   button:SetWidth(57)
   button:SetHeight(57)
@@ -318,7 +343,7 @@ function pages.Style(name, reassert)
   end
 
   local _, shown
-  if pages.TapMode() or st.own then
+  if pages.Latched() or st.own then
     shown = (tonumber(CURRENT_ACTIONBAR_PAGE) or 1) == st.page
   else
     _, shown = Call(highlight, "IsShown")
@@ -400,6 +425,8 @@ end
 -- default height and size: the chat is only ever raised (chat.lua), so it must
 -- not follow a stick moved or scaled in Edit Mode.
 function pages.Top()
+  -- The arc moved for a placing only: the chat, once raised, would stay there.
+  if pages.picking then return nil end
   local stick = M.moveStick
   if not stick or not stick.Geometry then return nil end
   local _, sy, sw, outer = stick.Geometry()
@@ -444,14 +471,14 @@ driver:SetScript("OnUpdate", function()
   local open = visible and visible ~= 0
     and not (M.gamepadBar and M.gamepadBar.active) and not pages.Off()
   if pages.first then
-    if open and pages.TapMode() then pages.first:Show() else pages.first:Hide() end
+    if open and pages.Latched() then pages.first:Show() else pages.first:Hide() end
   end
   -- The client's pages 5-6 follow their switches (shown inside the hidden
   -- ActionBarHoldFrame they stay invisible with it).
   local e
   for e = 1, table.getn(pages.extra) do
     local page = pages.extra[e]
-    local button = Global("ActionBarPageButton" .. page)
+    local button = Global(pages.extraNames[page] or ("ActionBarPageButton" .. page))
     local want = pages.ExtraOn(page) and not (M.gamepadBar and M.gamepadBar.active)
       and not pages.Off()
     local _, shown = Call(button, "IsShown")

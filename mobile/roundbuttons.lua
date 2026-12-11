@@ -101,7 +101,7 @@ function round.Build(button, name)
     -- Template regions, made with the button: looked up once, not on every
     -- update (round.Refresh runs for each button on every page change).
     icon = Global(name .. "Icon"), hotKey = Global(name .. "HotKey"),
-    rank = Global(name .. "Rank") }
+    rank = Global(name .. "Rank"), macroName = Global(name .. "Name") }
   local n
   for n = 1, round.strips do
     st.strips[n] = button:CreateTexture(nil, "BACKGROUND")
@@ -177,6 +177,34 @@ function round.Layout(button, st)
       mid - top * per, mid - (top - h) * per)
     st.inDisc[n] = true
   end
+end
+
+-- The native square icon must never draw over the round strips. Hide() alone
+-- let it through: when Stealth ends the Stealth-page buttons drew their full
+-- square icon for a frame while IsShown() read false (emulator burst capture
+-- 2026-12-10); likely the same on a player's macro slot (screenshot
+-- 2026-12-09). It is also parked off screen,
+-- as the nameplate text is (mobile/nameplates.lua MuteFont): Show() keeps the
+-- anchor. Not SetAlpha: a texture's alpha darkens, not fades, here
+-- (rendering.texture_setalpha_darkens_not_translucent).
+-- Hides a client region and parks it off screen (also petbar.lua's stance
+-- toggle, which flashed its square icon on every tap, emulator 2026-12-10).
+-- `keepShown`: parked only (the pet toggle's art is faded, never hidden).
+function round.Park(region, keepShown)
+  if not region then return end
+  if not keepShown then Call(region, "Hide") end
+  local ok, point, relative = Call(region, "GetPoint", 1)
+  if ok and point == "TOPRIGHT" and relative == UIParent then return end
+  pcall(function()
+    region:ClearAllPoints()
+    region:SetWidth(1)
+    region:SetHeight(1)
+    region:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", -2000, -2000)
+  end)
+end
+
+function round.MuteIcon(st)
+  round.Park(st.icon)
 end
 
 -- Re-lays a built button after a size or scale change.
@@ -306,8 +334,41 @@ function round.Unsquare(button, name, st)
   st.ring:Show()
 end
 
--- Mirrors ActionButton_UpdateUsable's icon tint from the action API. `slot`
--- when the caller has just read it.
+-- The current target is too far (or too close) for the slot's spell. Measured
+-- on this client: IsActionInRange gives 0 out of range, true in range and nil
+-- with no target (actionbars.range_calls_runtime_unverified); false is read as
+-- 0, as desktop's UpdateUsable does.
+function round.OutOfRange(slot)
+  if type(IsActionInRange) ~= "function" then return false end
+  if type(ActionHasRange) == "function" then
+    local okHas, has = pcall(ActionHasRange, slot)
+    if not okHas or not has then return false end
+  end
+  local ok, range = pcall(IsActionInRange, slot)
+  return ok and (range == 0 or range == false)
+end
+
+-- Out of range: a dimmed icon under a muted red rim, so ready spells stand
+-- out. A strong red tint flattened warm icons into blobs, and a bright rim
+-- read as an active button (user screenshots 2026-12-10).
+function round.RangeRim(st, out)
+  if out then
+    st.ring:SetVertexColor(0.7, 0.32, 0.32)
+  else
+    st.ring:SetVertexColor(1, 1, 1)
+  end
+  local sq = st.square
+  if not sq then return end
+  if out then
+    sq.ring:SetVertexColor(0.7, 0.32, 0.32)
+  else
+    sq.ring:SetVertexColor(0.9, 0.9, 0.9)   -- as round.DrawSquare draws it
+  end
+end
+
+-- Mirrors ActionButton_UpdateUsable's icon tint from the action API, plus the
+-- out of range look. `slot` when the caller has just read it. Range has no
+-- event: round.Watch polls it.
 function round.Usable(button, st, slot)
   slot = slot or round.Slot(button)
   if not slot or type(IsUsableAction) ~= "function" then return end
@@ -316,13 +377,22 @@ function round.Usable(button, st, slot)
   -- An unchanged tint is not set again: ActionButton_Update and
   -- ActionButton_UpdateUsable run for every button on each page change.
   local tint = 3
-  if usable then tint = 1 elseif noMana then tint = 2 end
+  if round.OutOfRange(slot) then
+    tint = 4
+  elseif usable then
+    tint = 1
+  elseif noMana then
+    tint = 2
+  end
   if st.tint == tint then return end
   st.tint = tint
+  round.RangeRim(st, tint == 4)
   if tint == 1 then
     round.Color(st, 1, 1, 1)
   elseif tint == 2 then
     round.Color(st, 0.5, 0.5, 1)
+  elseif tint == 4 then
+    round.Color(st, 0.68, 0.5, 0.5)
   else
     round.Color(st, 0.4, 0.4, 0.4)
   end
@@ -341,13 +411,32 @@ function round.Refresh(button)
     local okTex, value = pcall(GetActionTexture, slot)
     if okTex then path = value end
   end
+  -- A filled slot with no texture from the API (not seen; guards the
+  -- player's macro report) takes the client's own icon picture: the native
+  -- icon is parked off screen (round.MuteIcon), so it would leave an empty
+  -- ring. Empty slots keep a stale picture there, hence HasAction.
+  if (not path or path == "") and slot and type(HasAction) == "function" then
+    local okHas, has = pcall(HasAction, slot)
+    local _, native = Call(st.icon, "GetTexture")
+    if okHas and has and type(native) == "string" and native ~= "" then
+      path = native
+    end
+  end
 
-  Call(st.icon, "Hide")
+  round.MuteIcon(st)
   Call(button, "SetNormalTexture", "")
   -- Slot number (top right) and spell rank (bottom left) are not shown
   -- (user request 2026-11-30).
   Call(st.hotKey, "Hide")
   Call(st.rank, "Hide")
+  -- A pet food's feed macro looks like the item: no name under it.
+  if slot and UnrealUI and UnrealUI.IsFeedMacroSlot(slot) then
+    st.nameHidden = true
+    Call(st.macroName, "Hide")
+  elseif st.nameHidden then
+    st.nameHidden = nil
+    Call(st.macroName, "Show")
+  end
 
   local square = round.SquareSpec(name)
   if square and round.DrawSquare(button, name, st, path, square) then
@@ -606,7 +695,12 @@ function round.Watch()
     if not oldest or (st.healed or 0) < (oldest.healed or 0) then oldest = st end
   end
   if oldest then oldest.stale, oldest.healed = true, now end
-  for st, button in pairs(round.laid) do round.Layout(button, st) end
+  for st, button in pairs(round.laid) do
+    round.Layout(button, st)
+    round.MuteIcon(st)   -- a native re-anchor outside the hooks
+    local _, visible = Call(button, "IsVisible")
+    if visible and not st.plain then round.Usable(button, st) end
+  end
 end
 
 round.watch:SetScript("OnUpdate", round.Watch)

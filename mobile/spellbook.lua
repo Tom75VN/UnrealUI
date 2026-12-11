@@ -2200,7 +2200,13 @@ function SB:Pick(spec)
   if not action and (not slot or slot < 1 or slot > 10) then return false end
   self.pick = { slot = not action and slot or nil, action = action,
     label = spec.label, mover = spec.mover }
-  if slot and not action then self.slot = slot end
+  if slot and not action then
+    self.slot = slot
+    -- The HUD's page (kept by "Tap to keep spell page", pagebuttons.lua):
+    -- the slot picked is on that page, not on the book's last one.
+    local page = tonumber(CURRENT_ACTIONBAR_PAGE)
+    if page and page >= 1 and page <= SB.PAGES then self.actionPage = math.floor(page) end
+  end
   if self.shown then
     self.dirty = true
     pcall(self.Refresh, self)

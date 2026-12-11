@@ -1846,6 +1846,60 @@ local function BuildProfilePage(parent)
                            U.SETTINGS_COLUMN_X, -334, M.color.text, 220)
   AddHint(U.L("PROFILE_RESET_HINT"), reset)
 
+  -- Send to a group member in game (core/profilesend.lua): needs no
+  -- clipboard, so it shows even while the string field below is hidden.
+  -- The player name field is the share field's shape: a scriptless EditBox
+  -- (widgets.editbox_focus_crash); an owned Button over it focuses it and
+  -- the Send button reads it and gives the keyboard back.
+  AddLabel(U.L("PROFILE_SHARE_SECTION"), 0, -389, M.color.accent, 220)
+  local SEND_WIDTH = 96
+  local nameField = U.CreatePanel(parent, { width = 220, height = 24 })
+  nameField:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -406)
+  table.insert(widgets, nameField)
+  local nameOk, nameBox = pcall(CreateFrame, "EditBox",
+                                "UnrealUISettingsProfileSendName", nameField)
+  if not nameOk then nameBox = nil end
+  if nameBox then
+    nameBox:SetWidth(208)
+    nameBox:SetHeight(14)
+    nameBox:SetPoint("CENTER", nameField, "CENTER", 0, -3)
+    local font = getglobal("GameFontHighlightSmall")
+    if font then pcall(nameBox.SetFontObject, nameBox, font) end
+    pcall(nameBox.SetTextColor, nameBox, 1, 1, 1)
+    pcall(nameBox.SetJustifyH, nameBox, "LEFT")
+    pcall(nameBox.SetTextInsets, nameBox, 3, 3, 0, 0)
+    pcall(nameBox.SetAutoFocus, nameBox, false)
+    pcall(nameBox.SetMaxLetters, nameBox, 24)
+    pcall(nameBox.SetText, nameBox, "")
+    local nameCatcher = CreateFrame("Button", nil, nameField)
+    nameCatcher:SetAllPoints(nameField)
+    nameCatcher:SetFrameLevel(nameBox:GetFrameLevel() + 2)
+    nameCatcher:SetScript("OnClick", function()
+      pcall(nameBox.SetFocus, nameBox)
+      pcall(nameBox.HighlightText, nameBox)
+    end)
+    nameField:SetScript("OnHide", function()
+      pcall(nameBox.ClearFocus, nameBox)
+    end)
+  end
+  local sendButton = U.CreateButton(parent, {
+    name = "UnrealUISettingsSendProfile",
+    text = U.L("PROFILE_SEND_BUTTON"),
+    width = SEND_WIDTH,
+    height = 24,
+    onClick = function()
+      if type(U.SendProfileTo) ~= "function" or not nameBox then return end
+      pcall(nameBox.ClearFocus, nameBox)
+      local ok, text = pcall(nameBox.GetText, nameBox)
+      local sent, message = U.SendProfileTo(ok and text or nil)
+      if sent then pcall(nameBox.SetText, nameBox, "") end
+      if message then U.Print(message) end
+    end,
+  })
+  sendButton:SetPoint("TOPLEFT", nameField, "TOPRIGHT", 4, 0)
+  table.insert(widgets, sendButton)
+  AddHint(U.L("PROFILE_SEND_HINT"), nameField)
+
   if U.PROFILE_SHARE_SHOWN then -- hidden until a client clipboard route (core/profileshare.lua)
     -- Share (core/profileshare.lua). The field is a scriptless EditBox, the
     -- shape probe widgets.editbox_minimal_search.v1 measured safe; a scripted
@@ -1856,12 +1910,11 @@ local function BuildProfilePage(parent)
     -- HighlightText() (documented on the live wiki as select-all; not yet
     -- runtime-verified) and the player presses Ctrl+C.
     local COPY_WIDTH = 96
-    AddLabel(U.L("PROFILE_SHARE_SECTION"), 0, -389, M.color.accent, 220)
     local shareField = U.CreatePanel(parent, {
       width = pageWidth - COPY_WIDTH - 4,
       height = 24,
     })
-    shareField:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -406)
+    shareField:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -470)
     table.insert(widgets, shareField)
     local shareOk, shareBox = pcall(CreateFrame, "EditBox",
                                     "UnrealUISettingsProfileShare", shareField)
@@ -1938,7 +1991,7 @@ local function BuildProfilePage(parent)
         U.Print(U.L("PROFILE_SHARE_SELECTED"))
       end,
     })
-    exportButton:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -438)
+    exportButton:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -502)
     table.insert(widgets, exportButton)
 
     local importButton = U.CreateButton(parent, {
@@ -1960,7 +2013,7 @@ local function BuildProfilePage(parent)
         ReloadNotice(U.L("PROFILE_SHARE_IMPORTED", result))
       end,
     })
-    importButton:SetPoint("TOPLEFT", parent, "TOPLEFT", U.SETTINGS_COLUMN_X, -438)
+    importButton:SetPoint("TOPLEFT", parent, "TOPLEFT", U.SETTINGS_COLUMN_X, -502)
     table.insert(widgets, importButton)
     AddHint(U.L("PROFILE_SHARE_HINT"), exportButton)
   end

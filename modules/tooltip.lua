@@ -67,6 +67,10 @@ local function Api(name)
   return apiCache[name] or nil
 end
 
+-- Both comparison frames by index; the per-frame and 0.1s passes read them
+-- by name, so the strings are built once.
+local SHOPPING_NAMES = { "ShoppingTooltip1", "ShoppingTooltip2" }
+
 local function Call(name, ...)
   local fn = Api(name)
   if not fn then return nil end
@@ -232,10 +236,24 @@ local function ClearNativeEdge(frame)
   pcall(frame.SetBackdropBorderColor, frame, 0, 0, 0, 0)
 end
 
+-- "<name>Texture1..3", built once per frame name: the per-frame placement
+-- pass would otherwise concatenate the same strings on every render.
+local nativeTextureNames = {}
+
+local function NativeTextureNames(name)
+  local list = nativeTextureNames[name]
+  if not list then
+    list = { name .. "Texture1", name .. "Texture2", name .. "Texture3" }
+    nativeTextureNames[name] = list
+  end
+  return list
+end
+
 local function ClearNativeTextures(name)
+  local list = NativeTextureNames(name)
   local i
   for i = 1, 3 do
-    U.HideRegion(U.G(name .. "Texture" .. i))
+    U.HideRegion(U.G(list[i]))
   end
 end
 
@@ -252,6 +270,31 @@ local function ClearAllEdges(frame, name)
   ClearNativeEdge(frame)
   ClearAddonEdges(frame)
   if name then ClearNativeTextures(name) end
+end
+
+-- Per-frame variant of ClearAllEdges for a shown tooltip. A region still
+-- hidden needs no writes, so the common case is one IsShown read instead of
+-- U.HideRegion's three setters; anything the client re-showed is cleared
+-- exactly as before.
+local function HideRegionIfShown(region)
+  if not region or not region.IsShown then return end
+  local ok, shown = pcall(region.IsShown, region)
+  if ok and not shown then return end
+  U.HideRegion(region)
+end
+
+local function ClearShownEdges(frame, name)
+  if not frame then return end
+  ClearNativeEdge(frame)
+  local edges = frame.uuiEdges
+  local i
+  if edges then
+    for i = 1, table.getn(edges) do HideRegionIfShown(edges[i]) end
+  end
+  if name then
+    local list = NativeTextureNames(name)
+    for i = 1, 3 do HideRegionIfShown(U.G(list[i])) end
+  end
 end
 
 -- The client writes its own default fill back onto a tooltip's backdrop --
@@ -1109,7 +1152,7 @@ end
 local function RefreshCompareTooltip(index, force)
   if U.PerfDisabled and U.PerfDisabled("tooltip") then return end
 
-  local name = "ShoppingTooltip" .. index
+  local name = SHOPPING_NAMES[index] or ("ShoppingTooltip" .. index)
   local tooltip = U.G(name)
   if not tooltip or not tooltip.IsShown then return end
 
@@ -1258,7 +1301,7 @@ local function PositionCompareTooltips()
   local shown, count = {}, 0
   local i
   for i = 1, 2 do
-    local frame = U.G("ShoppingTooltip" .. i)
+    local frame = U.G(SHOPPING_NAMES[i])
     if not CompareVisible(frame) then
       comparePlacement[i] = nil
     else
@@ -1526,7 +1569,7 @@ end
 local function ApplyCompareSummary(index)
   if U.PerfDisabled and U.PerfDisabled("tooltip") then return end
 
-  local name = "ShoppingTooltip" .. index
+  local name = SHOPPING_NAMES[index] or ("ShoppingTooltip" .. index)
   local tooltip = U.G(name)
   if not tooltip or not tooltip.IsShown then return end
 
@@ -2354,21 +2397,27 @@ end
 function placement.Tick()
   if U.PerfDisabled and U.PerfDisabled("tooltip") then return end
   local tooltip = U.G("GameTooltip")
+  local visible = CompareVisible(tooltip)
 
   -- Native population can restore its bevel/divider after the show and resize
   -- hooks have run. Suppress every native and legacy addon edge on the
   -- per-frame placement pass so no intermediate item or world-tooltip layout
-  -- can render the unwanted line.
-  ClearAllEdges(tooltip, "GameTooltip")
-  ClearAllEdges(U.G("GameTooltipStatusBar"))
-  well.Sync(tooltip)
+  -- can render the unwanted line. A hidden tooltip draws nothing, and its
+  -- show and resize hooks restyle it in the frame it appears, so the pass
+  -- covers only the shown ones.
+  if visible then
+    ClearShownEdges(tooltip, "GameTooltip")
+    ClearShownEdges(U.G("GameTooltipStatusBar"))
+    well.Sync(tooltip)
+  end
   local edgeIndex
   for edgeIndex = 1, 2 do
-    local name = "ShoppingTooltip" .. edgeIndex
-    ClearAllEdges(U.G(name), name)
+    local name = SHOPPING_NAMES[edgeIndex]
+    local shopping = U.G(name)
+    if CompareVisible(shopping) then ClearShownEdges(shopping, name) end
   end
 
-  if CompareVisible(tooltip) then
+  if visible then
     placement.Apply(tooltip)
     placement.NoteOverflow(tooltip)
     placement.AccelerateCursorFade(tooltip)
@@ -2553,9 +2602,12 @@ local function ShowRestyle()
   RefreshTooltip(true)
 end
 
+-- Once per session: a second call would stack another copy of each hook.
 local function InstallTriggers()
   local tooltip = U.G("GameTooltip")
   if not tooltip then return false end
+  if TT.triggersHooked then return TT.triggersInstalled end
+  TT.triggersHooked = true
 
   local installed = false
 
@@ -2588,13 +2640,28 @@ local function InstallTriggers()
     ReassertFill(tooltip)
   end)
 
+  TT.triggersInstalled = installed
   return installed
 end
 
 local function InstallCompareTrigger(index)
-  local name = "ShoppingTooltip" .. index
+  local name = SHOPPING_NAMES[index] or ("ShoppingTooltip" .. index)
   local tooltip = U.G(name)
   if not tooltip then return false end
+  -- Once per session per frame, as InstallTriggers.
+  TT.compareHooked = TT.compareHooked or {}
+  if TT.compareHooked[index] ~= nil then return TT.compareHooked[index] end
+
+  -- Built once: RestyleCompare runs on every show and resize.
+  local deferId = "tooltip.compare-restyle." .. index
+  local function LateRestyle()
+    RefreshCompareTooltip(index, true)
+    ApplyCompareSummary(index)
+    -- Last, because the summary rows are what give the frame its final
+    -- width: placing it before them would measure a box the player never
+    -- sees and could leave the wider one overlapping the item after all.
+    PositionCompareTooltips()
+  end
 
   local function RestyleCompare()
     RefreshCompareTooltip(index, true)
@@ -2602,14 +2669,7 @@ local function InstallCompareTrigger(index)
     -- A native item setter may keep mutating its tooltip after OnShow returns.
     -- Reapply once on the shared driver's next tick so that late native work
     -- cannot become the final visible state.
-    U.DeferOnce("tooltip.compare-restyle." .. index, function()
-      RefreshCompareTooltip(index, true)
-      ApplyCompareSummary(index)
-      -- Last, because the summary rows are what give the frame its final
-      -- width: placing it before them would measure a box the player never
-      -- sees and could leave the wider one overlapping the item after all.
-      PositionCompareTooltips()
-    end)
+    U.DeferOnce(deferId, LateRestyle)
   end
 
   local installed = false
@@ -2629,6 +2689,7 @@ local function InstallCompareTrigger(index)
     installed = true
   end
   U.PostHookScript(tooltip, "OnHide", function() ReassertFill(tooltip) end)
+  TT.compareHooked[index] = installed
   return installed
 end
 

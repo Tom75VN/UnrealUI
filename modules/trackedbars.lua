@@ -624,9 +624,18 @@ function tb.Layout(force)
   if not tb.anchor then return end
 
   local list = tb.DisplayList()
-  local parts, i = {}, nil
-  for i = 1, table.getn(list) do
-    table.insert(parts, (list[i].key or "?") .. (list[i].active and "+" or "-"))
+  -- One scratch list for the key, reused by every 0.2s pass.
+  local parts, i = tb.keyParts, nil
+  if not parts then
+    parts = {}
+    tb.keyParts = parts
+  end
+  local count = table.getn(list)
+  for i = 1, count do
+    parts[i] = (list[i].key or "?") .. (list[i].active and "+" or "-")
+  end
+  for i = table.getn(parts), count + 1, -1 do
+    table.remove(parts, i)
   end
   local key = table.concat(parts, "\n")
 
@@ -882,8 +891,13 @@ function TB:OnEnable()
     label = U.L("MOVER_LABEL_TRACKED_BARS"),
     default = { point = "BOTTOM", relativePoint = "BOTTOM", x = 420, y = 430 },
     scalable = true,
+    -- core/mover.lua re-asserts a hidden row on every frame. The gate is
+    -- this module's own flag, which ShouldShow and the 0.2s refresh already
+    -- honour, so only a change needs the relayout.
     setEditShown = function(shown)
-      tb.contentHidden = shown == false
+      local hidden = shown == false
+      if hidden == tb.contentHidden then return end
+      tb.contentHidden = hidden
       tb.Layout(false)
     end,
   })

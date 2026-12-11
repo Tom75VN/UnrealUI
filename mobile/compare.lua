@@ -8,6 +8,8 @@
 --
 -- One panel for every host: it follows the host passed to Show and hides itself
 -- when that host does. Two rings or trinkets share it, one above the other.
+-- Every line of the worn item is listed; what is taller than the screen scrolls
+-- by finger, with the stat changes moved above the item's text.
 
 if not UnrealUIMobile then return end
 
@@ -17,7 +19,7 @@ if not bw or not bw.detail or not M.compare then return end
 
 local dt = bw.detail
 local compare = M.compare
-local cp = { rows = {}, rights = {} }
+local cp = {}
 compare.panel = cp
 
 cp.scanner = "UnrealUIMobileCompareTip"
@@ -46,12 +48,59 @@ function cp.Build()
   frame:SetWidth(cp.width * bw.k)
   frame:SetHeight(120 * bw.k)
   frame:EnableMouse(true)
-  frame:SetScript("OnMouseUp", function() cp.Hide() end)
-  frame:SetScript("OnUpdate", cp.Follow)
+  frame:SetScript("OnMouseDown", function() cp.pressX, cp.pressY = M.scroll.Cursor() end)
+  frame:SetScript("OnMouseUp", cp.Tap)
+  frame:SetScript("OnUpdate", cp.OnUpdate)
   bw.Frame(frame, bw.smallUnit)
   cp.probe = bw.Text(frame, cp.size, bw.light)
   cp.probe:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
   cp.probe:SetAlpha(0)
+  cp.text = dt.NewText(frame, cp.size, cp.pitch)
+end
+
+-- A tap closes the panel; a drag that scrolled its text does not.
+function cp.Tap()
+  local list = cp.text.list
+  if list.max > 0 then
+    local _, y = M.scroll.Cursor()
+    if list.scroller:TapBlocked() or (y and cp.pressY and math.abs(y - cp.pressY) > 12) then
+      return
+    end
+  end
+  cp.Hide()
+end
+
+cp.popups = { "StaticPopup1", "StaticPopup2", "StaticPopup3", "StaticPopup4" }
+
+function cp.Asking()
+  local i
+  for i = 1, 4 do
+    local popup = M.G(cp.popups[i])
+    if popup and popup:IsShown() then return true end
+  end
+  return false
+end
+
+-- The panel's strata is above the client's dialogs, so while one is up (the
+-- bind-on-equip question) it is unseen and takes no tap (user report
+-- 2026-12-11).
+function cp.Yield()
+  local asking = cp.Asking()
+  if asking then
+    cp.frame:SetAlpha(0)
+  elseif cp.yielded and cp.place then
+    cp.frame:SetAlpha(1)
+  end
+  if asking ~= cp.yielded then
+    cp.yielded = asking
+    cp.frame:EnableMouse(not asking)
+  end
+end
+
+function cp.OnUpdate()
+  if cp.text.list.max > 0 then cp.text.list:Step() end
+  cp.Follow()
+  if cp.host then cp.Yield() end
 end
 
 function cp.Hide()
@@ -106,17 +155,6 @@ function cp.Wrap(text, room)
   return dt.Wrap(text, room, cp.size, cp.Measure)
 end
 
-function cp.Label(pool, index)
-  local label = pool[index]
-  if not label then
-    label = bw.Text(cp.frame, cp.size, bw.light)
-    pool[index] = label
-  end
-  label:ClearAllPoints()
-  label:Show()
-  return label
-end
-
 -- One wrapped row per entry of `out`: { text, color, right, rightColor }.
 function cp.Add(out, text, color, right, rightColor)
   local room = (cp.width - cp.pad * 2) * bw.k
@@ -129,11 +167,10 @@ function cp.Add(out, text, color, right, rightColor)
   end
 end
 
--- One worn item: its heading, its tooltip and the change of replacing it, in
--- `room` rows. The item's own lines give way before the changes do.
-function cp.Section(out, item, hovered, room)
+-- One worn item: its heading, its tooltip and the changes of replacing it.
+function cp.Section(item, hovered)
   local lines = M.ScanWithTooltip(cp.tip, cp.ReadTip, item.slot)
-  if type(lines) ~= "table" or table.getn(lines) == 0 then return end
+  if type(lines) ~= "table" or table.getn(lines) == 0 then return nil end
 
   local own = {}
   local color = M.merchant and M.merchant.LinkColor(item.link) or lines[1].color
@@ -148,7 +185,6 @@ function cp.Section(out, item, hovered, room)
   local tail = {}
   local changes = compare.Changes(hovered, cp.Texts(lines))
   if table.getn(changes) > 0 then
-    table.insert(tail, { text = " ", color = bw.light })
     cp.Add(tail, M.L("COMPARE_SUMMARY"), bw.gold)
     for i = 1, table.getn(changes) do
       cp.Add(tail, changes[i].text, changes[i].gain and cp.gain or cp.loss)
@@ -157,36 +193,57 @@ function cp.Section(out, item, hovered, room)
 
   local heading = M.G("CURRENTLY_EQUIPPED")
   if type(heading) ~= "string" or heading == "" then heading = M.L("COMPARE_EQUIPPED") end
-  if table.getn(out) > 0 then table.insert(out, { text = " ", color = bw.light }) end
-  table.insert(out, { text = heading, color = bw.dim })
-  local keep = math.max(1, room - 1 - table.getn(tail))
-  for i = 1, math.min(keep, table.getn(own)) do table.insert(out, own[i]) end
-  for i = 1, table.getn(tail) do table.insert(out, tail[i]) end
+  return { heading = { text = heading, color = bw.dim }, own = own, tail = tail }
+end
+
+local function Append(out, rows)
+  local i
+  for i = 1, table.getn(rows) do table.insert(out, rows[i]) end
+end
+
+-- All sections as one list of rows. The changes follow their item; when that
+-- would leave them below the `most` rows in view, they come first.
+function cp.Rows(sections, most)
+  local total = 0
+  local i
+  for i = 1, table.getn(sections) do
+    local s = sections[i]
+    local tail = table.getn(s.tail)
+    total = total + 1 + table.getn(s.own) + (tail > 0 and tail + 1 or 0)
+            + (i > 1 and 1 or 0)
+  end
+  local out = {}
+  local blank = { text = " ", color = bw.light }
+  for i = 1, table.getn(sections) do
+    local s = sections[i]
+    local changed = table.getn(s.tail) > 0
+    if i > 1 then table.insert(out, blank) end
+    table.insert(out, s.heading)
+    if changed and total > most then
+      Append(out, s.tail)
+      table.insert(out, blank)
+      Append(out, s.own)
+    else
+      Append(out, s.own)
+      if changed then
+        table.insert(out, blank)
+        Append(out, s.tail)
+      end
+    end
+  end
+  return out
+end
+
+-- The rows the screen's height holds.
+function cp.Most()
+  return math.floor((bw.height - cp.pad * 2) / cp.pitch)
 end
 
 function cp.Draw(out)
-  local frame, k = cp.frame, bw.k
-  local rights = 0
-  local i
-  for i = 1, table.getn(out) do
-    local row = out[i]
-    local y = -(cp.pad + (i - 1) * cp.pitch) * k
-    local label = cp.Label(cp.rows, i)
-    label:SetPoint("TOPLEFT", frame, "TOPLEFT", cp.pad * k, y)
-    label:SetText(row.text)
-    bw.Color(label, row.color)
-    if row.right then
-      rights = rights + 1
-      local right = cp.Label(cp.rights, rights)
-      right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -cp.pad * k, y)
-      right:SetText(row.right)
-      bw.Color(right, row.rightColor or row.color)
-    end
-  end
-  dt.HideFrom(cp.rows, table.getn(out) + 1)
-  dt.HideFrom(cp.rights, rights + 1)
-  cp.height = (cp.pad * 2 + table.getn(out) * cp.pitch) * k
-  frame:SetHeight(cp.height)
+  local k = bw.k
+  local view = dt.SetRows(cp.text, out, cp.pad, cp.pad, cp.width - cp.pad * 2, cp.Most())
+  cp.height = cp.pad * 2 * k + view * k
+  cp.frame:SetHeight(cp.height)
 end
 
 -- ---------------------------------------------------------------------------
@@ -241,23 +298,24 @@ function cp.Show(host, link, lines, preferRight)
   if not cp.tip then return end
 
   local hovered = cp.Texts(lines or {})
-  local count = table.getn(worn)
-  local room = math.floor((bw.height - cp.pad * 2) / cp.pitch)
-  -- Two sections also have a blank row between them.
-  room = math.floor((room - (count - 1)) / count)
-  local out = {}
+  local sections = {}
   local i
-  for i = 1, count do cp.Section(out, worn[i], hovered, room) end
-  if table.getn(out) == 0 then
+  for i = 1, table.getn(worn) do
+    local section = cp.Section(worn[i], hovered)
+    if section then table.insert(sections, section) end
+  end
+  if table.getn(sections) == 0 then
     cp.Hide()
     return
   end
+  local out = cp.Rows(sections, cp.Most())
 
   cp.host, cp.preferRight = host, preferRight and true or false
   cp.place = nil
   -- Unseen until Follow has put it beside the host.
   cp.frame:SetAlpha(0)
   cp.frame:Show()
+  cp.text.list:Reset()
   cp.Draw(out)
   -- Anchored somewhere until Follow can measure the host.
   cp.frame:ClearAllPoints()

@@ -311,7 +311,9 @@ end
 -- A header icon button on the dark-grey slot face, flat backdrop removed.
 function U.ModernWowBagHeaderIcon(control, size)
   if not control then return end
-  U.ModernWowBagSlot(control, size)
+  if type(U.StyleModernWowContainerSlot) == "function" then
+    U.StyleModernWowContainerSlot(control, size, true)
+  end
   U.SetBackdropShown(control, false)
 end
 
@@ -421,6 +423,10 @@ function design.SearchShade(button, dimmed, matched, token, grow)
   local rim = slot and slot.frame
   local glow, boost = button.uuiGearQualityGlow, button.uuiGearRareBoost
   if rim then pcall(rim.SetAlpha, rim, borderAlpha) end
+  local quality = slot and slot.quality
+  if quality then pcall(quality.SetAlpha, quality, borderAlpha) end
+  -- WoW Forever's slot frame sits on the button's edge, not outside it.
+  if slot and slot.forever then grow = 0 end
   if glow then pcall(glow.SetAlpha, glow, borderAlpha) end
   if boost then pcall(boost.SetAlpha, boost, borderAlpha) end
 
@@ -451,6 +457,13 @@ function design.SearchShade(button, dimmed, matched, token, grow)
   pcall(shade.Show, shade)
 end
 
+-- The same shade for a window with no search field (`classic-wow`). A slot
+-- never dimmed is left alone, its border alpha with it.
+function U.DimBagSlot(button, dimmed)
+  if not button or not (dimmed or button.uuiSearchDimmed) then return end
+  design.SearchShade(button, dimmed, false, M.slot.search, 0)
+end
+
 -- spec = {
 --   window   the bag-family window (its close cell is the default lane end)
 --   name     global name of the field
@@ -458,6 +471,7 @@ end
 --   after    frame whose right edge starts the lane (on the icon row)
 --   before   frame whose left edge ends it; nil = the close cell
 --   each(fn) calls fn(button, link) for every slot button the window draws
+--   blocks(link) optional: true dims the slot whatever the query
 -- }
 -- Returns a controller -- Start / Stop on show and hide, Paint(button, link)
 -- and PaintSlot(button, bag, slot) after a slot is redrawn -- or nil when the
@@ -478,7 +492,8 @@ function design.LaneSearch(spec, lane)
 
   function ctl.Paint(button, link)
     if not button then return end
-    local match = design.SearchMatches(link, ctl.query)
+    local match = design.SearchMatches(link, ctl.query) and
+                  not (spec.blocks and spec.blocks(link))
     design.SearchShade(button, not match,
                        lane.marked and match and ctl.query ~= "", lane.shade,
                        lane.markGrow)

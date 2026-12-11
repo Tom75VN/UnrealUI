@@ -4,6 +4,125 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-11
+
+### Added
+
+- Bags: green or red arrow on gear shows whether it beats what you wear.
+- Settings: send your interface profile to a party or raid member by name, once every 5 minutes; they just accept to get it.
+- Pet: one-tap "Feed pet" button appears when your pet is unhappy; move or hide it in Edit mode.
+- Bags: while using Feed Pet, only food your pet eats stays lit.
+- Bags: empty slots of quivers, ammo pouches and profession bags show a faded grey picture of the bag.
+- Target frame and nameplate: "Only my debuffs" options (off) to track your own DoTs.
+- Edit mode: set raid frame width and height from the Raid or Party anchor.
+- Nameplates: "Show target distance" option (off), on the plate and on the target frame past its range, placed where you like.
+- Radial menu: make your own rings of items, spells and menus, up to three pages each.
+- Radial menu: "Ring options" to rename a ring, limit who and when, or give it a screen icon.
+- Radial menu: put your macros on any segment from the new "Macros" tab.
+- Radial menu: "Quest Items" shows cooldowns, and "Customize" there hides items you don't want.
+- Radial menu: "Quest Items HUD icon" option (off), a button when you have a quest item to use.
+- Radial menu: /uui radial quest opens your quest items directly.
+- Radial menu: "Light the last segment used" option (off) to repeat it quickly.
+- Radial menu: "Show segment names" and "Show tooltips" options (on) for a cleaner wheel.
+- Radial menu: the lit segment grows, and the wheel fades out as it closes.
+- Radial menu: /uui radial 1 opens your first ring directly.
+
+#### Desktop
+
+- Radial menu: choose its key in the radial menu settings.
+
+#### Mobile
+
+- Bags: "Feed pet" button on food your pet eats.
+- Chat: tabs like on PC while typing, each showing only the messages you pick; tap the open tab to choose.
+- Edit mode: "Add bar" in free mode mixes spell bars with your free buttons.
+- Edit mode: spell bars can be an arc or full circle, with radius and rotation.
+- Combat: red screen edges warn you when attacked behind a full screen window or map.
+- Action buttons: dim with a red rim when your target is out of the spell's range.
+- Settings: copy your interface profile as text to share it, or paste one to import.
+- Settings: rename or delete a profile straight from the profile list.
+- Settings: "Show low-health screen edges" option (on) turns the red warning off.
+- Gamepad: controller action bar, button hints and navigation through menus.
+- World map: shows your coordinates and those of the spot you touch.
+- HUD: "Camera stick on HUD" option (off) adds a right camera stick that fades while you stand still.
+- Radial menu: "3 taps to open" option (off) opens it without a HUD button.
+- Radial menu: hold the Quick Menu button to open it.
+
+### Changed
+
+- Performance: smoother frame rate, and less memory used over long sessions.
+- Bags: item slots and quality borders now look like WoW Forever's (Modern WoW and mobile).
+
+#### Desktop
+
+- Radial menu: the "Choose a segment" window has the Modern WoW look.
+
+#### Mobile
+
+- Breath bar: new look with time left; move or resize it in Edit mode.
+- Logout, quit and resurrect popups now match the other mobile windows.
+- Buffs and debuffs: icons beside the minimap sit closer together.
+- Item details: bonus stats like "+1 Spirit" are now green.
+- Transmogrify: redesigned to match the other windows.
+- Edit mode: turn "Full screen chat" on or off from the chat's panel.
+- Bags: gray items always show their coin icon, not only at a merchant.
+- Radial menu: swipe anywhere on the screen to change page, not only on its title.
+- Quick Menu: the panel's bottom border now reaches the edge.
+- Pet frame: bigger happiness icon.
+- Edit mode: the hunter's "Stance bar" anchor is now named "Aspect bar".
+
+### Fixed
+
+- Radial menu: "Sit / Stand" only sat you down; it now stands you up too.
+- Radial menu: long names like "Hearthstone" broke in the middle of the word.
+- Radial menu: the middle did not show your last segment's cooldown.
+- Radial menu: names were hard to read at small wheel sizes.
+- Radial menu: the "Spells" choices also listed food, drink and other items from your bars.
+- Party frames: stayed on screen in a raid when UnrealUI's raid frames were off.
+- Unit frames: a black box appeared at the top of the screen while in a party.
+- Unit frames: with the level color on the portrait ring, the target's name and level were black.
+- Item comparison: stat differences were missing on Chinese and Russian games.
+
+#### Desktop
+
+- Radial menu: clicking a page dot did nothing.
+- Radial menu: the HUD button showed a question mark instead of its icon.
+- Merchant: after a buyback, the last sold item slot could show or buy back the wrong item.
+
+#### Mobile
+
+- Add to action bar: you could not switch spell pages while choosing the slot.
+- HUD: a Lua error could appear and stop the extra spell buttons from updating.
+- Bags: raw pet food now goes on the action bar, as a macro that feeds your pet.
+- Bags: no "Use" button on items that cannot be used.
+- Bags: "Add to action bar" no longer shows on items that cannot go there.
+- Item details: stats and bonuses were cut off; long ones now scroll with your finger.
+- Item comparison: the equipped item covered confirmation popups, like the one before binding.
+- Bags: gray items showed no coin icon while talking to a merchant.
+- Merchant: buying an item back could remove a second item from the Buyback list.
+- Low health: the red flash stayed hidden behind the world map and other windows.
+- Nameplates: debuffs on your target showed no radial timer.
+- Auto-run: after a camera swipe started on a spell button, swipes stopped steering your character.
+- Character window: the Transmog button was missing.
+- HUD: a round button overlapping a spell bar showed only its ring (radial icon, Quick Menu buttons, jump, target and others); it now draws fully on top.
+- Minimap: tapping it during auto-run did not open the world map.
+- Spellbook: choosing a spell for a HUD button in Edit Mode opened on page 1, not your kept page.
+- Action bar: round spell icons flashed square when leaving Stealth or a stance.
+- Stance and pet buttons: their round icons flashed square for a moment when tapped.
+- Chat: in full or half screen, the input sat mid-screen above a black box.
+- Chat: text from an open window, like Settings, showed through the full screen chat.
+- Edit mode: the "Aspect bar" anchor sat beside the aspect button instead of on it.
+
+### Removed
+
+#### Desktop
+
+- Radial menu: the "Hold, release to use" option; click the HUD button, then a segment.
+
+#### Mobile
+
+- Radial menu: "Hold, release to use" on the HUD icon, which never worked by touch; it stays for Start on a controller.
+
 ## [0.15.2] - 2026-12-09
 
 ### Added

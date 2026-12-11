@@ -1046,6 +1046,19 @@ end
 -- ---------------------------------------------------------------------------
 local search = {}
 
+-- pairs, not table.getn: the category view builds no button for an empty
+-- slot, so a bag's slot table has holes and a counted walk stops at the
+-- first one, leaving every later item unshaded.
+function search.Each(paint)
+  local bag, bagSlots
+  for bag, bagSlots in pairs(slots) do
+    local slot, button
+    for slot, button in pairs(bagSlots) do
+      paint(button, U.ContainerSlotLink(bag, slot))
+    end
+  end
+end
+
 function search.Build(window)
   if search.ctl or not window or not window.settings then return end
   local spec = {
@@ -1053,26 +1066,23 @@ function search.Build(window)
     name = "UnrealUIBagSearch",
     id = "bags.search",
     after = window.settings,
-    -- pairs, not table.getn: the category view builds no button for an empty
-    -- slot, so a bag's slot table has holes and a counted walk stops at the
-    -- first one, leaving every later item unshaded.
-    each = function(paint)
-      local bag, bagSlots
-      for bag, bagSlots in pairs(slots) do
-        local slot, button
-        for slot, button in pairs(bagSlots) do
-          paint(button, U.ContainerSlotLink(bag, slot))
-        end
-      end
-    end,
+    each = search.Each,
+    blocks = U.PetFoodDims,
   }
   search.ctl = U.ModernWowBagSearch(spec) or U.FlatBagSearch(spec)
   search.field = search.ctl and search.ctl.field
 end
 
 function search.Paint(button, link)
-  if search.ctl then search.ctl.Paint(button, link) end
+  if search.ctl then
+    search.ctl.Paint(button, link)
+  else
+    U.DimBagSlot(button, U.PetFoodDims(link))
+  end
 end
+
+-- Feed Pet started or stopped waiting for an item (core/petfood.lua).
+U.OnPetFoodChanged(function() search.Each(search.Paint) end)
 
 function search.Start()
   if search.ctl then search.ctl.Start() end
@@ -1104,6 +1114,8 @@ local function UpdateSlotAppearance(bag, slot)
 
   U.SetItemSlotJunk(button, merchantOpen and bag >= 0 and bag <= 4 and
                     texture and quality == 0)
+  -- Before the cache: a swapped bag changes it while the slot stays empty.
+  U.SetItemSlotGhost(button, not texture and U.BagGhostIcon(bag) or nil)
 
   if button.uuiSlotCached and button.uuiSlotLink == link and
      button.uuiSlotTexture == texture and button.uuiSlotCount == count and

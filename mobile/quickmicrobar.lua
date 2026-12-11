@@ -386,6 +386,11 @@ function micro.RadialAvailable()
   return M.radial ~= nil
 end
 
+-- "3 taps to open" (mobile/radial.lua) takes the wheel's button off the HUD.
+function micro.RadialTapOn()
+  return M.radialTap ~= nil and M.radialTap.Enabled()
+end
+
 -- Icon (0-based pair in the sheet), window, and how it opens: the client's toggle
 -- function, else a native button's script, else the panel (`nativeFirst`: the
 -- script before the function).
@@ -421,7 +426,8 @@ micro.list = {
   { group = 3, cell = 10, label = "HELP", window = "HelpFrame",
     toggle = "ToggleHelpFrame", native = "HelpMicroButton" },
   { group = 3, cell = 12, label = "RADIAL",
-    open = micro.OpenRadial, available = micro.RadialAvailable },
+    open = micro.OpenRadial, available = micro.RadialAvailable,
+    hudHidden = micro.RadialTapOn },
   { group = 3, cell = 11, label = "EDIT_MODE",
     open = micro.OpenEditMode, available = micro.EditModeAvailable },
 }

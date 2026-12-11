@@ -448,6 +448,17 @@ local function ScreenRect(f)
   return l * s, r * s, t * s, b * s
 end
 
+-- The screen rect, in pixels, a finger needs for the map: the open map's
+-- anchor (zone bar, map, zoom row), or the zone bar alone while closed. The
+-- right stick grown during auto-run keeps off it (cameratouch.lua).
+function mm.TouchRect()
+  local minimap = Global("Minimap")
+  local f = mm.button
+  if minimap and Shown(minimap) then f = mm.anchor or minimap end
+  if not f then return nil end
+  return ScreenRect(f)
+end
+
 -- Edit Mode ----------------------------------------------------------------
 
 mm.moverId = "mobileminimap"
@@ -574,7 +585,7 @@ mm.buffMoverId = "mobilebuffs"
 mm.buffFactor = 1  -- Edit Mode's scale
 -- The anchor's layout at 100%, as desktop modules\buffframe.lua reserves it.
 mm.auraColumns, mm.auraRows = 8, 3
-mm.auraGap, mm.auraRowGap = 5, 15
+mm.auraGap, mm.auraRowGap = 3, 15
 
 -- Dimensions rather than SetScale, which a Button does not honour here. Each
 -- button's icon and border are sized with it.
@@ -604,10 +615,62 @@ function mm.ShrinkAura(button)
   end
 end
 
+mm.auraButtons = { "TempEnchant1", "TempEnchant2" }
+do
+  local i
+  for i = 0, 23 do table.insert(mm.auraButtons, "BuffButton" .. i) end
+end
+
 function mm.ShrinkAuras()
   local i
-  for i = 0, 23 do mm.ShrinkAura("BuffButton" .. i) end
-  for i = 1, 2 do mm.ShrinkAura("TempEnchant" .. i) end
+  for i = 1, table.getn(mm.auraButtons) do mm.ShrinkAura(mm.auraButtons[i]) end
+end
+
+-- The mobile client's BuffFrame_UpdateLayout hangs each button on BuffFrame in
+-- columns 10 units apart at its native size (measured 2026-12-11: 56 wide,
+-- TempEnchant2 at x -66), so shrunken icons end up far apart. Each column
+-- offset is scaled down to leave mm.auraGap between buttons (user request
+-- 2026-12-11). Rows keep their place: the duration text sits between them.
+mm.auraNativeGap = 10
+mm.auraX = {}  -- button name -> { native x, written x }
+
+function mm.TightenAura(name)
+  local button, native = Global(name), mm.auraSizes[name]
+  if not button or not native then return end
+  -- This client reads y back in SetPoint's own sign (same measurement).
+  local ok, point, rel, relPoint, x, y = pcall(button.GetPoint, button, 1)
+  if not ok or not point or not x then return end
+  if rel ~= "BuffFrame" and rel ~= Global("BuffFrame") then return end
+  local record = mm.auraX[name]
+  if not record then
+    record = {}
+    mm.auraX[name] = record
+  end
+  -- Anything but our own last write is a fresh offset from the client.
+  if not record.written or math.abs(x - record.written) > 0.05 then
+    record.native = x
+  end
+  local want = record.native * mm.buffFactor
+    * (native[1] * mm.auraShare + mm.auraGap) / (native[1] + mm.auraNativeGap)
+  record.written = want
+  if math.abs(x - want) > 0.05 then
+    pcall(button.ClearAllPoints, button)
+    pcall(button.SetPoint, button, point, rel, relPoint, want, y)
+  end
+end
+
+function mm.TightenAuras()
+  local i
+  for i = 1, table.getn(mm.auraButtons) do mm.TightenAura(mm.auraButtons[i]) end
+end
+
+-- Straight after each client layout, so the wide spacing never shows.
+function mm.HookAuraLayout()
+  if mm.auraHooked or type(hooksecurefunc) ~= "function"
+    or not Global("BuffFrame_UpdateLayout") then
+    return
+  end
+  mm.auraHooked = pcall(hooksecurefunc, "BuffFrame_UpdateLayout", mm.TightenAuras)
 end
 
 -- The name of the frame `f` hangs on.
@@ -673,6 +736,7 @@ end
 function mm.RescaleBuffs(factor)
   mm.buffFactor = factor
   pcall(mm.ShrinkAuras)
+  pcall(mm.TightenAuras)
   if not mm.registeringBuffs then pcall(mm.DriveBuffs) end
 end
 
@@ -741,6 +805,8 @@ function mm.PlaceBuffs()
     mm.FollowMap(minimap)
   end
   mm.DriveBuffs()
+  mm.HookAuraLayout()
+  mm.TightenAuras()
 end
 
 -- Beside the map now, so the close scan below must not take the row for rim

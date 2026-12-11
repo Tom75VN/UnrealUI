@@ -45,8 +45,10 @@ function np.PreviewRoles()
       level = tostring(level + 3), kind = "ENEMY", player = false,
       fraction = 0.62, total = 2240, raid = 8, combo = 3,
       auras = {
-        { texture = "Interface\\Icons\\Spell_Shadow_ShadowWordPain", count = 0, kind = "Magic" },
-        { texture = "Interface\\Icons\\Ability_Gouge", count = 2, kind = "none" },
+        { texture = "Interface\\Icons\\Spell_Shadow_ShadowWordPain", count = 0, kind = "Magic",
+          mine = true, elapsed = 6, duration = 18 },
+        { texture = "Interface\\Icons\\Ability_Gouge", count = 2, kind = "none",
+          elapsed = 3, duration = 4 },
       },
       cast = { spell = "Shadow Bolt", icon = "Interface\\Icons\\Spell_Shadow_ShadowBolt",
                length = 2.5 },
@@ -99,6 +101,27 @@ function np.PreviewExtent(overlay, role, cfg)
     down = down + np.COMBO_GAP + cfg.comboSize
   end
   down = math.max(down, auraDown)
+  if role.target and cfg.showDistance then
+    local size = cfg.healthTextSize
+    local reach = size * 4.5 + 4
+    local x, y = tonumber(cfg.distanceX) or 0, tonumber(cfg.distanceY) or 0
+    local pos = cfg.distancePos
+    if pos == "LEFT" then
+      left = math.max(left, half + reach - x)
+    elseif pos == "RIGHT" then
+      right = math.max(right, half + reach + x + levelReach)
+    elseif pos == "TOP" then
+      local clear = cfg.nameSize + 4
+      if cfg.showAuras and role.auras and
+         (cfg.auraPosition == "TOPLEFT" or cfg.auraPosition == "TOPRIGHT") then
+        local art = overlay.auras and overlay.auras.art
+        clear = math.max(clear, (tonumber(cfg.auraGap) or 0) + (art and art.size or 18) + 4)
+      end
+      up = math.max(up, overlay.height + clear + size + y)
+    elseif pos == "BOTTOM" then
+      down = down + size + 2 - y
+    end
+  end
   return left * zoom, right * zoom, up * zoom, down * zoom
 end
 

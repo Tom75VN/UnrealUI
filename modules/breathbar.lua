@@ -28,9 +28,13 @@ local breathSkin
 local moverRegistered = false
 local breathActive = false
 
+-- Polled ten times a second: the idle answers (no timer, "BREATH" as the
+-- client writes it) come before type() and string.upper.
 local function IsBreathTimer(frame)
   if not frame then return false end
   local timer = frame.timer
+  if timer == nil then return false end
+  if timer == "BREATH" then return true end
   return type(timer) == "string" and string.upper(timer) == "BREATH"
 end
 
@@ -41,10 +45,18 @@ local function TimerCount()
   return count
 end
 
+-- "MirrorTimer1".., built once instead of on every poll.
+local timerNames = {}
+
 local function FindBreathTimer()
   local i
   for i = 1, TimerCount() do
-    local frame = U.G("MirrorTimer" .. i)
+    local name = timerNames[i]
+    if not name then
+      name = "MirrorTimer" .. i
+      timerNames[i] = name
+    end
+    local frame = U.G(name)
     if IsBreathTimer(frame) then return frame, i end
   end
   return nil, nil
@@ -68,16 +80,17 @@ local function FormatRemaining(value)
                        math.mod(whole, 60))
 end
 
+local function SetPartShown(part, shown)
+  if not part then return end
+  if shown then part:Show() else part:Hide() end
+end
+
+-- Runs every poll: no table built for the three parts.
 local function SetSkinShown(shown)
   if not breathSkin then return end
-  local parts = { breathSkin.bar, breathSkin.title, breathSkin.time }
-  local i
-  for i = 1, table.getn(parts) do
-    local part = parts[i]
-    if part then
-      if shown then part:Show() else part:Hide() end
-    end
-  end
+  SetPartShown(breathSkin.bar, shown)
+  SetPartShown(breathSkin.title, shown)
+  SetPartShown(breathSkin.time, shown)
 end
 
 local function ApplyModernSkin(frame, index)

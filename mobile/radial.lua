@@ -149,6 +149,162 @@ function R.Pad()
   return bar ~= nil and bar.bound and bar.active and true or false
 end
 
+-- "3 taps to open" (user request 2026-12-10). The game world gets no mouse
+-- scripts, so taps are read from the cursor, which follows the finger
+-- (mobile/cameratouch.lua): a move after a rest is a new touch, further travel
+-- makes it a drag. Taps on a frame (buttons, sticks, windows) do not count.
+-- A tap on the very pixel the cursor is already on does not move it (a mouse
+-- on an emulator), and the world reports no press (MuMu 2026-12-10: no
+-- WorldFrame mouse script, no IsMouseButtonDown). So a tiny frame rests under
+-- the cursor on the world and takes that tap's OnMouseDown; a tap anywhere
+-- else misses it and reaches the world as usual.
+local TT = {
+  taps = 3,
+  gap = 0.6,      -- longest time from one tap to the next
+  still = 0.08,   -- a cursor move after this long at rest is a new touch
+  slop = 24,      -- more travel than this within one touch is a drag
+  radius = 150,   -- the three taps stay this close to the first
+  rest = 0.1,     -- seconds before the hover is trusted to name the target
+  spot = 2,       -- side of the frame that catches a tap on the same point
+  catchName = "UnrealUIRadialTapCatch",
+  count = 0,
+}
+M.radialTap = TT
+
+function TT.Enabled()
+  return R.Option("tripleTap") and true or false
+end
+
+local function Far(x, y, fromX, fromY, limit)
+  local dx, dy = x - fromX, y - fromY
+  return dx * dx + dy * dy > limit * limit
+end
+
+-- A unit nameplate: a nameless ("" name) Button on the world frame (MuMu
+-- 2026-12-10).
+function TT.IsPlate(focus)
+  local ok, parent = pcall(focus.GetParent, focus)
+  if not ok or not parent or type(parent.GetName) ~= "function" then return false end
+  local named, name = pcall(parent.GetName, parent)
+  return named and name == "WorldFrame" or false
+end
+
+-- Only the game world: no frame, the world frame or a nameplate under the
+-- finger.
+function TT.OnWorld()
+  if U.IsUnlocked and U.IsUnlocked() then return false end
+  if type(GetMouseFocus) ~= "function" then return true end
+  local ok, focus = pcall(GetMouseFocus)
+  if not ok or not focus then return true end
+  if type(focus.GetName) ~= "function" then return false end
+  local named, name = pcall(focus.GetName, focus)
+  if named and (not name or name == "") then return TT.IsPlate(focus) end
+  return named and (name == "WorldFrame" or name == "UIParent"
+    or name == TT.catchName) or false
+end
+
+function TT.Uncatch()
+  if not TT.caught then return end
+  TT.caught = false
+  TT.catch:Hide()
+end
+
+function TT.Stop()
+  TT.count, TT.pressed = 0, nil
+  TT.driver:Hide()
+  TT.Uncatch()
+end
+
+local function Count(x, y, now)
+  if TT.count == 0 or now - TT.tapAt > TT.gap
+      or Far(x, y, TT.firstX, TT.firstY, TT.radius) then
+    TT.count = 0
+    TT.firstX, TT.firstY = x, y
+  end
+  TT.count = TT.count + 1
+  TT.tapAt, TT.x, TT.y = now, x, y
+  TT.driver:Show()
+end
+
+-- The tap the cursor cannot show: the same point again.
+function TT.Press()
+  local now = GetTime()
+  if not TT.curX or (TT.movedAt and now - TT.movedAt < TT.still) then return end
+  if not TT.Enabled() or R.IsOpen() then return end
+  TT.movedAt, TT.pressed = now, true
+  Count(TT.curX, TT.curY, now)
+end
+
+-- Under the resting cursor. A frame takes the mouse only where it is, so it
+-- never covers more than that point.
+function TT.Catch()
+  if TT.caught then return end
+  local f = TT.catch
+  if not f then
+    f = CreateFrame("Frame", TT.catchName, UIParent)
+    f:SetWidth(TT.spot)
+    f:SetHeight(TT.spot)
+    f:SetFrameStrata("LOW") -- over a nameplate, under the HUD's buttons
+    f:EnableMouse(true)
+    f:SetScript("OnMouseDown", function() TT.Press() end)
+    TT.catch = f
+  end
+  f:ClearAllPoints()
+  f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", TT.curX, TT.curY)
+  f:Show()
+  TT.caught = true
+end
+
+function TT.Move(x, y, now)
+  local last = TT.movedAt
+  TT.movedAt, TT.curX, TT.curY = now, x, y
+  TT.Uncatch()
+  if last and now - last < TT.still then
+    if TT.pressed then
+      -- The catcher saw this touch first; the cursor says where it is.
+      TT.pressed, TT.x, TT.y = nil, x, y
+    elseif TT.count > 0 and Far(x, y, TT.x, TT.y, TT.slop) then
+      TT.count = 0 -- a drag
+    end
+    return
+  end
+  TT.pressed = nil
+  -- The option is read once per touch, not on every move of a drag.
+  if not TT.Enabled() then
+    TT.Stop()
+  elseif R.IsOpen() then
+    -- Not counted; the driver puts the catcher back once the wheel is closed.
+    TT.count = 0
+    TT.driver:Show()
+  else
+    Count(x, y, now)
+  end
+end
+
+-- Runs from a touch until the cursor has rested and no taps are pending.
+TT.driver = CreateFrame("Frame", nil, UIParent)
+TT.driver:Hide()
+TT.driver:SetScript("OnUpdate", function()
+  local now = GetTime()
+  if now - TT.movedAt < TT.rest then return end
+  local world = not R.IsOpen() and TT.OnWorld()
+  if TT.count > 0 then
+    if not world then
+      TT.count = 0
+    elseif TT.count >= TT.taps then
+      TT.Stop()
+      R.Open()
+      return
+    elseif now - TT.tapAt > TT.gap then
+      TT.count = 0
+    end
+  end
+  if world then TT.Catch() end
+  if TT.count == 0 then TT.driver:Hide() end
+end)
+
+if M.cameraTouch then M.cameraTouch.onCursorMove = TT.Move end
+
 -- gamepadbar.lua hands every press here while the wheel is open.
 M.radialPad = {
   Active = R.IsOpen,
@@ -157,4 +313,22 @@ M.radialPad = {
   Close = R.Close,
   Release = R.Release,
 }
+
+-- The client's pad cursor also walks the wheel's segment buttons, and the
+-- pad glow (padglow.lua) followed it onto another segment than the wheel's
+-- own D-pad focus (MuMu 2026-12-11). The wheel claims its frames, as the
+-- dialogue windows do (dialogpad.lua), so only its own light shows.
+function M.radialPad.Owns(node)
+  local root = R.root
+  local depth = 0
+  while node and root and depth < 8 do
+    -- Panels the client's cursor walks itself: its glow must show there.
+    if node == R.picker or node == R.ringPanel then return false end
+    if node == root then return true end
+    local ok, parent = pcall(node.GetParent, node)
+    node = ok and parent or nil
+    depth = depth + 1
+  end
+  return false
+end
 M.radial = R

@@ -145,13 +145,7 @@ function C.Refresh()
   arc.PlaceFixed(b, C.Size(), C.anchor)
   -- Above the spell buttons it shares the corner with; the anchor takes its
   -- layer (arc.Layer) so Edit Mode's handle covers it.
-  local _, level = C.Call(C.Global("ActionButton1"), "GetFrameLevel")
-  level = tonumber(level)
-  local _, own = C.Call(b, "GetFrameLevel")
-  if level and tonumber(own) ~= level + 2 then C.Call(b, "SetFrameLevel", level + 2) end
-  local _, strata = C.Call(C.Global("ActionButton1"), "GetFrameStrata")
-  local _, ownStrata = C.Call(b, "GetFrameStrata")
-  if strata and ownStrata ~= strata then C.Call(b, "SetFrameStrata", strata) end
+  arc.Lift(b)
   arc.Layer(C.anchor, b)
   -- In Edit Mode a tap selects the anchor.
   local editing = U.IsUnlocked and U.IsUnlocked() and true or false

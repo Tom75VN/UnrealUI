@@ -207,7 +207,7 @@ TL.MARKS = {
 TL.QM = {
   path = TEXTURES .. "Mobile\\quick-drawer-",
   unit = 941 / 1070 / 2,
-  panel = { file = "panel", w = 1174, h = 2140, l = 190, r = 190, t = 190, b = 208 },
+  panel = { file = "list-panel", w = 840, h = 2140, l = 190, r = 190, t = 190, b = 208 },
   bar = { file = "tab", w = 1076, h = 142, l = 98, r = 98 },
   tab = { file = "tab-selected-third", w = 366, h = 152, l = 108, r = 108 },
   button = { file = "button", w = 538, h = 224, l = 80, r = 80 },

@@ -46,10 +46,14 @@ local chatBackground = {
   records = {},
 }
 
+-- Runs every frame for the chat background hover test, so it avoids the
+-- client's Lua type() wrapper (lua.type_is_client_lua_wrapper): a widget
+-- getter is a function when present, and tonumber is the C builtin.
 local function ReadNumber(object, method)
-  if not object or type(object[method]) ~= "function" then return nil end
-  local ok, value = pcall(object[method], object)
-  if ok and type(value) == "number" then return value end
+  local fn = object and object[method]
+  if not fn then return nil end
+  local ok, value = pcall(fn, object)
+  if ok then return tonumber(value) end
   return nil
 end
 
@@ -97,8 +101,8 @@ end
 -- so neither is used as a fallback.
 local function ChatIsLocked()
   if not frame then return true end
-  local ok, value = pcall(function() return frame.isLocked end)
-  return not ok or value == 1
+  -- A plain field read on the frame table; no closure on this 0.1s path.
+  return frame.isLocked == 1
 end
 
 local function ChatIsVisible()
@@ -524,10 +528,58 @@ local function CursorOverFrame(frame, cursorX, cursorY)
 end
 
 local function CursorPoint()
-  if type(GetCursorPosition) ~= "function" then return nil end
+  if not GetCursorPosition then return nil end
   local ok, x, y = pcall(GetCursorPosition)
-  if not ok or type(x) ~= "number" or type(y) ~= "number" then return nil end
-  return x, y
+  if not ok then return nil end
+  return tonumber(x), tonumber(y)
+end
+
+chatBackground.CHAT_NAMES = { "ChatFrame1", "ChatFrame2" }
+chatBackground.TEXTURE_NAMES = { "ChatFrame1Background", "ChatFrame2Background" }
+
+-- One chat frame's pass. A named function rather than a closure built inside
+-- the per-frame loop, which left garbage behind on every rendered frame.
+function chatBackground.Step(i, chat, cursorX, cursorY)
+  local record = chatBackground.records[i]
+  if not record then
+    record = {}
+    chatBackground.records[i] = record
+  end
+  local target = chatBackground.alpha
+  if CursorOverFrame(chat, cursorX, cursorY) then
+    target = chatBackground.hoverAlpha
+  end
+  local texture = U.G(chatBackground.TEXTURE_NAMES[i])
+  if texture and texture.SetAlpha and texture.Show then
+    if not record.native then
+      record.alpha = ReadNumber(texture, "GetAlpha")
+      local ok, shown = pcall(texture.IsShown, texture)
+      if ok then record.shown = shown and shown ~= 0 and true or false end
+      record.native = true
+    end
+    if record.owned and record.ownedShown ~= false then
+      record.ownedShown = false
+      record.owned:Hide()
+    end
+  else
+    if not record.owned then
+      record.owned = chat:CreateTexture(nil, "BACKGROUND")
+      record.owned:SetTexture(M.texture.plain)
+      record.owned:SetVertexColor(0, 0, 0, 1)
+      record.owned:SetAllPoints(chat)
+    end
+    record.ownedShown = nil
+    texture = record.owned
+  end
+  -- Compared with a tolerance because the native fade animates: an
+  -- exact test would re-set the alpha on every frame of it.
+  local alpha = ReadNumber(texture, "GetAlpha")
+  if not alpha or alpha > target + ALPHA_EPSILON
+      or alpha < target - ALPHA_EPSILON then
+    texture:SetAlpha(target)
+  end
+  local ok, shown = pcall(texture.IsShown, texture)
+  if not ok or not shown or shown == 0 then texture:Show() end
 end
 
 -- WORKING_SOURCE: UnrealPfUI/modules/chat.lua addresses ChatFrameNBackground
@@ -541,44 +593,8 @@ function chatBackground.Tick()
   local cursorX, cursorY = CursorPoint()
   local i
   for i = 1, 2 do
-    local chat = U.G("ChatFrame" .. i)
-    if chat then
-      pcall(function()
-        local record = chatBackground.records[i] or {}
-        chatBackground.records[i] = record
-        local target = chatBackground.alpha
-        if CursorOverFrame(chat, cursorX, cursorY) then
-          target = chatBackground.hoverAlpha
-        end
-        local texture = U.G("ChatFrame" .. i .. "Background")
-        if texture and type(texture.SetAlpha) == "function" and type(texture.Show) == "function" then
-          if not record.native then
-            record.alpha = ReadNumber(texture, "GetAlpha")
-            local ok, shown = pcall(texture.IsShown, texture)
-            if ok then record.shown = shown and shown ~= 0 and true or false end
-            record.native = true
-          end
-          if record.owned then record.owned:Hide() end
-        else
-          if not record.owned then
-            record.owned = chat:CreateTexture(nil, "BACKGROUND")
-            record.owned:SetTexture(M.texture.plain)
-            record.owned:SetVertexColor(0, 0, 0, 1)
-            record.owned:SetAllPoints(chat)
-          end
-          texture = record.owned
-        end
-        -- Compared with a tolerance because the native fade animates: an
-        -- exact test would re-set the alpha on every frame of it.
-        local alpha = ReadNumber(texture, "GetAlpha")
-        if not alpha or alpha > target + ALPHA_EPSILON
-            or alpha < target - ALPHA_EPSILON then
-          texture:SetAlpha(target)
-        end
-        local ok, shown = pcall(texture.IsShown, texture)
-        if not ok or not shown or shown == 0 then texture:Show() end
-      end)
-    end
+    local chat = U.G(chatBackground.CHAT_NAMES[i])
+    if chat then pcall(chatBackground.Step, i, chat, cursorX, cursorY) end
   end
 end
 

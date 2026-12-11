@@ -109,10 +109,10 @@ end
 
 function mc.ReadBuyback()
   local list = {}
-  local ok, count = M.CallGlobal("GetNumBuybackItems")
-  count = ok and tonumber(count) or 12
   local i
-  for i = 1, count do
+  -- All 12 slots: GetNumBuybackItems counts the occupied ones, and a
+  -- repurchase leaves a hole, so stopping at it drops the last item too.
+  for i = 1, 12 do
     -- The fourth result is the quality; the stack count is the fifth.
     local okInfo, name, texture, price, _, quantity = M.CallGlobal("GetBuybackItemInfo", i)
     if okInfo and name and name ~= "" then

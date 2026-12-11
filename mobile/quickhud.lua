@@ -189,11 +189,13 @@ function hud.Update()
   for n = 1, table.getn(micro.list) do
     local entry = micro.list[n]
     local st = hud.buttons[entry.label]
-    if visible and hud.IsOn(entry) and micro.Available(entry) then
+    if visible and hud.IsOn(entry) and micro.Available(entry)
+      and not (entry.hudHidden and entry.hudHidden()) then
       index = index + 1
       if not st then st = hud.Create(entry) end
       hud.Layout(st, size)
       local b = st.button
+      if M.hudArc then M.hudArc.Lift(b) end
       local key = hud.Key(entry)
       if mv then pcall(mv.Attach, key, b, true) end
       if not (mv and (mv.Moved(key) or mv.index == key)) then

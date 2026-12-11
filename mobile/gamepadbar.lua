@@ -1981,10 +1981,13 @@ function bar.ShiftDown()
   return ok and down and down ~= 0 and true or false
 end
 
--- The client's movement stick, kept off screen while the pad HUD is held.
+-- The client's movement stick, and the HUD camera stick when it is on, kept
+-- off screen while the pad HUD is held.
 function bar.HoldStick(on, show)
   local stick = bar.M.moveStick
   if stick then stick.Suppress(on, show) end
+  local camera = bar.M.cameraStick
+  if camera then camera.Suppress(on, show) end
 end
 
 -- Whether the HUD should be the controller's right now. A keyboard shortcut

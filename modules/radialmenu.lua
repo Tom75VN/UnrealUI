@@ -1,7 +1,7 @@
 -- unrealUI :: modules/radialmenu.lua
 --
 -- Desktop client: what the radial wheel (core/radial.lua) opens. Opened by
--- the "Radial menu" key binding (Bindings.xml) or /uui radial; a segment is
+-- the key chosen in its settings, its HUD icon or /uui radial; a segment is
 -- picked with the mouse.
 --
 -- Each segment runs the client's own toggle function, the one its micro
@@ -167,6 +167,173 @@ function RM.Defs()
   }
 end
 
+-- The wheel's key -------------------------------------------------------------
+
+-- Addon Bindings.xml commands never register on this client
+-- (actionbars.pages_without_binding_command), and a shown keyboard frame takes
+-- every key (scripts.keyboard_frame_captures_all_input). So the key goes on the
+-- client's own "Toggle Minimap" command, which has no default key, and the
+-- function that command calls opens the wheel. SetBinding and SaveBindings
+-- keep it like any other key.
+RM.keyCommand = "TOGGLEMINIMAP"
+
+function RM.Call(name, a, b)
+  local fn = Global(name)
+  if type(fn) ~= "function" then return nil end
+  local ok, x, y
+  if b ~= nil then
+    ok, x, y = pcall(fn, a, b)
+  elseif a ~= nil then
+    ok, x, y = pcall(fn, a)
+  else
+    ok, x, y = pcall(fn)
+  end
+  if ok then return x, y end
+  return nil
+end
+
+function RM.Key()
+  local key = RM.Call("GetBindingKey", RM.keyCommand)
+  if type(key) == "string" and key ~= "" then return key end
+  return nil
+end
+
+-- Moves the wheel to `key`, or takes its key away (nil).
+function RM.SetKey(key)
+  local taken
+  if key then
+    taken = RM.Call("GetBindingAction", key)
+    RM.Call("SetBinding", key, RM.keyCommand)
+    if RM.Call("GetBindingAction", key) ~= RM.keyCommand then
+      U.Print(U.L("RADIAL_KEY_FAILED"))
+      return false
+    end
+    if type(taken) == "string" and taken ~= "" and taken ~= RM.keyCommand then
+      U.Print(U.L("RADIAL_KEY_TAKEN", key,
+        tostring(Global("BINDING_NAME_" .. taken) or taken)))
+    end
+  end
+  local first, second = RM.Call("GetBindingKey", RM.keyCommand)
+  if first and first ~= key then RM.Call("SetBinding", first) end
+  if second and second ~= key then RM.Call("SetBinding", second) end
+  local set = tonumber(RM.Call("GetCurrentBindingSet")) or
+              tonumber(Global("ACCOUNT_BINDINGS")) or 1
+  RM.Call("SaveBindings", set)
+  if type(U.RefreshActionBarBindings) == "function" then
+    pcall(U.RefreshActionBarBindings)
+  end
+  return true
+end
+
+function RM.InstallKey()
+  if RM.keyInstalled then return end
+  RM.keyInstalled = true
+  U.SetG("BINDING_NAME_" .. RM.keyCommand, U.L("RADIAL_BINDING"))
+  local original = Global("ToggleMinimap")
+  -- The press that sets the key also reaches the binding, whatever frame took
+  -- it: nothing opens while the button waits, nor just after.
+  U.SetG("ToggleMinimap", function()
+    if RM.catcher and RM.catcher:IsShown() then return end
+    if RM.quietUntil and R.Now() < RM.quietUntil then return end
+    R.Toggle()
+  end)
+  -- The minimap's own button called the same function: it keeps the old one.
+  local button = Global("MinimapToggleButton")
+  if type(original) == "function" and button and button:GetScript("OnClick") then
+    button:SetScript("OnClick", function() original() end)
+  end
+end
+
+-- A key name from OnKeyDown, which arrives in the legacy arg1 here. A modifier
+-- may be named the short or the Unreal engine way (LALT, LEFTALT).
+local MODIFIERS = { ALT = "ALT", LALT = "ALT", RALT = "ALT",
+  LEFTALT = "ALT", RIGHTALT = "ALT",
+  CTRL = "CTRL", LCTRL = "CTRL", RCTRL = "CTRL",
+  LEFTCTRL = "CTRL", RIGHTCTRL = "CTRL", CONTROL = "CTRL",
+  LEFTCONTROL = "CTRL", RIGHTCONTROL = "CTRL",
+  SHIFT = "SHIFT", LSHIFT = "SHIFT", RSHIFT = "SHIFT",
+  LEFTSHIFT = "SHIFT", RIGHTSHIFT = "SHIFT" }
+
+-- The modifiers pressed since the button started waiting. IsAltKeyDown and its
+-- kin read the game viewport, so they are not trusted alone here.
+RM.held = {}
+
+function RM.Pressed(input)
+  if type(input) ~= "string" or input == "" or input == "UNKNOWN" then
+    return false
+  end
+  local modifier = MODIFIERS[string.upper(input)]
+  if modifier then
+    RM.held[modifier] = true
+    return false
+  end
+  if input == "ESCAPE" then return true end
+  local prefix = ""
+  if RM.held.ALT or RM.Call("IsAltKeyDown") then prefix = "ALT-" end
+  if RM.held.CTRL or RM.Call("IsControlKeyDown") then
+    prefix = prefix .. "CTRL-"
+  end
+  if RM.held.SHIFT or RM.Call("IsShiftKeyDown") then
+    prefix = prefix .. "SHIFT-"
+  end
+  if prefix == "" and (input == "DELETE" or input == "BACKSPACE") then
+    RM.SetKey(nil)
+  else
+    RM.SetKey(prefix .. input)
+  end
+  return true
+end
+
+-- The key's button: click it, then press the key. A keyboard frame inside the
+-- settings window receives no key here, so it sits on UIParent, full screen and
+-- above it, as Edit Mode's (core/mover.lua). It is shown only while the button
+-- waits, so it does not keep the keyboard.
+function RM.KeyButton(parent)
+  local button, catcher
+  local function Paint()
+    if not button.label then return end
+    if catcher:IsShown() then
+      button.label:SetText(U.L("RADIAL_KEY_PRESS"))
+    else
+      button.label:SetText(U.L("RADIAL_KEY", RM.Key() or U.L("RADIAL_KEY_NONE")))
+    end
+  end
+  local function Stop()
+    RM.held = {}
+    catcher:Hide()
+    Paint()
+  end
+  button = U.CreateButton(parent, {
+    name = "UnrealUIRadialKey", width = 220, height = 24,
+    onClick = function()
+      RM.held = {}
+      if catcher:IsShown() then catcher:Hide() else catcher:Show() end
+      Paint()
+    end,
+  })
+  catcher = CreateFrame("Frame", "UnrealUIRadialKeyCatcher", UIParent)
+  catcher:Hide()
+  catcher:SetAllPoints(UIParent)
+  catcher:SetFrameStrata("FULLSCREEN_DIALOG")
+  catcher:EnableMouse(false)
+  catcher:EnableKeyboard(true)
+  RM.catcher = catcher
+  catcher:SetScript("OnKeyDown", function(a, b)
+    local input = type(a) == "string" and a or type(b) == "string" and b
+      or U.G("arg1")
+    -- The window closed while the button was waiting: bind nothing.
+    if not button:IsVisible() then Stop() return end
+    if RM.Pressed(input) then
+      RM.quietUntil = R.Now() + 0.5
+      Stop()
+    end
+  end)
+  button:SetScript("OnHide", Stop)
+  button.Refresh = Stop
+  Stop()
+  return button
+end
+
 -- Game Settings page: the HUD icon, the segments' customization and how the
 -- wheel is used.
 local function BuildSettings(parent)
@@ -228,6 +395,20 @@ local function BuildSettings(parent)
   reset:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -174)
   table.insert(widgets, reset)
 
+  local keyButton = RM.KeyButton(parent)
+  keyButton:SetPoint("TOPLEFT", parent, "TOPLEFT", 240, -140)
+  table.insert(widgets, keyButton)
+  local keyHint = U.CreateSettingsLabel(parent, {
+    size = M.fontSize.small, color = M.color.textDim,
+    inherits = "GameFontNormalSmall", justify = "LEFT",
+  })
+  if keyHint then
+    keyHint:SetPoint("TOPLEFT", parent, "TOPLEFT", 240, -168)
+    keyHint:SetWidth(220)
+    keyHint:SetText(U.L("RADIAL_KEY_HINT"))
+    table.insert(widgets, keyHint)
+  end
+
   -- OPie's interaction options (core/radial.lua, R.Option).
   table.insert(widgets, U.CreateSectionHeader(parent, {
     text = U.L("RADIAL_SET_USE"), width = width, y = -218,
@@ -255,9 +436,11 @@ local function BuildSettings(parent)
       table.insert(widgets, label)
     end
   end
-  Option("release", "RADIAL_SET_RELEASE", "RADIAL_SET_RELEASE_HINT", -254)
-  Option("centre", "RADIAL_SET_CENTRE", "RADIAL_SET_CENTRE_HINT", -326)
-  Option("atMouse", "RADIAL_SET_AT_MOUSE", nil, -398)
+  Option("centre", "RADIAL_SET_CENTRE", "RADIAL_SET_CENTRE_HINT", -254)
+  Option("light", "RADIAL_SET_LIGHT", "RADIAL_SET_LIGHT_HINT", -326)
+  Option("labels", "RADIAL_SET_LABELS", nil, -398)
+  Option("tips", "RADIAL_SET_TIPS", nil, -428)
+  Option("atMouse", "RADIAL_SET_AT_MOUSE", nil, -458)
 
   local scale = U.CreateSlider(parent, {
     name = "UnrealUIRadialScale",
@@ -267,14 +450,36 @@ local function BuildSettings(parent)
     value = R.UserScale() * 100,
     onChange = function(value) R.SetOption("scale", tonumber(value) or R.scaleMax) end,
   })
-  scale.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -440)
+  scale.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -500)
   table.insert(widgets, scale)
+
+  local quest = U.CreateCheckbox(parent, {
+    name = "UnrealUIRadialQuestHudCheck",
+    text = U.L("RADIAL_SET_QUEST_HUD"),
+    value = R.hud and R.hud.QuestEnabled() or false,
+    onChange = function(value)
+      if R.hud then R.hud.SetQuestEnabled(value) end
+    end,
+  })
+  quest.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -560)
+  table.insert(widgets, quest)
+  local questHint = U.CreateSettingsLabel(parent, {
+    size = M.fontSize.small, color = M.color.textDim,
+    inherits = "GameFontNormalSmall", justify = "LEFT",
+  })
+  if questHint then
+    U.AnchorSettingsDescription(questHint, quest.box)
+    questHint:SetText(U.L("RADIAL_SET_QUEST_HUD_HINT"))
+    table.insert(widgets, questHint)
+  end
 
   return widgets, function()
     hud.SetValue(R.hud and R.hud.Enabled() or false)
+    quest.SetValue(R.hud and R.hud.QuestEnabled() or false)
     local key, check
     for key, check in pairs(checks) do check.SetValue(R.Option(key) and true or false) end
     scale.SetValue(R.UserScale() * 100)
+    keyButton.Refresh()
   end
 end
 
@@ -286,11 +491,5 @@ end
 
 function RM.OnEnable()
   R.Define(RM.Defs())
-  U.SetG("BINDING_HEADER_UNREALUIRADIAL", U.L("RADIAL_BINDING"))
-  U.SetG("BINDING_NAME_UNREALUIRADIAL", U.L("RADIAL_BINDING"))
-end
-
--- The key binding's body (Bindings.xml).
-function UnrealUIRadial()
-  R.Toggle()
+  RM.InstallKey()
 end

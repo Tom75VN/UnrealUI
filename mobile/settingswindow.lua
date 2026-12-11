@@ -131,7 +131,7 @@ S.SPEC = {
   ROW_PAD_Y = 22, ROW_TEXT_X = 46, ROW_GAP = 8, TEXT_GAP = 8,
   TITLE_SIZE = 31, DESC_SIZE = 25, MARK = 22, MARK_X = 14,
   SWITCH_WIDTH = 124, SWITCH_HEIGHT = 62, STATE_SIZE = 26, CONTROL_GAP = 28,
-  ACTION_WIDTH = 230, ACTION_HEIGHT = 88, ACTION_SIZE = 29,
+  ACTION_WIDTH = 230, ACTION_HEIGHT = 88, ACTION_SIZE = 29, OPTION_BUTTON = 200,
   SEGMENT = 100, SEGMENT_GAP = 12, SEGMENT_SIZE = 28, SEGMENT_ICON = 40,
   CARD = 150, CARD_GAP = 18, CARD_SIZE = 31, CARD_SUB_SIZE = 24,
   CHECK = 46,
@@ -385,10 +385,18 @@ function S:Leave(run)
 end
 
 function S:RunAction(item)
-  if not item or item.enabled == false or type(item.run) ~= "function" then return end
-  local function Go()
+  if not item or type(item.run) ~= "function" then return end
+  if item.enabled == false then
+    -- `blocked`: why the button is greyed, said in the footer.
+    if item.blocked then
+      S.flash, S.dirty = item.blocked, true
+      if S.shown then pcall(S.Refresh, S) end
+    end
+    return
+  end
+  local function Go(input)
     -- run() may return a second value: a message for the footer.
-    local ok, done, message = pcall(item.run)
+    local ok, done, message = pcall(item.run, input)
     if ok and type(message) == "string" then S.flash = message end
     if ok and done ~= false and item.reload then S.reloadNeeded = true end
     -- A profile action can delete or rename the staged pick.
@@ -401,11 +409,13 @@ function S:RunAction(item)
       pcall(S.SelectInputKey, S, item.selects)
     end
   end
-  if item.confirm then
+  local ask = item.prompt or item.confirm
+  if ask then
     S:Ask({
       owner = "mobile.settings-action",
-      text = item.confirm.text or item.title,
-      detail = item.confirm.detail,
+      text = ask.text or item.title,
+      detail = ask.detail,
+      input = item.prompt and (item.prompt.value or ""),
       accept = item.button or S.UL("COMMON_ACCEPT"),
       danger = item.danger,
       onAccept = Go,
@@ -421,7 +431,8 @@ end
 -- dialog is too small to tap): a dimmed cover over the whole window and a
 -- framed box with the question, an optional detail line, and Cancel and the
 -- answer as footer-sized buttons. `ask` = { text, detail, accept, danger,
--- onAccept, owner }; `owner` names it for the desktop dialog, the fallback
+-- onAccept, owner, input }; `input` (a string) adds a text field holding it,
+-- whose text is given to onAccept; `owner` names it for the desktop dialog, the fallback
 -- when the box cannot be built.
 function S:Ask(ask)
   local box = self.built and self:BuildConfirm()
@@ -479,11 +490,31 @@ function S:BuildConfirm()
   return c
 end
 
+-- The question's text field (profile rename), built the first time one needs it.
+function S:BuildConfirmInput(c)
+  if c.input ~= nil then return c.input end
+  c.input = false
+  local Client = self.Client
+  local holder = Client.CreateMobileJournalPanel(S.NAME .. "ConfirmInput", c.box, 1)
+  if not holder then return false end
+  local box = Client.CreateMobileJournalSearchBox(holder, S.NAME .. "ConfirmInputBox")
+  if not box then return false end
+  c.input = {
+    holder = holder, box = box,
+    slices = Client.BuildMobileJournalSlices(holder, "BORDER", "Field"),
+  }
+  return c.input
+end
+
 -- Lays the box out for the current question, centred; hides it when none.
 function S:DrawConfirm()
   local c, ask = self.confirm, self.asking
   if not c then return end
   if not ask or not self.shown then
+    if c.input then
+      pcall(c.input.box.ClearFocus, c.input.box)
+      c.input.ask = nil
+    end
     S.Show(c.cover, false)
     return
   end
@@ -501,6 +532,13 @@ function S:DrawConfirm()
     y = detailY + S.Wrap(c.detail, ask.detail, spec.CONFIRM_DETAIL_SIZE, inner, S.COLOR.desc)
   end
   S.Show(c.detail, detailY ~= nil)
+  local input = ask.input and self:BuildConfirmInput(c)
+  if c.input then S.Show(c.input.holder, input and true or false) end
+  local inputY
+  if input then
+    inputY = y + spec.CONFIRM_GAP
+    y = inputY + spec.INPUT_HEIGHT
+  end
   local ruleY = y + spec.CONFIRM_GAP
   local buttonY = ruleY + spec.RULE + spec.CONFIRM_GAP
   local height = buttonY + spec.BUTTON_HEIGHT + pad
@@ -510,6 +548,20 @@ function S:DrawConfirm()
   self.Client.LayMobileJournalFrame(c.frame, c.box, S.S(journal.FRAME_UNIT))
   S.Pin(c.text, "TOP", c.box, "TOP", 0, -textY)
   if detailY then S.Pin(c.detail, "TOP", c.box, "TOP", 0, -detailY) end
+  if input then
+    local field = spec.INPUT_HEIGHT
+    S.At(input.holder, pad, inputY, inner, field, c.box)
+    self.Client.PlaceMobileJournalSlices(input.slices, input.holder, S.S(field))
+    local top = self.Client.GetMobileJournalSearchTop(field, journal.SEARCH_TEXT_SIZE)
+    S.Pin(input.box, "BOTTOMLEFT", input.holder, "BOTTOMLEFT", journal.FIELD_TEXT_X, 0)
+    self.Client.SetObjectSize(input.box, S.S(inner - journal.FIELD_TEXT_X - 16), S.S(field - top))
+    self.Client.SizeMobileJournalSearchBox(input.box, S.S(journal.SEARCH_TEXT_SIZE))
+    -- Filled once per question: a redraw must not undo what was typed.
+    if input.ask ~= ask then
+      input.ask = ask
+      pcall(input.box.SetText, input.box, ask.input)
+    end
+  end
   S.At(c.rule, pad - 10, ruleY, inner + 20, spec.RULE, c.box)
 
   local each = math.min(spec.BUTTON_WIDTH, (inner - spec.BUTTON_GAP) / 2)
@@ -539,10 +591,13 @@ end
 -- A tap on the box's buttons: closes it, and runs the answer on accept.
 function S:Answer(choice)
   local ask = self.asking
+  local input = self.confirm and self.confirm.input
+  local text
+  if ask and ask.input and input then text = self.Client.GetMobileJournalSearchText(input.box) end
   self.asking = nil
   self:DrawConfirm()
   if ask and choice == "accept" and type(ask.onAccept) == "function" then
-    if not pcall(ask.onAccept) then self.errors = self.errors + 1 end
+    if not pcall(ask.onAccept, text) then self.errors = self.errors + 1 end
   end
 end
 
@@ -1167,6 +1222,39 @@ function S:TextBlock(row, item, width)
   return height
 end
 
+-- A selected option row's `buttons`, left of its check; nil `item` hides them.
+function S:DrawOptionButtons(row, item, height)
+  local spec = S.SPEC
+  local list = item and item.buttons or nil
+  local count = list and table.getn(list) or 0
+  local made = row.optionButtons or {}
+  row.optionButtons = made
+  local right = self.rowWidth - spec.PAD_X / 2 - spec.CHECK - spec.CONTROL_GAP
+  local n
+  for n = 1, math.max(count, table.getn(made)) do
+    if n <= count and not made[n] then
+      made[n] = self:FacedButton("Row" .. row.index .. "Option" .. n, row, "Button_Dark")
+      if made[n] then made[n].uuiAction = "optionbutton" end
+    end
+    local button, entry = made[n], n <= count and list[n] or nil
+    if button then
+      S.Show(button, entry ~= nil)
+      if entry then
+        button.uuiSubject = entry
+        local x = right - (count - n + 1) * spec.OPTION_BUTTON - (count - n) * spec.CONTROL_GAP
+        S.At(button, x, (height - spec.ACTION_HEIGHT) / 2, spec.OPTION_BUTTON, spec.ACTION_HEIGHT, row)
+        self.Client.PlaceMobileJournalSlices(button.slices, button, S.S(spec.ACTION_HEIGHT))
+        local enabled = entry.enabled ~= false
+        S.Tint(button.slices, enabled and 1 or 0.45)
+        local color = not enabled and S.COLOR.off or
+          (entry.danger and S.COLOR.danger or self.Client.MOBILE_JOURNAL.COLOR.tabSelected)
+        S.Fit(button.label, entry.button or "", spec.ACTION_SIZE, spec.OPTION_BUTTON - 36, color)
+        S.Pin(button.label, "CENTER", button, "CENTER", 0, 2)
+      end
+    end
+  end
+end
+
 -- Hides everything a pooled row shows besides its title.
 function S:ClearRow(row, item)
   S.Show(row.stripe, false)
@@ -1178,6 +1266,7 @@ function S:ClearRow(row, item)
   S.Show(row.state, false)
   S.Show(row.check, false)
   S.Show(row.action, false)
+  self:DrawOptionButtons(row, nil)
   self:DrawStepper(row, item, nil, nil)
   self:DrawChoices(row, item, nil, nil)
   self:DrawInput(row, item, nil, nil)
@@ -1213,7 +1302,11 @@ function S:DrawRow(row, item, top, measure)
   elseif kind == "info" then control = item.status and (spec.INFO_WIDTH + spec.CONTROL_GAP) or 0
   elseif kind == "toggle" then control = spec.SWITCH_WIDTH + spec.CONTROL_GAP
   elseif kind == "action" then control = spec.ACTION_WIDTH + spec.CONTROL_GAP
-  elseif kind == "option" then control = spec.CHECK + spec.CONTROL_GAP
+  elseif kind == "option" then
+    control = spec.CHECK + spec.CONTROL_GAP
+    if item.buttons and self:Value(item) == item.value then
+      control = control + table.getn(item.buttons) * (spec.OPTION_BUTTON + spec.CONTROL_GAP)
+    end
   elseif kind == "stepper" then control = spec.STEP_BUTTON * 2 + spec.STEP_VALUE + spec.CONTROL_GAP end
   local textWidth = width - textX - control - spec.PAD_X / 2
   local text = self:TextBlock(row, item, textWidth)
@@ -1272,6 +1365,8 @@ function S:DrawRow(row, item, top, measure)
   if kind == "option" then
     S.At(row.check, width - spec.PAD_X / 2 - spec.CHECK, (height - spec.CHECK) / 2, spec.CHECK, spec.CHECK, row)
   end
+
+  self:DrawOptionButtons(row, selected and item or nil, height)
 
   local action = row.action
   S.Show(action, kind == "action")
@@ -1886,10 +1981,15 @@ function S:OnTap(button)
     return
   end
   if (action == "row" or action == "choose" or action == "action" or action == "step" or
-      action == "selectinput" or action == "inputbutton") and self:TapBlocked(self) then
+      action == "selectinput" or action == "inputbutton" or action == "optionbutton") and
+      self:TapBlocked(self) then
     return
   end
-  if action == "selectinput" then
+  if action == "optionbutton" then
+    S.Press(button)
+    self:RunAction(subject)
+    return
+  elseif action == "selectinput" then
     self:SelectInput(subject)
     return
   elseif action == "inputbutton" then

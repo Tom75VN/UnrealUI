@@ -130,6 +130,10 @@ M.texture = {
   -- Available-quest mark drawn on a bag/bank item that begins a quest; the
   -- 32x32 type-2 TGA ported unchanged from pandaUI's core/media.lua.
   questStarter = "Interface\\AddOns\\unrealUI\\media\\Textures\\quest-starter",
+  -- Gear advisor arrows on bag and bank gear (core/gearadvisor.lua): a copy
+  -- of unrealQuest's media/Textures/Rewards/GearAdvisor.tga (user request,
+  -- 2026-12-11), a 128x128 2x2 atlas of 64px cells.
+  gearAdvisor = "Interface\\AddOns\\unrealUI\\media\\Textures\\gear-advisor",
   -- World map "Zoom" hint (modules/worldmapzoom.lua), as in PandaMap (user
   -- request, 2026-11-27). Copied unchanged from pandaUI's
   -- media/Textures/mousewheel-zoom.tga: supplied by the pandaUI author
@@ -204,6 +208,9 @@ M.texture = {
 
 M.petHappiness = {
   size = 24,
+  -- Pet frame badge on mobile, over each theme's own size (user request,
+  -- 2026-12-11).
+  mobileScale = 1.3,
   -- Pet tab (modules/character.lua, petSummary): how far UnrealUI's icon sits
   -- above the native PetPaperDollPetInfo spot it is placed from. Set by eye
   -- on the Classic WoW page and applied to every theme so all three match
@@ -3307,6 +3314,17 @@ M.modernWow.bags = {
     -- outline (vertex colour only, the file is unchanged).
     frameColor = { 0.55, 0.55, 0.55, 1 },
   },
+  -- Item slots wear WoW Forever's own frames (user request, 2026-12-11), as
+  -- its ItemButtonTemplate does: UI-Quickslot2 on every slot and the
+  -- chamfered WhiteIconFrame, tinted by quality, over it. `slot` above stays
+  -- on the header icons and loot rows. item-slot is the 39px of Quickslot2's
+  -- 64px canvas that frame its 37px button; `border` keeps that ratio.
+  itemSlot = {
+    texture = "Interface\\AddOns\\unrealUI\\media\\Textures\\forever-wow\\ui\\item-slot",
+    quality = "Interface\\AddOns\\unrealUI\\media\\Textures\\forever-wow\\ui\\item-quality",
+    border = 39 / 37,
+    fill = { 0.086, 0.078, 0.078, 1 },
+  },
   -- Retail Combined Bags draws Interface\Store\store-item-highlight at its
   -- native 64x64 size around a 37x37 item button. Preserve that proportion
   -- when UnrealUI's compact slots highlight the contents of a hovered bag.
@@ -5024,11 +5042,10 @@ M.modernWow.text = {
   -- and gold on every one of them carries no hierarchy. The target's reaction
   -- is still shown by the reaction bar's vertex colour, which is unchanged.
   nameColor = { 0.93, 0.73, 0.00, 1.00 },
-  -- The target's name and level, black with no shadow over the reaction wash
-  -- (user request, 2026-09-29). The level's difficulty colour moves to the
-  -- portrait ring (M.modernWow.texture.targetRingTint), overriding nameColor
-  -- on that frame.
-  targetInk = { 0.00, 0.00, 0.00, 1.00 },
+  -- The target's name and level while the level's difficulty colour sits on
+  -- the portrait ring (M.modernWow.texture.targetRingTint), overriding
+  -- nameColor on that frame. White: never black (user request, 2026-12-10).
+  targetInk = { 1.00, 1.00, 1.00, 1.00 },
   -- The power bar's percentage, relative to the value at the other end of that
   -- same row. Nominally they share a Y, but a LEFT/RIGHT anchor pins a
   -- FontString's vertical centre rather than its baseline, so two readouts of
@@ -6189,6 +6206,18 @@ M.questStarter = {
   height = 13,
   inset = 1,
   texCoord = { 0, 19 / 32, 0, 1 },
+}
+
+-- Gear advisor arrow on a bag or bank item that can be worn (core/gearadvisor.lua),
+-- flush in the slot's bottom-right corner as on unrealQuest's reward tiles.
+-- Atlas cells as unrealQuest's: green arrow top-right; the downward red arrow
+-- is the bottom-right cell with top and bottom swapped.
+M.gearAdvisor = {
+  texture = M.texture.gearAdvisor,
+  share = 0.5,
+  inset = 1,
+  upgrade = { 0.5, 1, 0, 0.5 },
+  worse = { 0.5, 1, 1, 0.5 },
 }
 
 -- Category view of the bag and bank windows (modules/bagcategoryview.lua).

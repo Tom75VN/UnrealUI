@@ -3891,6 +3891,14 @@ function U.HideConfirm(owner)
   end
 end
 
+-- True while any confirmation is up: a caller that is not answering the
+-- player (core/profilesend.lua's incoming offer) waits instead of replacing it.
+function U.IsConfirmShown()
+  return (confirmDialog and confirmDialog:IsShown()) or
+         (confirmDialogWow and confirmDialogWow:IsShown()) or
+         (confirmDialogEdit and confirmDialogEdit:IsShown()) or false
+end
+
 -- Mouse-wheel scrolling for an addon-owned list.
 --
 -- Wheel input is confirmed dead on a plain addon Frame here: it is swallowed by
