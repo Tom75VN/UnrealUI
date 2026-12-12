@@ -538,8 +538,8 @@ function np.RaidIndex(overlay)
     end
   end
   local region = overlay.parts.raidicon
-  if not region or not np.Call(region, "IsShown") then return nil end
-  local left, top = np.Call(region, "GetTexCoord")
+  if not region or not np.Read(region, "IsShown") then return nil end
+  local left, top = np.Read(region, "GetTexCoord")
   left, top = tonumber(left), tonumber(top)
   if not left or not top then return nil end
   local index = math.floor(top * 4 + 0.5) * 4 + math.floor(left * 4 + 0.5) + 1

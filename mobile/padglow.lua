@@ -44,8 +44,9 @@ UnrealUIMobile.padGlow = PG
 local Glow = {}
 
 function PG.Get(object, method, a)
-  if not object or type(object[method]) ~= "function" then return nil end
-  local ok, r1, r2 = pcall(object[method], object, a)
+  local fn = object and object[method]
+  if not fn then return nil end
+  local ok, r1, r2 = pcall(fn, object, a)
   if ok then return r1, r2 end
   return nil
 end

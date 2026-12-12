@@ -165,8 +165,9 @@ function interact.PadActive()
 end
 
 local function Read(object, method)
-  if not object or type(object[method]) ~= "function" then return nil end
-  local ok, a, b = pcall(object[method], object)
+  local fn = object and M.Method(object, method)
+  if not fn then return nil end
+  local ok, a, b = pcall(fn, object)
   if ok then return a, b end
   return nil
 end

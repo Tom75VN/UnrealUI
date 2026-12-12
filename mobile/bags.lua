@@ -36,6 +36,8 @@ bw.name = "UnrealUIMobileBags"
 bw.art = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\bags\\"
 bw.mobileArt = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\"
 bw.media = "Interface\\AddOns\\unrealUI\\media\\"
+-- The glow round the slot the item panel or a move is on.
+bw.markArt = bw.media .. "Textures\\modern-wow\\ui\\talents\\icon-alert"
 
 -- Window, detail panel and screen room, in reference units. The height is
 -- the screen's less a margin, so every phone gets the full height.
@@ -382,6 +384,8 @@ function bw.CloseButton(window, size, onClick, top)
   b:SetScript("OnLeave", Up)
   b:SetScript("OnHide", Up)
   b:SetScript("OnClick", onClick)
+  -- The controller's B presses it; its focus does not start on it (windowpad.lua).
+  b.uuiPadClose = true
   return b
 end
 
@@ -583,6 +587,7 @@ function bw.Paint(b)
     text = count > 1 and tostring(count) or ""
   end
   b.hasItem = texture and e.slot and true or false
+  if b.hasItem then quality = M.ItemQuality(link, quality) end
 
   if b.texture ~= texture then
     b.texture = texture
@@ -746,6 +751,15 @@ function bw.PaintMark(owner)
   mark:SetWidth(size)
   mark:SetHeight(size)
   mark:SetFrameLevel(found:GetFrameLevel() + 3)
+  -- The glow takes the slot's quality colour, on the grey copy of the art (a
+  -- tint on the gold muddies it); gold without one.
+  local color = found.rimColor ~= bw.gold and found.rimColor or nil
+  if mark.color ~= color then
+    mark.color = color
+    mark.glow:SetTexture(color and bw.art .. "SelectGlowGrey" or bw.markArt)
+    mark.glow:SetVertexColor(color and color[1] or 1, color and color[2] or 1,
+                             color and color[3] or 1)
+  end
   mark:Show()
 end
 
@@ -1347,7 +1361,8 @@ function bw.Greys()
     for slot = 1, M.ContainerSlotCount(bag) do
       local texture, _, locked, quality = M.ContainerSlotInfo(bag, slot)
       local link = texture and M.ContainerSlotLink(bag, slot)
-      if link and tonumber(quality) == 0 and not locked and not M.IsFavoriteLink(link) then
+      if link and M.ItemQuality(link, quality) == 0 and not locked and
+         not M.IsFavoriteLink(link) then
         table.insert(list, { bag = bag, slot = slot, link = link })
       end
     end
@@ -1367,7 +1382,7 @@ function bw.RunGreys(items, sell)
       return
     end
     local _, _, locked, quality = M.ContainerSlotInfo(item.bag, item.slot)
-    if locked or tonumber(quality) ~= 0 or
+    if locked or M.ItemQuality(item.link, quality) ~= 0 or
        M.ContainerSlotLink(item.bag, item.slot) ~= item.link then
       return
     end
@@ -1640,7 +1655,8 @@ function bw.BuildGrid(owner)
   local mark = CreateFrame("Frame", nil, owner.list)
   owner.mark = mark
   pcall(mark.EnableMouse, mark, false)
-  local glow = bw.Texture(mark, "OVERLAY", bw.media .. "Textures\\modern-wow\\ui\\talents\\icon-alert")
+  local glow = bw.Texture(mark, "OVERLAY", bw.markArt)
+  mark.glow = glow
   glow:SetAllPoints(mark)
   mark:Hide()
 end

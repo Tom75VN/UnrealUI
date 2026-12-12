@@ -9,9 +9,12 @@
 -- one (98 units, icon 83); the others are 68 (icon 57).
 --
 -- There is no mask API and SetPortraitToTexture draws nothing, so the icon is
--- drawn as horizontal strips cut to a circle under a bronze rim
--- (knowledge.json / textures.round_icon_by_horizontal_slices,
--- .claude-shared/mobile-client.md "Round icons"). The native icon is hidden
+-- drawn as a few overlapping rectangles whose corners and notches all lie
+-- under a bronze rim (round.Rect; knowledge.json /
+-- textures.round_icon_by_horizontal_slices). As few as the rim can hide: a
+-- frame costs by its visible textures (actionbars.frame_cost_scales_with_regions),
+-- and 16 strips per icon made the sound stutter (player report 2026-12-12: gone
+-- with the square desktop style). The native icon is hidden
 -- and its path is read from GetActionTexture, never from the native region.
 --
 -- Square state art is swapped for round art: normal (cleared after every
@@ -27,27 +30,27 @@ M.roundButtons = round
 
 local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\"
 -- Rings from tools/make_mobile_spell_rings.py. ringDisc sizes pre-rounded
--- icons. The strip discs are wider: every step of the edge must fall between
--- the ring's inner edge (measured: small up to 0.85, main up to 0.83) and the
--- end of its solid metal (0.94), so only the ring's smooth edge is seen.
+-- icons. The strip discs are wider: they are how far the pieces' corners reach.
+-- With 4 pieces the notches between them reach in to 0.894 of it, and both must
+-- fall on the ring's solid metal (measured: small 0.85-0.96, main 0.83-0.96).
 round.ringPath = TEXTURES .. "small-spell-ring"
 round.ringLargePath = TEXTURES .. "small-spell-ring-large"  -- bigger buttons
 round.ringDisc = 0.875
 round.mainRingPath = TEXTURES .. "main-spell-ring"
-round.stripDisc = 0.9
+round.stripDisc = 0.958
 -- The radius the ring leaves visible: the icon is fitted to it, so only the
 -- square's corners are cut (user request 2026-12-08). The strips past it, up
 -- to the disc, hide under the ring and take the icon's trimmed border.
 round.ringView = 0.84
 round.mainRingView = 0.82
-round.mainStripDisc = 0.88
+round.mainStripDisc = 0.945
 round.pushedPath = TEXTURES .. "actionbutton-pushed"
 round.highlightPath = TEXTURES .. "actionbutton-highlight"
 round.checkedPath = TEXTURES .. "actionbutton-checked"
 round.flashPath = TEXTURES .. "actionbutton-flash"
 
 round.count = 10           -- ActionButton1-8 form the HUD arc; 9-10 held pages
-round.strips = 16          -- 16 strips look the same as baked art at 64 px
+round.strips = 4           -- pieces of one icon: 3 show past the small ring's edge
 round.crop0 = 0.08         -- trim the icon's own square border
 round.crop1 = 0.92
 round.iconShare = 83.04 / 98.16   -- icon side / button side, measured
@@ -62,8 +65,9 @@ local function Global(name)
 end
 
 local function Call(object, method, a, b, c, d)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2 = pcall(object[method], object, a, b, c, d)
+  local fn = object and M.Method(object, method)
+  if not fn then return false end
+  local ok, r1, r2 = pcall(fn, object, a, b, c, d)
   if ok then return true, r1, r2 end
   return false
 end
@@ -124,16 +128,13 @@ function round.Build(button, name)
   return st
 end
 
--- Strip `n` of a disc of radius `r`: its top (from the centre, up), height and
--- half width. The strips are cut at equal angles, not equal heights, so they
--- are thin where the circle turns flat and the steps stay small, with the same
--- number of textures.
-function round.Band(n, r)
-  local step = math.pi / round.strips
-  local top = r * math.cos((n - 1) * step)
-  local bottom = r * math.cos(n * step)
-  local mid = (top + bottom) / 2
-  return top, top - bottom, math.sqrt(r * r - mid * mid)
+-- Piece `n` of `count` that together fill a disc: its half width and half
+-- height. All are centred and overlap, from tall and narrow to low and wide,
+-- each showing its own part of the same picture. Their corners lie at `r`, the
+-- notches between them at r * sqrt(count / (count + 1)): the closest to a
+-- circle that many rectangles can get.
+function round.Rect(n, count, r)
+  return r * math.sqrt(n / (count + 1)), r * math.sqrt((count + 1 - n) / (count + 1))
 end
 
 function round.Scale(button)
@@ -142,8 +143,8 @@ function round.Scale(button)
 end
 
 -- Strip geometry for the button's current size and scale: the client resizes
--- it, and hudarc.lua / Edit Mode rescale it. Strips hang from the button's
--- centre, as the ring does, so the two cannot drift apart sideways; points
+-- it, and hudarc.lua / Edit Mode rescale it. Pieces hang from the button's
+-- centre, as the ring does, so the two cannot drift apart; points
 -- set at an earlier scale left the icon off the ring (user report 2026-12-08).
 function round.Layout(button, st)
   local ok, size = Call(button, "GetWidth")
@@ -168,13 +169,12 @@ function round.Layout(button, st)
   local n
   for n = 1, round.strips do
     local tex = st.strips[n]
-    local top, h, hw = round.Band(n, r)
+    local hw, hh = round.Rect(n, round.strips, r)
     tex:ClearAllPoints()
     tex:SetWidth(hw * 2)
-    tex:SetHeight(h)
-    tex:SetPoint("TOP", button, "CENTER", 0, top)
-    tex:SetTexCoord(mid - hw * per, mid + hw * per,
-      mid - top * per, mid - (top - h) * per)
+    tex:SetHeight(hh * 2)
+    tex:SetPoint("CENTER", button, "CENTER", 0, 0)
+    tex:SetTexCoord(mid - hw * per, mid + hw * per, mid - hh * per, mid + hh * per)
     st.inDisc[n] = true
   end
 end
@@ -205,6 +205,14 @@ end
 
 function round.MuteIcon(st)
   round.Park(st.icon)
+end
+
+-- The timer's check: writes only to an icon shown again or moved back.
+function round.KeepIconMuted(st)
+  if not st.icon then return end
+  local _, shown = Call(st.icon, "IsShown")
+  local _, point, relative = Call(st.icon, "GetPoint", 1)
+  if shown or point ~= "TOPRIGHT" or relative ~= UIParent then round.MuteIcon(st) end
 end
 
 -- Re-lays a built button after a size or scale change.
@@ -674,9 +682,14 @@ end
 -- three things re-lay it. A parent's rescale reaches a button with no native
 -- update: size and scale are re-checked on a short tick. A screen change may
 -- keep both values: every icon is re-laid then. For any cause not known, one
--- icon per tick is re-laid anyway, the longest waiting first (few calls).
+-- icon on screen per healPeriod is re-laid anyway, the longest waiting first,
+-- and a button back on screen at once. Not every button on every tick: 80
+-- layout writes each time kept the game laying out its HUD without a pause
+-- (more writes than the client's own HUD, 2026-12-12).
 round.watch = CreateFrame("Frame", nil, UIParent)
 round.watchPeriod = 0.2
+round.hiddenPeriod = 1   -- for buttons not on screen (stance set, empty pet bar)
+round.healPeriod = 0.6
 round.watchLast = 0
 
 function round.Invalidate()
@@ -691,15 +704,24 @@ function round.Watch()
   if now - round.watchLast < round.watchPeriod then return end
   round.watchLast = now
   local st, button, oldest
+  local all = now >= (round.hiddenAt or 0)
+  if all then round.hiddenAt = now + round.hiddenPeriod end
   for st, button in pairs(round.laid) do
-    if not oldest or (st.healed or 0) < (oldest.healed or 0) then oldest = st end
-  end
-  if oldest then oldest.stale, oldest.healed = true, now end
-  for st, button in pairs(round.laid) do
-    round.Layout(button, st)
-    round.MuteIcon(st)   -- a native re-anchor outside the hooks
     local _, visible = Call(button, "IsVisible")
+    visible = visible and true or false
+    if visible and not st.onScreen then st.stale, st.healed = true, now end
+    st.onScreen = visible
+    if visible and (not oldest or (st.healed or 0) < (oldest.healed or 0)) then oldest = st end
+    if visible or all or st.stale then
+      round.Layout(button, st)
+      round.KeepIconMuted(st)   -- a native re-anchor outside the hooks
+    end
     if visible and not st.plain then round.Usable(button, st) end
+  end
+  -- Re-laid on the next tick.
+  if oldest and now >= (round.healAt or 0) then
+    round.healAt = now + round.healPeriod
+    oldest.stale, oldest.healed = true, now
   end
 end
 

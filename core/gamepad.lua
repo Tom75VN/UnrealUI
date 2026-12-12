@@ -51,6 +51,56 @@ function pad.Detect()
   return "unknown"
 end
 
+-- Camera follow: while a pad drives an auto-run, the character turns with the
+-- camera, as with the right button on desktop. Standing, the camera stays free;
+-- walking with the stick, the client turns the character itself. Following
+-- ends auto-run, so autofollow needs no check of its own.
+local look = {}
+
+function look.Running()
+  return pad.Active() and Flag("IsAutoRunning")
+end
+
+if U.IsMobileClient() then
+  -- AlignCharacterYawToCamera is what the touch move stick calls while walking.
+  -- Documented protected, it runs from addon code on Android (MuMu 2026-12-11);
+  -- MouselookStart does nothing there.
+  look.align = U.G("AlignCharacterYawToCamera")
+
+  function look.Align()
+    if not look.Running() then return end
+    local ok, taxi = Call("UnitOnTaxi", "player")
+    if ok and taxi and taxi ~= 0 then return end
+    pcall(look.align)
+  end
+
+  if type(look.align) == "function" then
+    U.RegisterUpdate("gamepad.look", 0, look.Align)
+  end
+else
+  -- Desktop holds mouse look on. Not over a window or ground targeting, which
+  -- need the cursor.
+  function look.Wanted()
+    if not look.Running() then return false end
+    return not (Flag("IsGamepadCursorActive") or Flag("SpellIsTargeting"))
+  end
+
+  function look.Update()
+    if look.Wanted() then
+      if Flag("IsMouselooking") then return end
+      if Call("MouselookStart") then look.held = true end
+    elseif look.held then
+      look.held = false
+      -- A right-button drag has taken the mouse look over: stopping it here
+      -- would cut the player's own camera turn.
+      local ok, down = Call("IsMouseButtonDown", "RightButton")
+      if not (ok and down and down ~= 0) then Call("MouselookStop") end
+    end
+  end
+
+  U.RegisterUpdate("gamepad.look", 0.1, look.Update)
+end
+
 local function Show(name, a)
   local ok, v = Call(name, a)
   if not ok then return v == "missing" and "missing" or "error" end

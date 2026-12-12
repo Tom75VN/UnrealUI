@@ -35,8 +35,9 @@ local bar = {
   legendHeight = 20,
   slotGlyph = 32,       -- button glyph at a slot's top right (Forever units)
   pages = 4,
-  strips = 16,
+  strips = 5,           -- pieces of a round icon (roundbuttons.lua round.Rect)
   iconShare = 0.92,     -- round icon / ring: its edge stays under the metal
+  stripReach = 1.052,   -- the pieces' corners / that icon: on the metal, 0.97 of the ring
   period = 0.2,         -- s between button refreshes (stock range check rate)
   slow = 1,             -- s between glyph style and API lookups
   settle = 2,           -- no binding writes this long after load
@@ -226,8 +227,9 @@ bar.commands = {
 }
 
 local function Call(object, method, a, b, c, d, e)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2, r3 = pcall(object[method], object, a, b, c, d, e)
+  local fn = object and object[method]
+  if not fn then return false end
+  local ok, r1, r2, r3 = pcall(fn, object, a, b, c, d, e)
   if ok then return true, r1, r2, r3 end
   return false
 end
@@ -309,27 +311,22 @@ function bar.Place(region, x, y)
   end
 end
 
--- Round icons are horizontal strips cut to a circle (no mask API;
--- textures.round_icon_by_horizontal_slices), made on `parent` around `button`.
+-- Round icons are a few overlapping rectangles whose corners lie under the
+-- ring, as the touch HUD's (roundbuttons.lua round.Rect), made on `parent`
+-- around `button`.
 function bar.Strips(parent, button, size)
   local st = {}
-  local half = size / 2
-  local h = size / bar.strips
   local n
   for n = 1, bar.strips do
-    local mid = math.abs((n - 0.5) * h - half)
-    if mid < half then
-      local hw = math.sqrt(half * half - mid * mid)
-      local tex = parent:CreateTexture(nil, "ARTWORK")
-      tex:SetWidth(hw * 2)
-      tex:SetHeight(h)
-      tex:SetPoint("TOP", button, "CENTER", 0, half - (n - 1) * h)
-      tex.uuiCoord = {
-        0.08 + (half - hw) / size * 0.84, 0.08 + (half + hw) / size * 0.84,
-        0.08 + (n - 1) * h / size * 0.84, 0.08 + n * h / size * 0.84 }
-      tex.uuiRect = { 0, half - (n - 1) * h, hw * 2, h }   -- see bar.Fit
-      table.insert(st, tex)
-    end
+    local hw, hh = bar.M.roundButtons.Rect(n, bar.strips, size / 2 * bar.stripReach)
+    local tex = parent:CreateTexture(nil, "ARTWORK")
+    tex:SetWidth(hw * 2)
+    tex:SetHeight(hh * 2)
+    tex:SetPoint("TOP", button, "CENTER", 0, hh)
+    tex.uuiCoord = { 0.5 - hw / size * 0.84, 0.5 + hw / size * 0.84,
+      0.5 - hh / size * 0.84, 0.5 + hh / size * 0.84 }
+    tex.uuiRect = { 0, hh, hw * 2, hh * 2 }   -- see bar.Fit
+    table.insert(st, tex)
   end
   return st
 end
@@ -348,7 +345,7 @@ bar.viewCount = 6
 bar.petView = 5
 bar.fixedPath = {}
 
--- The icon regions of one button inside a view: strips for a round slot, one
+-- The icon regions of one button inside a view: pieces for a round slot, one
 -- texture inset in the slot art for a square one (follows its pressed size).
 function bar.Icons(view, button)
   local s = bar.scale
@@ -625,36 +622,28 @@ function bar.InteractIcon()
   return path, idle, native and true or false
 end
 
--- Client art fills its square, which the round crop would cut: it gets strips
--- of its own, smaller and whole.
+-- Client art fills its square, which the round crop would cut: it gets a
+-- texture of its own, smaller and whole.
 bar.wholeShare = 0.7
 
-function bar.WholeStrips(parent, button, size)
-  local st = {}
-  local half = size / 2
-  local h = size / bar.strips
-  local n
-  for n = 1, bar.strips do
-    local y = half - (n - 1) * h
-    local tex = parent:CreateTexture(nil, "ARTWORK")
-    tex:SetWidth(size)
-    tex:SetHeight(h)
-    tex:SetPoint("TOP", button, "CENTER", 0, y)
-    tex.uuiCoord = { 0, 1, (n - 1) / bar.strips, n / bar.strips }
-    tex.uuiRect = { 0, y, size, h }
-    table.insert(st, tex)
-  end
-  return { regions = st, path = false }
+function bar.WholeIcon(parent, button, size)
+  local tex = parent:CreateTexture(nil, "ARTWORK")
+  tex:SetWidth(size)
+  tex:SetHeight(size)
+  tex:SetPoint("TOP", button, "CENTER", 0, size / 2)
+  tex.uuiCoord = { 0, 1, 0, 1 }
+  tex.uuiRect = { 0, size / 2, size, size }
+  return { regions = { tex }, path = false }
 end
 
 -- Draws the client art `path` in a view's icon set (nil hides it); returns the
--- strips drawn.
+-- set drawn.
 function bar.PaintNative(view, set, button, path)
   local want
   if path then
     want = set.native
     if not want then
-      want = bar.WholeStrips(view, button,
+      want = bar.WholeIcon(view, button,
         button.spec.size * bar.wholeShare * bar.scale)
       set.native = want
     end
@@ -1331,9 +1320,11 @@ function bar.ReadContext()
   -- (gamepadmenu.lua): no press reaches the action bar while one is open.
   local qa, dialogs, unitMenu = bar.M.quickActions, bar.M.dialogPad, bar.M.gamepadMenu
   local merchant, radial = bar.M.merchantPad, bar.M.radialPad
+  -- Any other window (windowpad.lua) is the same.
+  local windows = bar.M.windowPad
   ctx.menu = (qa and qa.IsOpen()) or (dialogs and dialogs.Active() ~= nil)
     or (merchant and merchant.Active()) or (radial and radial.Active())
-    or (unitMenu and unitMenu.open) or false
+    or (unitMenu and unitMenu.open) or (windows and windows.Active()) or false
   local attack = bar.CanAttack()
   if attack ~= ctx.attack then
     ctx.attack = attack
@@ -1550,9 +1541,11 @@ function bar.Press(id, down)
   -- a held button's release still counts, so it never stays down.
   local pad, dialogs, unitMenu = bar.M.quickPad, bar.M.dialogPad, bar.M.gamepadMenu
   local merchant, radial = bar.M.merchantPad, bar.M.radialPad
+  local windows = bar.M.windowPad
   if (pad and pad.Handle(id, down)) or (dialogs and dialogs.Handle(id, down))
     or (merchant and merchant.Handle(id, down)) or (radial and radial.Handle(id, down))
-    or (unitMenu and unitMenu.Handle(id, down)) then
+    or (unitMenu and unitMenu.Handle(id, down))
+    or (windows and windows.Handle(id, down)) then
     if bar.holdButtons[id] and not down then bar.down[id] = nil end
     bar.tapping, bar.backAt = nil, nil
     return

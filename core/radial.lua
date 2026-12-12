@@ -6,9 +6,9 @@
 -- counter-clockwise from east, same three pages, same emote page and
 -- Sit / Stand context actions.
 --
--- Forever picks a segment with the right stick and releases to confirm. This
--- client gives addons no stick input, so a segment is chosen by pointing
--- (mouse hover, a tap) or, with a controller, by the D-pad (R.Handle).
+-- Forever picks a segment with the right stick and releases to confirm. Here
+-- a segment is chosen by pointing (mouse hover, a tap) or, with a controller,
+-- by the left stick (R.StickDir, fed by mobile/radial.lua).
 --
 -- OPie's interaction options (RADIAL_ROADMAP.md, Phase 1), in the profile:
 -- "release" (OPie's Quick mode: let go of Start on the focused segment to
@@ -712,7 +712,10 @@ end
 -- keeps only one level of tables in a module's settings (core/config.lua).
 R.ringMax = 8
 
+-- No custom rings on the mobile client (user request 2026-12-12): HasRing is
+-- false there, so a stored "ring:<id>" segment falls back to the default one.
 function R.HasRing(id)
+  if U.mobile then return false end
   local config = R.Config()
   local rings = config and config.rings
   return rings ~= nil and rings[tonumber(id) or 0] == true
@@ -871,7 +874,7 @@ end
 
 function R.NewRing()
   local config = R.Config()
-  if not config then return nil end
+  if U.mobile or not config then return nil end
   if type(config.rings) ~= "table" then config.rings = {} end
   local id
   for id = 1, R.ringMax do
@@ -927,6 +930,7 @@ function R.makers.ring(arg)
       run = function() R.OpenSub("emotes") end }
   end
   if arg == "new" then
+    if U.mobile then return nil end
     return { label = "RADIAL_RING_NEW", family = "minimapsettings", keepOpen = true }
   end
   local id = tonumber(arg)
@@ -1612,6 +1616,7 @@ function R.BuildPicker()
 end
 
 R.pickTabs = { "menus", "items", "actions", "macros", "forms", "rings" }
+if U.mobile then R.pickTabs = { "menus", "items", "actions", "macros", "forms" } end
 -- Tab strip: shared tab tokens where the media layer has them (M.tab).
 R.tabTop, R.tabGap = 36, 3
 R.titleTop, R.listGap = 14, 14  -- title from the top; tabs to the list
@@ -1868,7 +1873,7 @@ function R.TabOf(key)
   if string.find(key, "^action:") then return "actions" end
   if string.find(key, "^form:") then return "forms" end
   if string.find(key, "^macro:") then return "macros" end
-  if string.find(key, "^ring:") then return "rings" end
+  if not U.mobile and string.find(key, "^ring:") then return "rings" end
   return "menus"
 end
 
@@ -2590,9 +2595,12 @@ function R.Special(name)
   if type(special) == "table" then table.insert(special, name) end
 end
 
--- Escape closes the wheel (UISpecialFrames), but a controller's B means "back
--- one level" (R.Handle) and the client also closes that list's windows on B
--- (MuMu 2026-12-11). So the wheel leaves it while a controller drives.
+-- Escape closes the wheel (UISpecialFrames). It stays on that list with a
+-- controller too: the client's pad cursor runs only over such a window, and
+-- without it the left stick walked the character and never reached the wheel
+-- (user 2026-12-12). The client's B also closes that list's windows (MuMu
+-- 2026-12-11) while the wheel's B means "back one level" (R.Handle): the
+-- mobile client keeps the client's B off the open wheel (mobile/radial.lua).
 function R.EscapeCloses(on)
   local special = U.G("UISpecialFrames")
   if type(special) ~= "table" then return end
@@ -2872,6 +2880,42 @@ function R.Pad()
   return false
 end
 
+-- Draws pad button `id` on a texture; the client's file that has the pad
+-- sets it, so it is only called while R.Pad() is true.
+function R.PadGlyph() end
+
+R.glyphSize, R.glyphGap = 48, 4
+
+-- Controller buttons are always shown as their glyph, never named in text
+-- (.claude/rules/unreal-ui.md). Puts `id`'s glyph on `b`; nil hides it.
+function R.Glyph(b, id, point, to, toPoint, x)
+  local glyph = b.glyph
+  if not id then
+    if glyph then glyph:Hide() end
+    return
+  end
+  if not glyph then
+    glyph = b:CreateTexture(nil, "OVERLAY")
+    glyph:SetWidth(R.glyphSize)
+    glyph:SetHeight(R.glyphSize)
+    b.glyph = glyph
+  end
+  glyph:ClearAllPoints()
+  glyph:SetPoint(point, to, toPoint, x, 0)
+  R.PadGlyph(glyph, id)
+  glyph:Show()
+end
+
+-- A context row: its label, with the glyph of the button that runs it on the
+-- left and the pair centred.
+function R.ContextLabel(b, id, label)
+  b.text:ClearAllPoints()
+  b.text:SetPoint("CENTER", b, "CENTER",
+    id and (R.glyphSize + R.glyphGap) / 2 or 0, 0)
+  b.text:SetText(label)
+  R.Glyph(b, id, "RIGHT", b.text, "LEFT", -R.glyphGap)
+end
+
 -- A wheel on its way out takes no more input and counts as closed.
 function R.IsOpen()
   return R.root and not R.closeT and Truthy(R.root:IsShown()) or false
@@ -3043,7 +3087,9 @@ function R.PlaceDots()
     if show then
       b:ClearAllPoints()
       b:SetPoint("CENTER", R.header, "BOTTOM", (n == 1 and -1 or 1) * (count * 10 + 32), -31)
-      b.text:SetText(pad and (n == 1 and "LB" or "RB") or (n == 1 and "<" or ">"))
+      b.text:SetText(pad and "" or (n == 1 and "<" or ">"))
+      R.Glyph(b, pad and (n == 1 and "LB" or "RB") or nil,
+        "CENTER", b, "CENTER", 0)
       b:Show()
     else
       b:Hide()
@@ -3054,23 +3100,29 @@ end
 function R.PaintContext()
   local pad = R.Pad()
   local top, middle, last = R.context[1], R.context[2], R.context[3]
+  local b, x, y
+  if pad then b, x, y = "B", "X", "Y" end
+  -- The glyphs are taller than a row: a pad's two rows sit further apart (the
+  -- third is never shown with one).
+  middle:ClearAllPoints()
+  middle:SetPoint("CENTER", R.contextArt, "CENTER", 0,
+    pad and 40 - R.glyphSize - 2 or 0)
   if R.customizing then
-    top.text:SetText((pad and "B  " or "") .. R.Text("RADIAL_DONE"))
+    R.ContextLabel(top, b, R.Text("RADIAL_DONE"))
     if R.SubRing(R.sub) then
-      middle.text:SetText((pad and "X  " or "") .. R.Text("RADIAL_RING_OPTIONS"))
+      R.ContextLabel(middle, x, R.Text("RADIAL_RING_OPTIONS"))
     elseif R.sub == "questitems" then
-      middle.text:SetText((pad and "X  " or "") .. R.Text("RADIAL_QUEST_SHOW_ALL"))
+      R.ContextLabel(middle, x, R.Text("RADIAL_QUEST_SHOW_ALL"))
     else
-      middle.text:SetText(R.Text("RADIAL_RESET"))
+      R.ContextLabel(middle, nil, R.Text("RADIAL_RESET"))
     end
     middle:Show()
     last:Hide()
   elseif R.sub then
     local ring = R.SubRing(R.parent)
-    top.text:SetText((pad and "B  " or "")
-      .. (ring and R.RingName(ring) or R.Text("RADIAL_TITLE")))
+    R.ContextLabel(top, b, ring and R.RingName(ring) or R.Text("RADIAL_TITLE"))
     local mine = R.SubRing(R.sub)
-    middle.text:SetText((pad and "X  " or "") .. R.Text("RADIAL_CUSTOMIZE_BUTTON"))
+    R.ContextLabel(middle, x, R.Text("RADIAL_CUSTOMIZE_BUTTON"))
     -- A controller fills only the player's own rings; on the quest items page
     -- it hides and shows them.
     if mine or R.sub == "questitems" or (R.sub == "emotes" and not pad) then
@@ -3080,11 +3132,11 @@ function R.PaintContext()
     end
     last:Hide()
   else
-    top.text:SetText((pad and "Y  " or "") .. R.Text("RADIAL_EMOTES"))
-    middle.text:SetText((pad and "X  " or "") .. R.Text("RADIAL_SIT"))
+    R.ContextLabel(top, y, R.Text("RADIAL_EMOTES"))
+    R.ContextLabel(middle, x, R.Text("RADIAL_SIT"))
     middle:Show()
     -- Pointing only: a controller has no way to choose a segment to change.
-    last.text:SetText(R.Text("RADIAL_CUSTOMIZE_BUTTON"))
+    R.ContextLabel(last, nil, R.Text("RADIAL_CUSTOMIZE_BUTTON"))
     if pad then last:Hide() else last:Show() end
   end
   top.text:SetTextColor(R.gold[1], R.gold[2], R.gold[3])
@@ -3581,7 +3633,7 @@ function R.Open()
   end
   R.sub, R.parent, R.hover, R.focus, R.notice = nil, nil, nil, nil, nil
   R.CloseGameMenu()
-  R.EscapeCloses(not R.Pad())
+  R.EscapeCloses(true)
   R.Scale()
   R.Place()
   R.Layout()
@@ -3608,37 +3660,18 @@ end
 
 -- Controller ----------------------------------------------------------------
 
--- The D-pad moves the focus to the neighbour in that direction.
-R.dirs = { DU = { 0, 1 }, DD = { 0, -1 }, DL = { -1, 0 }, DR = { 1, 0 } }
-
-function R.Move(id)
-  local dir = R.dirs[id]
-  if not dir then return end
-  local best, bestScore
-  local n
-  local from = R.focus and R.seg[R.focus]
-  for n = 1, R.slots do
-    local seg = R.seg[n]
-    if R.items[n] and n ~= R.focus then
-      local score
-      if from then
-        local dx, dy = seg.x - from.x, seg.y - from.y
-        local dist = math.sqrt(dx * dx + dy * dy)
-        local along = (dx * dir[1] + dy * dir[2]) / dist
-        if along >= 0.5 then score = along * 1000 - dist end
-      else
-        score = (seg.x * dir[1] + seg.y * dir[2]) / R.radius * 1000
-      end
-      if score and (not bestScore or score > bestScore) then
-        best, bestScore = n, score
-      end
-    end
-  end
-  if best then
-    R.moved = true
-    R.focus = best
-    R.Light()
-  end
+-- The left stick picks the segment it points at, as Forever's stick does
+-- (GamepadRadial ProcessInput: the 45 degree sector of the stick's angle).
+-- The mobile client reads the direction from its pad cursor
+-- (mobile/radial.lua) and hands the slot that way here. An empty slot lights
+-- nothing; the focus stays for A (or Start's release).
+function R.StickDir(slot)
+  if not R.IsOpen() or R.closeT then return end
+  if not R.items[slot] then slot = nil end
+  if slot == R.focus then return end
+  if slot then R.moved = true end
+  R.focus = slot
+  R.Light()
 end
 
 -- A pad button while the wheel is open; true when the wheel took it.
@@ -3646,14 +3679,16 @@ function R.Handle(id, down)
   if not R.IsOpen() then return false end
   if id == "START" then return false end
   if not down then return true end
-  R.EscapeCloses(false) -- also a wheel opened by touch, now on the pad
   -- The picker and the ring options are the client's pad cursor's: it moves,
   -- presses, and its B hides the panel (their OnHide). Closing it here first
   -- made that B open the Game Menu (MuMu 2026-12-11).
   if R.pickSlot or R.RingOptionsShown() then return true end
+  -- The client's cursor also steps on the D-pad: that step picks nothing.
+  if id == "DU" or id == "DD" or id == "DL" or id == "DR" then R.dpadAt = GetTime() end
   if id == "A" then
     if R.focus then R.Trigger(R.focus) end
   elseif id == "B" then
+    R.padBackAt = GetTime() -- the client's own B follows (mobile/radial.lua)
     R.Back()
   elseif id == "LB" then
     R.Turn(-1)
@@ -3663,8 +3698,7 @@ function R.Handle(id, down)
     if not R.sub then R.OpenEmotes() end
   elseif id == "X" then
     if not R.sub or R.sub == "questitems" or R.SubRing(R.sub) then R.Context(2) end
-  else
-    R.Move(id)
   end
+  -- The D-pad picks nothing: the left stick does (R.StickDir).
   return true
 end

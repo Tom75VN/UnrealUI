@@ -58,8 +58,9 @@ function TT.Client()
 end
 
 function TT.Number(object, method)
-  if not object or type(object[method]) ~= "function" then return nil end
-  local ok, value = pcall(object[method], object)
+  local fn = object and object[method]
+  if not fn then return nil end
+  local ok, value = pcall(fn, object)
   if ok and type(value) == "number" then return value end
   return nil
 end

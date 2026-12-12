@@ -293,7 +293,7 @@ function bank.Item(bag, slot)
   local texture, count, _, quality = M.ContainerSlotInfo(bag, slot)
   local link = M.ContainerSlotLink(bag, slot)
   if not link then return nil end
-  local item = { l = link, q = tonumber(quality) }
+  local item = { l = link, q = M.ItemQuality(link, quality) }
   if type(texture) == "string" and string.find(texture, "\\", 1, true) then
     item.i = string.gsub(texture, "\\", "/")
     item.b = 1

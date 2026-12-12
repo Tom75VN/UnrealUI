@@ -63,8 +63,9 @@ local function Global(name)
 end
 
 local function Call(object, method, a, b, c, d, e)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2, r3, r4, r5 = pcall(object[method], object, a, b, c, d, e)
+  local fn = object and M.Method(object, method)
+  if not fn then return false end
+  local ok, r1, r2, r3, r4, r5 = pcall(fn, object, a, b, c, d, e)
   if ok then return true, r1, r2, r3, r4, r5 end
   return false
 end
@@ -126,9 +127,15 @@ pet.bars = {
 -- next frame-name check.
 function pet.Diagnose(bar)
   if bar.logged then return end
-  local log = { buttons = {} }
   local any
   local i
+  -- A character with no pet or stance never logs: nothing is read or built.
+  for i = 1, pet.count do
+    if bar.info(i) then any = true; break end
+  end
+  if not any then return end
+  any = nil
+  local log = { buttons = {} }
   for i = 1, pet.count do
     local name = bar.prefix .. i
     local button = Global(name)
@@ -1025,6 +1032,16 @@ function pet.HidePlate()
   end
 end
 
+-- An empty slot off screen, already drawn empty: nothing to style. Showing it
+-- asks for a pass (pet.Request).
+function pet.Idle(bar, i)
+  local name = bar.prefix .. i
+  local ps = pet.state[name]
+  if not ps or ps.path or bar.info(i) then return false end
+  local _, visible = Call(Global(name), "IsVisible")
+  return not visible
+end
+
 local function ApplyAll()
   pet.HidePlate()
   local b, i
@@ -1033,7 +1050,7 @@ local function ApplyAll()
     if Global(bar.prefix .. "1") then
       pet.Diagnose(bar)
       for i = 1, pet.count do
-        pet.Style(bar, i)
+        if not pet.Idle(bar, i) then pet.Style(bar, i) end
       end
     end
   end

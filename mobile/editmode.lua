@@ -1391,6 +1391,8 @@ end
 
 -- A tap that lands while the list moves, or just after a drag, only stops it.
 function E.TapBlocked()
+  -- A controller press (windowpad.lua): no finger, nothing to guard.
+  if UnrealUIMobile.padPress then return false end
   if E.velocity ~= 0 then
     E.velocity = 0
     return true

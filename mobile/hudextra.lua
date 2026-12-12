@@ -33,8 +33,9 @@ local function Global(name)
 end
 
 local function Call(object, method, a, b, c)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2, r3 = pcall(object[method], object, a, b, c)
+  local fn = object and M.Method(object, method)
+  if not fn then return false end
+  local ok, r1, r2, r3 = pcall(fn, object, a, b, c)
   if ok then return true, r1, r2, r3 end
   return false
 end

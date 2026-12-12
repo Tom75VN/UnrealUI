@@ -44,8 +44,9 @@ function P.Global(name)
 end
 
 function P.Call(object, method, a, b, c)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2 = pcall(object[method], object, a, b, c)
+  local fn = object and M.Method(object, method)
+  if not fn then return false end
+  local ok, r1, r2 = pcall(fn, object, a, b, c)
   if ok then return true, r1, r2 end
   return false
 end
@@ -300,10 +301,11 @@ function P.Layer(k)
   end
 end
 
--- Shows or hides `button`; shown, `place` puts it in its place first.
+-- Shows or hides `button`; shown, `place(a, b, c)` puts it in its place first
+-- (a function and its arguments: a closure per button was garbage every tick).
 -- `force` redraws the icon; otherwise only a changed icon or a button shown
 -- again does. In Edit Mode a tap selects the anchor, not the spell.
-function P.Draw(button, show, force, editing, place)
+function P.Draw(button, show, force, editing, place, a, b, c)
   if not button then return end
   if not show then
     if button:IsShown() then button:Hide() end
@@ -313,7 +315,7 @@ function P.Draw(button, show, force, editing, place)
   local _, path = pcall(GetActionTexture, button.uuiSlot)
   local back = not button:IsShown()
   if back then button:Show() end
-  place()
+  place(a, b, c)
   if force or back or path ~= button.uuiPath then
     button.uuiPath = path
     if round then round.Refresh(button) end
@@ -336,10 +338,9 @@ function P.Refresh(force)
   local editing = U.IsUnlocked and U.IsUnlocked() and true or false
   local k
   for k = 1, P.max do
-    local index = k
     local show = hud and (P.Added(k) or P.InBar(k))
     if show and not P.buttons[k] then P.Build(k) end
-    P.Draw(P.buttons[k], show, force, editing, function() P.Layer(index) end)
+    P.Draw(P.buttons[k], show, force, editing, P.Layer, k)
   end
   if M.hudBar then M.hudBar.Refresh(force, hud, editing) end
 end

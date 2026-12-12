@@ -143,6 +143,18 @@ local function Call(object, method)
 end
 np.Call = Call
 
+-- The same for a plate and its own parts, which last: the reader is held
+-- (widgetread.lua). Plates are read on every frame, hidden pooled ones too.
+local function Read(object, method)
+  if not object then return nil end
+  local fn = M.Method(object, method)
+  if not fn then return nil end
+  local ok, a, b, c, d = pcall(fn, object)
+  if not ok then return nil end
+  return a, b, c, d
+end
+np.Read = Read
+
 local function Truth(fn, a, b)
   if type(fn) ~= "function" then return false end
   local ok, v = pcall(fn, a, b)
@@ -509,7 +521,7 @@ end
 -- The level is whichever fontstring reads as a number; plates are recycled.
 function np.ResolveText(parts)
   local a, b = parts.fontstrings[1], parts.fontstrings[2]
-  if b and IsNumeric(Call(a, "GetText")) then
+  if b and IsNumeric(Read(a, "GetText")) then
     parts.level, parts.name = a, b
   else
     parts.name, parts.level = a, b
@@ -599,6 +611,45 @@ function np.Mute(parts, plate, overlay)
       pcall(child.Hide, child)
       pcall(child.SetAlpha, child, 0)
     end
+  end
+end
+
+-- The full np.Mute walks every region and child of the plate and sets fonts,
+-- anchors and bar textures. Run for each plate on every refresh it kept a
+-- phone's game thread busy without a pause. So: in full when the plate shows
+-- or changes unit and once per MUTE_PERIOD; in between, only a known part the
+-- client brought back (alpha, a bar's size, a texture).
+np.MUTE_PERIOD = 1
+
+local function Visible(region)
+  return (tonumber(Read(region, "GetAlpha")) or 1) > 0
+end
+
+local function BarBack(bar)
+  return bar and (Visible(bar) or (tonumber(Read(bar, "GetWidth")) or 0) > 1)
+end
+
+function np.KeepMuted(overlay, name)
+  local parts, now = overlay.parts, GetTime()
+  if overlay.mutedName ~= (name or "") or now >= (overlay.muteAt or 0) then
+    overlay.mutedName = name or ""
+    overlay.muteAt = now + np.MUTE_PERIOD
+    np.Mute(parts, overlay.plate, overlay)
+    return
+  end
+  if BarBack(parts.healthbar) then MuteBar(parts.healthbar) end
+  if BarBack(parts.castbar) then MuteBar(parts.castbar) end
+  local i
+  for i = 1, table.getn(parts.textures) do
+    local region = parts.textures[i]
+    if region == parts.raidicon then
+      if Visible(region) then pcall(region.SetAlpha, region, 0) end
+    elseif Visible(region) or Read(region, "GetTexture") then
+      MuteTexture(region)
+    end
+  end
+  for i = 1, table.getn(parts.fontstrings) do
+    if Visible(parts.fontstrings[i]) then MuteFont(parts.fontstrings[i]) end
   end
 end
 
@@ -1190,8 +1241,8 @@ end
 local function ReadHealth(overlay)
   local bar = overlay.parts.healthbar
   if bar then
-    local value = tonumber(Call(bar, "GetValue"))
-    local low, high = Call(bar, "GetMinMaxValues")
+    local value = tonumber(Read(bar, "GetValue"))
+    local low, high = Read(bar, "GetMinMaxValues")
     low, high = tonumber(low) or 0, tonumber(high)
     if value and high and high > low then return value - low, high - low end
   end
@@ -1207,12 +1258,15 @@ end
 function np.Refresh(overlay, hasTarget, targetName)
   local cfg = np.Config()
   local parts, plate, cache = overlay.parts, overlay.plate, overlay.cache
-  local alpha = tonumber(Call(plate, "GetAlpha")) or 1
-  if not Call(plate, "IsVisible") or alpha <= 0 then
+  local alpha = tonumber(Read(plate, "GetAlpha")) or 1
+  if not Read(plate, "IsVisible") or alpha <= 0 then
     overlay.isTarget = false
-    pcall(np.RefreshParts, overlay, nil)
+    -- Once: the client pools its plates, so after a town or a raid most of
+    -- np.order is hidden.
     if cache.visible ~= false then
       cache.visible = false
+      overlay.mutedName = nil
+      pcall(np.RefreshParts, overlay, nil)
       overlay:Hide()
     end
     return
@@ -1222,10 +1276,10 @@ function np.Refresh(overlay, hasTarget, targetName)
     overlay:Show()
   end
 
-  np.Mute(parts, plate, overlay)
   np.ResolveText(parts)
-  local name = Call(parts.name, "GetText")
-  local levelText = Call(parts.level, "GetText")
+  local name = Read(parts.name, "GetText")
+  np.KeepMuted(overlay, name)
+  local levelText = Read(parts.level, "GetText")
   cache.plateName = name
 
   -- Only the name links the icon to a plate, so namesakes move too.
@@ -1246,7 +1300,7 @@ function np.Refresh(overlay, hasTarget, targetName)
   end
 
   local suffix = ""
-  if parts.levelicon and Call(parts.levelicon, "IsShown") then suffix = "+" end
+  if parts.levelicon and Read(parts.levelicon, "IsShown") then suffix = "+" end
   local level = parts.level and ((levelText or "??") .. suffix) or ""
   if level ~= cache.level then
     cache.level = level
@@ -1272,7 +1326,7 @@ function np.Refresh(overlay, hasTarget, targetName)
 
   local value, maximum = ReadHealth(overlay)
   if value and not np.HideHealth(overlay, kind, name, value < maximum) then
-    overlay.health:Show()
+    if not Read(overlay.health, "IsShown") then overlay.health:Show() end
     np.SetFill(overlay, value / maximum)
     local text = ""
     if cfg.showHealthText then
@@ -1291,7 +1345,7 @@ function np.Refresh(overlay, hasTarget, targetName)
       overlay.text:SetText(text)
     end
   else
-    overlay.health:Hide()
+    if Read(overlay.health, "IsShown") then overlay.health:Hide() end
     if cache.text ~= "" then
       cache.text = ""
       overlay.text:SetText("")
@@ -1387,10 +1441,10 @@ function np.Watch()
   local i
   for i = 1, table.getn(np.order) do
     local overlay = np.order[i]
-    local visible = Call(overlay.plate, "IsVisible") and true or false
+    local visible = Read(overlay.plate, "IsVisible") and true or false
     local changed = visible ~= overlay.cache.visible
     if not changed and visible then
-      changed = Call(overlay.parts.name, "GetText") ~= overlay.cache.plateName
+      changed = Read(overlay.parts.name, "GetText") ~= overlay.cache.plateName
     end
     if changed then
       if hasTarget == nil then hasTarget, targetName = np.Target() end

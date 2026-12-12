@@ -48,8 +48,9 @@ local function Global(name)
 end
 
 local function Call(object, method, a, b, c, d, e)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, result = pcall(object[method], object, a, b, c, d, e)
+  local fn = object and UnrealUIMobile.Method(object, method)
+  if not fn then return false end
+  local ok, result = pcall(fn, object, a, b, c, d, e)
   if ok then return true, result end
   return false
 end

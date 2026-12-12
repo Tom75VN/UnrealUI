@@ -2,7 +2,7 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.16.0
+## Version: 0.16.1
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
@@ -37,6 +37,8 @@ core\unitframestyle.lua
 core\auradata.lua
 core\hotdata.lua
 core\pricedata.lua
+# The cheapest auction price seen per item; both clients.
+core\auctionprice.lua
 
 # Bundled VMaNGOS world data. Both tables hang off the addon table the way
 # core\pricedata.lua does, so unrealUI owns them outright and exact vitals work
@@ -312,6 +314,7 @@ modules\modernwow.lua
 # Mobile client only. Each file returns at once unless core\init.lua found
 # the Android client and created UnrealUIMobile (the desktop files above are
 # then all off). Features are added here one at a time as they are adapted.
+mobile\widgetread.lua
 mobile\locale.lua
 mobile\theme.lua
 # Controller state, and a temporary capture of the client's gamepad API.
@@ -379,6 +382,9 @@ mobile\trainer.lua
 mobile\craftlocale.lua
 mobile\craft.lua
 mobile\crafttracker.lua
+# The fullscreen auction house; uses the Spellbook's icon and scrollbar.
+mobile\auctionlocale.lua
+mobile\auction.lua
 mobile\talentslocale.lua
 mobile\talents.lua
 mobile\characterlocale.lua
@@ -450,6 +456,8 @@ mobile\gamepadmenu.lua
 mobile\dialogpad.lua
 # The merchant window on a controller (merchant.lua, dialogpad.lua helpers).
 mobile\merchantpad.lua
+# Every other window on a controller (dialogpad.lua helpers, scroll.lua).
+mobile\windowpad.lua
 mobile\interactbutton.lua
 mobile\tutorial.lua
 # The client's tooltips in the mobile frame style; needs the journal client.

@@ -336,8 +336,9 @@ function TL.LayFaced(button, height, text, size, color)
 end
 
 function TL.Number(object, method)
-  if not object or type(object[method]) ~= "function" then return 0 end
-  local ok, value = pcall(object[method], object)
+  local fn = object and object[method]
+  if not fn then return 0 end
+  local ok, value = pcall(fn, object)
   return (ok and tonumber(value)) or 0
 end
 

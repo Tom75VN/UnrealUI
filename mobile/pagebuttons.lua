@@ -37,6 +37,7 @@ pages.extra = { 5, 6 }
 pages.extraNames = { [5] = "ActionBarPageButton5", [6] = "ActionBarPageButton6" }
 pages.extraKeys = { [5] = "show5", [6] = "show6" }
 pages.period = 0.25
+pages.backdropPeriod = 2
 pages.state = {}
 
 -- Arc around the movement stick (user layout 2026-12-01): same distance for
@@ -69,8 +70,9 @@ local function Global(name)
 end
 
 local function Call(object, method, a, b, c, d, e)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2, r3, r4, r5 = pcall(object[method], object, a, b, c, d, e)
+  local fn = object and M.Method(object, method)
+  if not fn then return false end
+  local ok, r1, r2, r3, r4, r5 = pcall(fn, object, a, b, c, d, e)
   if ok then return true, r1, r2, r3, r4, r5 end
   return false
 end
@@ -291,6 +293,11 @@ function pages.FirstButton()
   pages.first = button
 end
 
+function pages.Fade(region)
+  local _, alpha = Call(region, "GetAlpha")
+  if tonumber(alpha) ~= 0 then Call(region, "SetAlpha", 0) end
+end
+
 -- `reassert` also redoes what the client could undo: native alpha and size.
 -- Runs every frame (the selected page shows at once): the button, its
 -- highlight and its page are looked up once.
@@ -320,9 +327,15 @@ function pages.Style(name, reassert)
     st.highlight = highlight
   end
   if reassert then
-    Call(button, "SetBackdrop", nil)
-    Call(Global(name .. "Border"), "SetAlpha", 0)
-    Call(highlight, "SetAlpha", 0)
+    -- Written only when the client brought them back, the backdrop (not
+    -- readable) once per backdropPeriod: each write makes it redo its layout.
+    local now = GetTime()
+    if now >= (st.backdropAt or 0) then
+      st.backdropAt = now + pages.backdropPeriod
+      Call(button, "SetBackdrop", nil)
+    end
+    pages.Fade(Global(name .. "Border"))
+    pages.Fade(highlight)
     -- The client lays out pages 2-4 only (HUD_SetPageButtonSize gives their
     -- number its font): 5-6 kept the default yellow. Same font and white.
     if st.page >= 5 then
@@ -471,7 +484,11 @@ driver:SetScript("OnUpdate", function()
   local open = visible and visible ~= 0
     and not (M.gamepadBar and M.gamepadBar.active) and not pages.Off()
   if pages.first then
-    if open and pages.Latched() then pages.first:Show() else pages.first:Hide() end
+    local want = open and pages.Latched() and true or false
+    if want ~= pages.firstShown or reassert then
+      pages.firstShown = want
+      if want then pages.first:Show() else pages.first:Hide() end
+    end
   end
   -- The client's pages 5-6 follow their switches (shown inside the hidden
   -- ActionBarHoldFrame they stay invisible with it).

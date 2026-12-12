@@ -56,8 +56,9 @@ function D.Global(name)
 end
 
 function D.Call(object, method, a, b)
-  if not object or type(object[method]) ~= "function" then return nil end
-  local ok, r1, r2, r3, r4 = pcall(object[method], object, a, b)
+  local fn = object and object[method]
+  if not fn then return nil end
+  local ok, r1, r2, r3, r4 = pcall(fn, object, a, b)
   if ok then return r1, r2, r3, r4 end
   return nil
 end

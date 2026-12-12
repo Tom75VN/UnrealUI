@@ -49,8 +49,9 @@ local G = {
 UnrealUIMobile.gamepadLegend = G
 
 function G.Get(object, method, a)
-  if not object or type(object[method]) ~= "function" then return nil end
-  local ok, r1, r2, r3 = pcall(object[method], object, a)
+  local fn = object and object[method]
+  if not fn then return nil end
+  local ok, r1, r2, r3 = pcall(fn, object, a)
   if ok then return r1, r2, r3 end
   return nil
 end
@@ -59,11 +60,12 @@ end
 -- this client (mobile-client.md, "Explicit trailing nils"; SetTextColor with
 -- padded nils drew nothing, emulator 2026-12-05).
 function G.Set(object, method, a, b, c)
-  if not object or type(object[method]) ~= "function" then return end
-  if c ~= nil then pcall(object[method], object, a, b, c)
-  elseif b ~= nil then pcall(object[method], object, a, b)
-  elseif a ~= nil then pcall(object[method], object, a)
-  else pcall(object[method], object) end
+  local fn = object and object[method]
+  if not fn then return end
+  if c ~= nil then pcall(fn, object, a, b, c)
+  elseif b ~= nil then pcall(fn, object, a, b)
+  elseif a ~= nil then pcall(fn, object, a)
+  else pcall(fn, object) end
 end
 
 -- Tokens ------------------------------------------------------------------------

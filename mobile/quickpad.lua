@@ -104,6 +104,21 @@ function qp.Next(items, from, dir)
   return best
 end
 
+-- Past an edge the focus loops: the far end of the same column (up / down) or
+-- row (left / right), reached by walking the other way. nil when alone there.
+qp.opposite = { DU = "DD", DD = "DU", DL = "DR", DR = "DL" }
+
+function qp.Wrap(items, from, dir)
+  local back = qp.opposite[dir]
+  local to
+  local step = qp.Next(items, from, back)
+  while step do
+    to = step
+    step = qp.Next(items, to, back)
+  end
+  return to
+end
+
 -- The Game tab scrolls so the focused row is whole in its view.
 function qp.Reveal(slot)
   local qa = qp.qa
@@ -269,7 +284,7 @@ function qp.Handle(id, down)
     local items = qp.Items()
     local from = qp.index[qa.page]
     if from and items[from] then
-      local to = qp.Next(items, from, id)
+      local to = qp.Next(items, from, id) or qp.Wrap(items, from, id)
       if to then qp.index[qa.page] = to end
     end
     qp.Update()

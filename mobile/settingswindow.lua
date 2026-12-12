@@ -129,7 +129,7 @@ S.SPEC = {
   LIST_TOP_GAP = 10, LIST_BOTTOM_GAP = 10, SCROLL_GAP = 18, SCROLL_RIGHT = 14,
   SECTION = 74, SECTION_SIZE = 30, SECTION_RULE = 14,
   ROW_PAD_Y = 22, ROW_TEXT_X = 46, ROW_GAP = 8, TEXT_GAP = 8,
-  TITLE_SIZE = 31, DESC_SIZE = 25, MARK = 22, MARK_X = 14,
+  TITLE_SIZE = 31, DESC_SIZE = 25, MARK = 22, MARK_X = 14, GLYPH = 36, GLYPH_GAP = 8,
   SWITCH_WIDTH = 124, SWITCH_HEIGHT = 62, STATE_SIZE = 26, CONTROL_GAP = 28,
   ACTION_WIDTH = 230, ACTION_HEIGHT = 88, ACTION_SIZE = 29, OPTION_BUTTON = 200,
   SEGMENT = 100, SEGMENT_GAP = 12, SEGMENT_SIZE = 28, SEGMENT_ICON = 40,
@@ -657,6 +657,7 @@ function S:Build()
   -- The rows' touch area: size only, no mouse.
   self.area = Client.CreateMobileJournalPanel(S.NAME .. "Area", content, 0)
   self.rows = {}
+  self:AddPadScrollers()
   self.bar = self:BuildScrollbar(content)
 
   -- Category band (top) and footer (bottom), above the rows.
@@ -1210,14 +1211,32 @@ function S:DescText(item)
   return text
 end
 
+-- `item.glyph`: the controller button a description is about, drawn before it
+-- (never named in text). Returns the width it takes; nil `id` hides it.
+function S:DescGlyph(row, id)
+  local bar = M.gamepadBar
+  local glyph = row.descGlyph
+  if id and bar and not glyph then
+    glyph = S.Texture(row, "ARTWORK")
+    row.descGlyph = glyph
+  end
+  if not glyph then return 0 end
+  S.Show(glyph, id and bar and true or false)
+  if not (id and bar) then return 0 end
+  bar.Glyph(glyph, id)
+  return S.SPEC.GLYPH + S.SPEC.GLYPH_GAP
+end
+
 -- Height of the title + description block at `width` (labels left set up).
 function S:TextBlock(row, item, width)
   local spec = S.SPEC
   local height = S.Wrap(row.title, item.title or "", spec.TITLE_SIZE, width, S.COLOR.title)
   local desc = self:DescText(item)
   S.Show(row.desc, desc ~= nil)
+  local indent = self:DescGlyph(row, desc and item.glyph)
   if desc then
-    height = height + spec.TEXT_GAP + S.Wrap(row.desc, desc, spec.DESC_SIZE, width, S.COLOR.desc)
+    local wrapped = S.Wrap(row.desc, desc, spec.DESC_SIZE, width - indent, S.COLOR.desc)
+    height = height + spec.TEXT_GAP + math.max(wrapped, indent > 0 and spec.GLYPH or 0)
   end
   return height
 end
@@ -1261,6 +1280,7 @@ function S:ClearRow(row, item)
   S.ShowSlices(row.selected, false)
   S.Show(row.line, false)
   S.Show(row.desc, false)
+  self:DescGlyph(row)
   S.Show(row.mark, false)
   S.Show(row.switch, false)
   S.Show(row.state, false)
@@ -1339,7 +1359,13 @@ function S:DrawRow(row, item, top, measure)
   local textTop = kind == "choice" and spec.ROW_PAD_Y or (height - text) / 2
   S.Pin(row.title, "TOPLEFT", row, "TOPLEFT", textX, -textTop)
   if row.desc then
-    S.Pin(row.desc, "TOPLEFT", row.title, "BOTTOMLEFT", 0, -spec.TEXT_GAP)
+    local indent = 0
+    if item.glyph and row.descGlyph then
+      indent = spec.GLYPH + spec.GLYPH_GAP
+      S.Pin(row.descGlyph, "TOPLEFT", row.title, "BOTTOMLEFT", 0, -spec.TEXT_GAP)
+      S.Client.SetObjectSize(row.descGlyph, S.S(spec.GLYPH), S.S(spec.GLYPH))
+    end
+    S.Pin(row.desc, "TOPLEFT", row.title, "BOTTOMLEFT", indent, -spec.TEXT_GAP)
   end
   local enabled = self:Enabled(item)
   self.Client.SetMapDrawerColor(row.title, enabled and S.COLOR.title or S.COLOR.off)
@@ -1952,9 +1978,37 @@ function S:Glide(scroller, dt)
   if not moved or math.abs(scroller.velocity) < S.GLIDE_STOP then scroller.velocity = 0 end
 end
 
+-- The rows and the menu as scroll.lua scrollers (SC.all), so the controller
+-- (windowpad.lua) scrolls them when its focus reaches their edge.
+function S:AddPadScrollers()
+  local SC = M.scroll
+  if not SC or not SC.all or self.padScrollers then return end
+  self.padScrollers = true
+  local window = self
+  local function Pad(scroller, area)
+    return {
+      clip = area,
+      spec = {
+        over = function(x, y) return window.Client.IsCursorOnObject(area, x, y) end,
+        pixels = function()
+          return S.S(1) * (window.Client.GetObjectEffectiveScale(window.root) or 1)
+        end,
+        get = function() return scroller.offset end,
+        set = function(offset) scroller:ScrollTo(offset) end,
+      },
+      Stop = function() scroller.velocity = 0 end,
+      Move = function(_, offset) return scroller:ScrollTo(offset) and true or false end,
+    }
+  end
+  table.insert(SC.all, Pad(self, self.area))
+  table.insert(SC.all, Pad(self.navScroll, self.navArea))
+end
+
 -- A tap that lands while the list moves, or just after a drag, only stops it
 -- (a touch that drags may still end in a click).
 function S:TapBlocked(scroller)
+  -- A controller press (windowpad.lua): no finger, nothing to guard.
+  if M.padPress then return false end
   local now = self.Client.Now() or 0
   if scroller.velocity ~= 0 then
     scroller.velocity = 0

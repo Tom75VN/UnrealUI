@@ -212,12 +212,12 @@ end
 function micro.Guard()
   local holder = micro.holder
   if not holder then return end -- nothing buried yet
-  if holder:IsShown() then holder:Hide() end
+  if M.Method(holder, "IsShown")(holder) then holder:Hide() end
   local n
   for n = 1, table.getn(micro.nativeButtons) do
     local name = micro.nativeButtons[n]
     local button = Global(name)
-    if button and button:IsVisible() then
+    if button and M.Method(button, "IsVisible")(button) then
       local parent = button:GetParent()
       local at = micro.centres and micro.centres[n]
       local x, y = button:GetCenter()

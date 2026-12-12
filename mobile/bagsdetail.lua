@@ -48,6 +48,7 @@ bw.detail = dt
 dt.width, dt.pad, dt.icon = 456, 28, 96
 dt.nameSize, dt.nameLine = 26, 32
 dt.lineSize, dt.lineHeight = 20, 27
+dt.priceLine = 28
 dt.buttonHeight = 58
 -- Tried in turn until the whole item text fits above the buttons: `top` is the
 -- panel's offset under the window's top, `button` and `gap` size the button
@@ -265,6 +266,19 @@ function dt.IsEffect(text)
   return false
 end
 
+-- The panel item's quality, for its name and its icon's frame.
+function dt.Quality(link)
+  local e = dt.entry
+  local quality
+  if e.kind == "saved" then
+    quality = e.item.q
+  elseif e.slot and not dt.Vendor(e) then
+    local _, _, _, read = M.ContainerSlotInfo(e.bag, e.slot)
+    quality = read
+  end
+  return M.ItemQuality(link, quality)
+end
+
 function dt.Lines()
   if dt.tip == nil then dt.tip = M.CreateScannerTooltip(dt.scanner) or false end
   local lines = dt.tip and M.ScanWithTooltip(dt.tip, dt.ReadLines, dt.entry)
@@ -274,9 +288,7 @@ function dt.Lines()
   if dt.Vendor(dt.entry) then
     lines[1].color = dt.entry.color or lines[1].color
   elseif dt.entry.slot then
-    local _, _, _, quality = M.ContainerSlotInfo(dt.entry.bag, dt.entry.slot)
-    if dt.entry.kind == "saved" then quality = dt.entry.item.q end
-    quality = tonumber(quality) or 1
+    local quality = dt.Quality(dt.Link()) or 1
     lines[1].color = bw.quality[quality] or (quality == 0 and { 0.62, 0.62, 0.62 })
                      or lines[1].color
   end
@@ -677,17 +689,26 @@ function dt.Build()
   dt.text = dt.NewText(panel, dt.lineSize, dt.lineHeight)
   panel:SetScript("OnUpdate", dt.OnUpdate)
 
-  local face = bw.Texture(panel, "BORDER", bw.art .. "ItemSlot", dt.icon)
-  face:SetPoint("TOPLEFT", panel, "TOPLEFT", dt.pad * k, -dt.pad * k)
-  dt.art = panel:CreateTexture(nil, "ARTWORK")
+  -- Drawn as a bag slot (bags.lua): the quality frame lies on the slot frame,
+  -- so no grey edge shows round it.
+  local frames = bw.media .. "Textures\\forever-wow\\ui\\"
+  local edge = bw.Texture(panel, "ARTWORK", frames .. "item-slot", dt.icon)
+  edge:SetPoint("TOPLEFT", panel, "TOPLEFT", dt.pad * k, -dt.pad * k)
+  dt.art = panel:CreateTexture(nil, "BORDER")
   dt.art:SetTexCoord(0.06, 0.94, 0.06, 0.94)
-  dt.art:SetPoint("TOPLEFT", face, "TOPLEFT", 5 * k, -5 * k)
-  dt.art:SetPoint("BOTTOMRIGHT", face, "BOTTOMRIGHT", -5 * k, 5 * k)
+  dt.art:SetPoint("TOPLEFT", edge, "TOPLEFT", 2 * k, -2 * k)
+  dt.art:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -2 * k, 2 * k)
+  dt.rim = bw.Texture(panel, "OVERLAY", frames .. "item-quality")
+  dt.rim:SetAllPoints(edge)
+  dt.rim:Hide()
 
   dt.rule = bw.Art(panel, "BORDER", "Description_Divider")
   dt.rule:SetHeight(12 * k)
   dt.vendor = bw.Text(panel, dt.lineSize, bw.dim)
   dt.money = bw.Money(panel, dt.lineSize)
+  -- The cheapest auction seen (core/auctionprice.lua), under the vendor's.
+  dt.auction = bw.Text(panel, dt.lineSize, bw.dim)
+  dt.auctionMoney = bw.Money(panel, dt.lineSize)
 
   local half = math.floor((dt.width - dt.pad * 2 - 12) / 2)
   local function Action(key, icon, onClick)
@@ -761,19 +782,35 @@ function dt.Rows(lines, inner)
 end
 
 -- The first of dt.fits that holds `need` text rows starting at `y`, else the
--- last: the fit, its button rows' height and the text rows it holds.
-function dt.Fit(need, y, buttonRows, canPair)
+-- last: the fit, its button rows' height and the text rows it holds. `extra`
+-- is what a second price line takes.
+function dt.Fit(need, y, buttonRows, canPair, extra)
   local fit, buttons, rows
   local i
   for i = 1, table.getn(dt.fits) do
     fit = dt.fits[i]
     local count = buttonRows - ((fit.pair and canPair) and 1 or 0)
     buttons = count * fit.button + (count - 1) * fit.gap
-    local room = bw.height - fit.top - y - (44 + buttons + dt.pad + 24)
+    local room = bw.height - fit.top - y - (44 + extra + buttons + dt.pad + 24)
     rows = math.max(3, math.floor(room / dt.lineHeight))
     if need <= rows then break end
   end
   return fit, buttons, rows
+end
+
+-- How many pieces the prices are for.
+function dt.Held(vendorRow)
+  local e = dt.entry
+  local held
+  if vendorRow then
+    held = e.stack
+  elseif e.kind == "saved" then
+    held = e.item.c
+  elseif e.slot then
+    local _
+    _, held = M.ContainerSlotInfo(e.bag, e.slot)
+  end
+  return math.max(1, tonumber(held) or 1)
 end
 
 function dt.Layout(lines)
@@ -804,8 +841,11 @@ function dt.Layout(lines)
                     (dt.barRow and 1 or 0) + (dt.toBarRow and 1 or 0) +
                     (dt.enchantRow and 1 or 0) + (dt.stackSize and 1 or 0)
   local canPair = not vendorRow and dt.toBarRow and dt.enchantRow
+  local stack = dt.Held(vendorRow)
+  local auction = UnrealUI.auctionPrice.Get(dt.Link(), stack)
   local rows = dt.Rows(lines, inner)
-  local fit, buttons, maxRows = dt.Fit(table.getn(rows), y, lineCount, canPair)
+  local fit, buttons, maxRows = dt.Fit(table.getn(rows), y, lineCount, canPair,
+                                      auction and dt.priceLine or 0)
   local paired = canPair and fit.pair
   dt.top = fit.top
   dt.Anchor()
@@ -821,22 +861,24 @@ function dt.Layout(lines)
   dt.vendor:SetPoint("LEFT", panel, "TOPLEFT", pad * k, -y * k)
   dt.vendor:SetText(M.L(sell and "BAGS_DETAIL_VENDOR" or "BAGS_DETAIL_NO_VENDOR"))
   if sell then
-    local e = dt.entry
-    local stack = 1
-    if vendorRow then
-      stack = math.max(1, tonumber(e.stack) or 1)
-    elseif e.kind == "saved" then
-      stack = math.max(1, tonumber(e.item.c) or 1)
-    elseif e.slot then
-      local _, held = M.ContainerSlotInfo(e.bag, e.slot)
-      stack = math.max(1, tonumber(held) or 1)
-    end
     dt.money.Set(sell * stack, "LEFT", panel, "TOPLEFT",
                  pad * k + bw.TextWidth(dt.vendor) + 12 * k, -y * k, true)
   else
     dt.money.Hide()
   end
-  y = y + 28
+  y = y + dt.priceLine
+  if auction then
+    dt.auction:ClearAllPoints()
+    dt.auction:SetPoint("LEFT", panel, "TOPLEFT", pad * k, -y * k)
+    dt.auction:SetText(M.L("BAGS_DETAIL_AUCTION"))
+    dt.auction:Show()
+    dt.auctionMoney.Set(auction, "LEFT", panel, "TOPLEFT",
+                        pad * k + bw.TextWidth(dt.auction) + 12 * k, -y * k, true)
+    y = y + dt.priceLine
+  else
+    dt.auction:Hide()
+    dt.auctionMoney.Hide()
+  end
 
   local function Put(button, column, line)
     button:ClearAllPoints()
@@ -980,6 +1022,13 @@ function dt.Refresh()
   dt.shownTexture, dt.shownLink = texture, link
 
   dt.art:SetTexture(texture)
+  local rim = not bw.Saved().noRims and bw.quality[dt.Quality(link) or 0]
+  if rim then
+    dt.rim:SetVertexColor(rim[1], rim[2], rim[3])
+    dt.rim:Show()
+  else
+    dt.rim:Hide()
+  end
   local item = e.slot and e.kind ~= "saved"
   -- An equipped bag's first button takes it off.
   local removable = e.kind == "bag" and e.bag > 0

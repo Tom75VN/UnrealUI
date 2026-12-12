@@ -4,6 +4,46 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-12
+
+### Added
+
+- Item tooltips: the cheapest auction price you have seen shows under the sell price.
+- Gamepad: during auto-run, move the camera to steer your character.
+
+#### Mobile
+
+- Gamepad: move through every window's buttons with the D-pad, A to press, B to close, LB/RB for tabs.
+- Bags: a tapped item glows and is framed in its quality color.
+
+### Changed
+
+#### Mobile
+
+- Auction house: a new full screen window to search, bid and sell by touch.
+- Auction house: an item you sell is priced 1 copper under the cheapest one on sale.
+- Radial menu: with a controller, point the left stick at a segment to pick it.
+- Radial menu: controller buttons show as icons, in the wheel and its settings.
+- Quick Menu: the controller D-pad now loops from one edge to the other.
+- Spell buttons: round icons and cooldowns are much lighter, for smoother play and sound on your phone.
+- HUD and nameplates: less constant background work for your phone.
+- Hunter: the aspect icon no longer shows on screen while using a controller.
+
+### Fixed
+
+#### Mobile
+
+- Bags: some players saw no quality colors on their gear.
+- Radial menu: tapping three times on an open window no longer opens it.
+- Gamepad: "The controller bindings could not be changed." showed at every login for some players.
+
+### Removed
+
+#### Mobile
+
+- Gamepad: the item ring that opened when moving the right stick is gone.
+- Radial menu: custom rings are gone; the main wheel and emotes stay.
+
 ## [0.16.0] - 2026-12-11
 
 ### Added

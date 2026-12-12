@@ -84,8 +84,9 @@ local B = {
 M.hudBar = B
 
 function B.Call(object, method, a, b, c)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2 = pcall(object[method], object, a, b, c)
+  local fn = object and M.Method(object, method)
+  if not fn then return false end
+  local ok, r1, r2 = pcall(fn, object, a, b, c)
   if ok then return true, r1, r2 end
   return false
 end
@@ -449,7 +450,6 @@ function B.Refresh(force, hud, editing)
     B.buttons[n] = B.buttons[n] or {}
     local on, count = B.Enabled(n), B.Get(n, "Buttons")
     for i = 1, B.bars[n].max do
-      local bar, pos = n, i
       local show = hud and on and i <= count
       local button = B.buttons[n][i]
       if show and not button then
@@ -460,7 +460,7 @@ function B.Refresh(force, hud, editing)
           table.insert(B.list, button)
         end
       end
-      pins.Draw(button, show, force, editing, function() B.Place(button, bar, pos) end)
+      pins.Draw(button, show, force, editing, B.Place, button, n, i)
     end
   end
 end

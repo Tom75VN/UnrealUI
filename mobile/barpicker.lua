@@ -52,8 +52,9 @@ function BP.Global(name)
 end
 
 function BP.Call(object, method, a, b)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2 = pcall(object[method], object, a, b)
+  local fn = object and object[method]
+  if not fn then return false end
+  local ok, r1, r2 = pcall(fn, object, a, b)
   if ok then return true, r1, r2 end
   return false
 end

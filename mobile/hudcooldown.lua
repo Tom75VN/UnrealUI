@@ -6,10 +6,11 @@
 --
 -- The native cooldown Model draws nothing an addon can rely on
 -- (cooldown.model_swipe_not_rendered), and core/style.lua's square wipe would
--- show past the round icon. So the wipe is cut to the same circle as the icon
--- strips of roundbuttons.lua: per strip, the dark part is at most two runs
--- (left of centre, right of the clock hand), each one plain texture. Regions
--- are built on a button's first cooldown only.
+-- show past the round icon. So every step of the wipe is a cell of a baked
+-- sheet (tools/make_mobile_cooldown_wipe.py), already round or square: one
+-- texture per button, and a step only changes its texture coordinates. It was
+-- up to 32 textures per button, moved and resized 20 times a second on every
+-- button during the global cooldown. Built on a button's first cooldown only.
 --
 -- State is polled, not only read on events: the HUD swaps ActionButton1-8 for
 -- BonusActionButton1-8 when a stance ends, with the cooldown already running.
@@ -20,7 +21,13 @@ local M = UnrealUIMobile
 local cd = { state = {}, period = 0.05, scanPeriod = 0.25 }
 M.hudCooldown = cd
 
-cd.plain = "Interface\\BUTTONS\\WHITE8X8"
+local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\"
+cd.roundPath = TEXTURES .. "cooldown-wipe-round"
+cd.squarePath = TEXTURES .. "cooldown-wipe-square"
+cd.columns, cd.rows = 16, 8
+cd.cells = cd.columns * cd.rows
+-- Half a texel of the 64-unit cell, so no neighbour cell bleeds in.
+cd.trimX, cd.trimY = 0.5 / 1024, 0.5 / 512
 cd.color = { 0, 0, 0, 0.6 }
 -- The global cooldown is shown too (user request 2026-12-07), as desktop's
 -- GCD wipe; only its countdown number is left out (hudextra.lua).
@@ -32,13 +39,14 @@ local function Global(name)
 end
 
 local function Call(object, method, a, b)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2 = pcall(object[method], object, a, b)
+  local fn = object and M.Method(object, method)
+  if not fn then return false end
+  local ok, r1, r2 = pcall(fn, object, a, b)
   if ok then return true, r1, r2 end
   return false
 end
 
--- Stance menu buttons (petbar.lua rounds them with the same strips); their
+-- Stance menu buttons (petbar.lua rounds them the same way); their
 -- cooldown is the form's, not an action slot's (user request 2026-12-07).
 cd.stancePrefix = "ShapeshiftButton"
 cd.stanceCount = 10
@@ -93,133 +101,65 @@ function cd.Read(button, name)
   return start, duration
 end
 
--- Two texture runs per strip, created on the first draw.
-function cd.Build(button, st, round)
-  st.runs = {}
-  -- The toggle's icon is on its art frame, above the button's own regions.
-  local host = st.host or button
-  local n
-  for n = 1, round.strips do
-    local pair = {}
-    local k
-    for k = 1, 2 do
-      -- BORDER: above the icon strips (BACKGROUND), under the rim (ARTWORK).
-      local tex = host:CreateTexture(nil, "BORDER")
-      tex:SetTexture(cd.plain)
-      tex:SetVertexColor(cd.color[1], cd.color[2], cd.color[3], cd.color[4])
-      tex:Hide()
-      pair[k] = { tex = tex }
-    end
-    st.runs[n] = pair
-  end
-end
-
--- One run from x0 to x1 (units from the icon centre) on a strip.
-function cd.Run(button, st, run, x0, x1, top, h)
-  if not x0 or x1 - x0 < 0.5 then
-    if run.shown then run.tex:Hide() run.shown = false end
-    return
-  end
-  local w = x1 - x0
-  local key = math.floor(x0 * 2) * 4096 + math.floor(w * 2)
-  if run.key ~= key or run.size ~= st.size then
-    run.key, run.size = key, st.size
-    run.tex:ClearAllPoints()
-    -- From the button's centre, like the icon strips (roundbuttons.lua).
-    run.tex:SetPoint("TOPLEFT", button, "CENTER", x0, top)
-    run.tex:SetWidth(w)
-    run.tex:SetHeight(h)
-  end
-  if not run.shown then run.tex:Show() run.shown = true end
-end
-
--- Dark runs of a strip at height y (positive up) and chord half-width hw,
--- for the clock hand at `a` degrees clockwise from twelve: dark is every
--- point whose angle is past the hand.
-function cd.Segments(y, hw, a)
-  local rad = math.pi / 180
-  if y > 0 then
-    local l0, l1, r0, r1
-    if a <= 270 then
-      l0, l1 = -hw, 0
-    else
-      l0, l1 = math.max(-hw, -y * math.tan((360 - a) * rad)), 0
-    end
-    if a < 90 then
-      r0, r1 = math.min(hw, y * math.tan(a * rad)), hw
-    end
-    return l0, l1, r0, r1
-  end
-  if a <= 90 then return -hw, hw end
-  if a >= 270 then return nil end
-  local x = -y * math.tan((180 - a) * rad)
-  if x > hw then x = hw end
-  return -hw, x
-end
-
--- Geometry of the round icon, as roundbuttons.lua's Layout computes it, or
--- of the square one of a desktop-style bar button (round.SquareInset): the
--- whole icon rect, no circle.
+-- Size and look of the round icon's wipe (the sheet's disc ends under the
+-- ring), or of the square one of a desktop-style bar button
+-- (round.SquareInset): the whole icon rect. Set again only on a change.
 function cd.Layout(button, st, round, icon)
   local ok, size = Call(button, "GetWidth")
   size = ok and tonumber(size) or nil
   if not size or size <= 0 then return false end
-  local inset = round.SquareInset and round.SquareInset(st.name)
-  local key = size .. ":" .. tostring(inset) .. ":" .. round.Scale(button)
-    .. ":" .. tostring(icon.pass)
-  if key == st.key then return true end
-  st.key = key
-  local S = size * round.iconShare
-  if inset then S = size - 2 * inset end
-  st.size = key   -- the runs re-place on a new key (cd.Run)
-  st.square = inset ~= nil
-  st.half = S / 2
-  st.r = st.half * icon.disc
-  st.h = S / round.strips
+  local inset = round.SquareInset and round.SquareInset(st.name) or nil
+  local scale = round.Scale(button)
+  if size == st.size and inset == st.inset and scale == st.scale
+    and icon.pass == st.pass then return true end
+  st.size, st.inset, st.scale, st.pass = size, inset, scale, icon.pass
+
+  local tex = st.tex
+  if not tex then
+    -- The toggle's icon is on its art frame, above the button's own regions.
+    tex = (st.host or button):CreateTexture(nil, "BORDER")
+    tex:SetVertexColor(cd.color[1], cd.color[2], cd.color[3], cd.color[4])
+    tex:Hide()
+    st.tex = tex
+  end
+  local path = inset and cd.squarePath or cd.roundPath
+  if st.path ~= path then
+    st.path = path
+    st.cell = nil
+    tex:SetTexture(path)
+    -- Round: above the icon (BACKGROUND), under the rim (ARTWORK). Square:
+    -- above the icon (BORDER), under its ring (OVERLAY).
+    tex:SetDrawLayer(inset and "ARTWORK" or "BORDER")
+  end
+  local side = inset and size - 2 * inset or size * round.iconShare
+  tex:ClearAllPoints()
+  tex:SetWidth(side)
+  tex:SetHeight(side)
+  tex:SetPoint("CENTER", button, "CENTER", 0, 0)
   return true
 end
 
 function cd.Hide(st)
-  if not st.runs or not st.drawn then return end
+  if not st.drawn then return end
   st.drawn = false
-  local n, k
-  for n = 1, table.getn(st.runs) do
-    for k = 1, 2 do
-      local run = st.runs[n][k]
-      if run.shown then run.tex:Hide() run.shown = false end
-    end
-  end
+  st.tex:Hide()
 end
 
 -- Draws the wipe for `progress` (0 = all dark, 1 = clear).
 function cd.Draw(button, st, round, progress)
   local roundSt = cd.Icon(st.name)
   if not roundSt or not cd.Layout(button, st, round, roundSt) then return end
-  if not st.runs then cd.Build(button, st, round) end
-  -- Above the square icon (BORDER), under its ring (OVERLAY).
-  local layer = st.square and "ARTWORK" or "BORDER"
-  if st.layer ~= layer then
-    st.layer = layer
-    local j, k
-    for j = 1, table.getn(st.runs) do
-      for k = 1, 2 do st.runs[j][k].tex:SetDrawLayer(layer) end
-    end
+  local cell = math.floor(progress * cd.cells)
+  if cell ~= st.cell then
+    st.cell = cell
+    local row = math.floor(cell / cd.columns)
+    local column = cell - row * cd.columns
+    st.tex:SetTexCoord(column / cd.columns + cd.trimX, (column + 1) / cd.columns - cd.trimX,
+      row / cd.rows + cd.trimY, (row + 1) / cd.rows - cd.trimY)
   end
-  st.drawn = true
-  local a = progress * 360
-  local n
-  for n = 1, round.strips do
-    local pair = st.runs[n]
-    -- The icon's own strips (round.Band), or equal rows of a square icon.
-    local top, h, hw
-    if st.square then
-      top, h, hw = st.half - (n - 1) * st.h, st.h, st.half
-    else
-      top, h, hw = round.Band(n, st.r)
-    end
-    local l0, l1, r0, r1 = cd.Segments(top - h / 2, hw, a)
-    cd.Run(button, st, pair[1], l0, l1, top, h)
-    cd.Run(button, st, pair[2], r0, r1, top, h)
+  if not st.drawn then
+    st.drawn = true
+    st.tex:Show()
   end
 end
 

@@ -110,8 +110,9 @@ local function Global(name)
 end
 
 local function Call(object, method, a, b, c, d, e)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2, r3, r4, r5 = pcall(object[method], object, a, b, c, d, e)
+  local fn = object and M.Method(object, method)
+  if not fn then return false end
+  local ok, r1, r2, r3, r4, r5 = pcall(fn, object, a, b, c, d, e)
   if ok then return true, r1, r2, r3, r4, r5 end
   return false
 end
@@ -643,8 +644,18 @@ function arc.Lift(frame)
   end
 end
 
+-- The normal and the stance button of a slot share its anchor, one frame level
+-- apart: the stance one, placed last, sets the anchor's. Both set it in turn,
+-- so every pass changed the level of every anchor twice, for nothing.
+local function LayersSlot(button, i)
+  local top = Global("BonusActionButton" .. i) or Global("ActionButton" .. i)
+  return not top or button == top
+end
+
+local centre = { 0, 0 }
+
 local function PlaceInGroup(button, i, uiEff)
-  local off = i == 1 and { 0, 0 } or arc.offsets[i]
+  local off = i == 1 and centre or arc.offsets[i]
   if not button or not off then return end
   if M.hudBar and arc.Bar() then
     M.hudBar.Place(button, 1, i)
@@ -652,7 +663,7 @@ local function PlaceInGroup(button, i, uiEff)
   end
   local slot = arc.slots[i]
   if slot and arc.Free() then
-    arc.Layer(slot, button)
+    if LayersSlot(button, i) then arc.Layer(slot, button) end
     Place(button, arc.Size(i) * (arc.slotFactor[i] or 1), 0, 0, uiEff, false, slot, true)
     return
   end

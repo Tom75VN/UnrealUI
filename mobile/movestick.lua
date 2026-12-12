@@ -58,8 +58,9 @@ end
 -- Five arguments: SetPoint needs them all (with two, the offsets were dropped
 -- and the stick centred on the screen, user screenshot 2026-12-01).
 local function Call(object, method, a, b, c, d, e)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2, r3, r4, r5 = pcall(object[method], object, a, b, c, d, e)
+  local fn = object and object[method]
+  if not fn then return false end
+  local ok, r1, r2, r3, r4, r5 = pcall(fn, object, a, b, c, d, e)
   if ok then return true, r1, r2, r3, r4, r5 end
   return false
 end

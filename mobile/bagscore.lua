@@ -203,6 +203,18 @@ function U.ItemLinkId(link)
   return tonumber(id)
 end
 
+-- The item's quality index. The item data answers before `quality`, the
+-- container's own: that one left a player's gear uncoloured (user screenshot
+-- 2026-12-12).
+function U.ItemQuality(link, quality)
+  local id = U.ItemLinkId(link)
+  if id then
+    local ok, _, _, known = pcall(GetItemInfo, id)
+    if ok and tonumber(known) then return tonumber(known) end
+  end
+  return tonumber(quality)
+end
+
 -- The inventory slot of an equipped bag (1-4), or of a bank bag (5-10: the
 -- documented 64-69, measured by probe bankbagicon).
 function U.BagInventorySlot(bag)

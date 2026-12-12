@@ -98,14 +98,20 @@ function A.SetEnabled(on)
   A.Request()
 end
 
+-- With a controller the gamepad bar replaces the arc: no aspect HUD icon.
+function A.PadActive()
+  return M.gamepadBar and M.gamepadBar.active and true or false
+end
+
 function A.Editing()
   local U = UnrealUI
   return U and U.IsUnlocked and U.IsUnlocked() and true or false
 end
 
 function A.Call(object, method, a, b)
-  if not object or type(object[method]) ~= "function" then return false end
-  local ok, r1, r2 = pcall(object[method], object, a, b)
+  local fn = object and object[method]
+  if not fn then return false end
+  local ok, r1, r2 = pcall(fn, object, a, b)
   if ok then return true, r1, r2 end
   return false
 end
@@ -258,7 +264,7 @@ end
 -- Edit Mode keeps the toggle even with nothing to show, so the option can be
 -- turned back on.
 function A.Items()
-  if not A.IsHunter() then return nil end
+  if not A.IsHunter() or A.PadActive() then return nil end
   local editing, enabled = A.Editing(), A.Enabled()
   local count = enabled and math.min(table.getn(A.list), A.max) or 0
   if not editing and count == 0 then return nil end
@@ -413,6 +419,16 @@ function A.Refresh()
     A.Request()
   end
   local toggle = A.toggle
+  if A.PadActive() then
+    A.open = false
+    if toggle and toggle:IsShown() then toggle:Hide() end
+    local n
+    for n = 1, A.max do
+      local pb = A.buttons[n]
+      if pb and pb:IsShown() then pb:Hide() end
+    end
+    return
+  end
   if not items or not toggle then
     A.open = false
     return

@@ -373,6 +373,7 @@ function SD.InterfaceItems()
     table.insert(items, {
       kind = "toggle", key = "radialRelease",
       title = SD.L("RADIAL_SET_RELEASE"), desc = SD.L("RADIAL_SET_RELEASE_HINT"),
+      glyph = "START",
       get = function() return radial.Option("release") and true or false end,
       set = function(value) radial.SetOption("release", value and true or false) end,
     })

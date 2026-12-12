@@ -12,7 +12,7 @@
 -- Drawn with the quest journal's helpers and art (QJ.Client,
 -- mobile/questjournalclient.lua): same design units (941-high screen times
 -- one scale, no SetScale), same frame, header, tabs, fields and buttons.
--- Round slot icons are strips cut to a circle (mobile/roundbuttons.lua,
+-- Round slot icons are drawn as the HUD's (mobile/roundbuttons.lua round.Rect,
 -- textures.round_icon_by_horizontal_slices). The grid is clipped and scrolled
 -- by finger with a glide (mobile/scroll.lua).
 --
@@ -111,8 +111,8 @@ SB.ARC = {
     [5] = { -269, -47 }, [6] = { -267, 57 }, [7] = { -226, 153 },
     [8] = { -153, 226 }, [9] = { -57, 267 }, [10] = { 47, 269 },
   },
-  strips = 16, crop0 = 0.08, crop1 = 0.92,
-  iconShare = 83.04 / 98.16, disc = 0.875, mainDisc = 0.85,
+  strips = 4, crop0 = 0.08, crop1 = 0.92,
+  iconShare = 83.04 / 98.16,
 }
 
 -- The slots' own fan, centre-relative: left, right, bottom, top.
@@ -786,7 +786,7 @@ function SB:BuildScrollbar(owner)
   return bar
 end
 
--- One arc slot: dark disc, round icon strips, rim.
+-- One arc slot: dark disc, round icon pieces, rim.
 function SB:BuildSlot(parent, slot)
   local button = Button("Slot" .. slot, parent)
   if not button then return nil end
@@ -1204,20 +1204,19 @@ function SB:LayoutRight(spec, journal)
   end
 end
 
--- Strip geometry of one round slot `size` design units wide.
+-- Icon geometry of one round slot `size` design units wide.
 function SB:LayRound(button, size)
   local st = button.round
   local arc = SB.ARC
   local side = S(size)
   local S0 = side * arc.iconShare
   local half = S0 / 2
-  local r = half * (st.main and arc.mainDisc or arc.disc)
-  local h = S0 / arc.strips
   -- The crop spans the circle the ring leaves visible, as on the HUD
   -- (roundbuttons.lua ringView).
   local mid0 = (arc.crop0 + arc.crop1) / 2
   local round = M.roundButtons
-  local view = round and (st.main and round.mainRingView or round.ringView) or 1
+  local view = st.main and round.mainRingView or round.ringView
+  local r = half * (st.main and round.mainStripDisc or round.stripDisc)
   local per = (arc.crop1 - arc.crop0) / (S0 * view)
   Client.PlaceMapDrawerObject(st.ring, "CENTER", button, "CENTER", 0, 0)
   Client.SetObjectSize(st.ring, S0, S0)
@@ -1227,14 +1226,13 @@ function SB:LayRound(button, size)
   local n
   for n = 1, arc.strips do
     local tex = st.strips[n]
-    local mid = math.abs((n - 0.5) * h - half)
-    if tex and mid < r then
-      local hw = math.sqrt(r * r - mid * mid)
-      -- From the centre, as the ring: the two cannot drift apart sideways.
-      Client.PlaceMapDrawerObject(tex, "TOP", button, "CENTER", 0, half - (n - 1) * h)
-      Client.SetObjectSize(tex, hw * 2, h)
+    if tex then
+      local hw, hh = round.Rect(n, arc.strips, r)
+      -- From the centre, as the ring: the two cannot drift apart.
+      Client.PlaceMapDrawerObject(tex, "CENTER", button, "CENTER", 0, 0)
+      Client.SetObjectSize(tex, hw * 2, hh * 2)
       pcall(tex.SetTexCoord, tex, mid0 - hw * per, mid0 + hw * per,
-        mid0 - (half - (n - 1) * h) * per, mid0 - (half - n * h) * per)
+        mid0 - hh * per, mid0 + hh * per)
       st.inDisc[n] = true
     else
       st.inDisc[n] = false

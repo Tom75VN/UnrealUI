@@ -45,6 +45,7 @@ COMMON_CANNOT_BE_UNDONE   = "Это действие нельзя отменит
 COMMON_SELECT_COLOUR      = "Выбор цвета",
 COMMON_COST               = "Цена:",
 COMMON_SELL               = "Продажа:",
+COMMON_AUCTION            = "Аукцион:",
 LOADING_TITLE             = "Подготовка UnrealUI",
 LOADING_CLIENT_LIMITATION = "Загрузка нужна из-за ограничений  клиента. Чтобы избежать зависаний во время игры.",
 LOADING_FPS_DEPENDENT     = "Длительность зависит от FPS. Будет убрано в будущем обновлении клиента.",

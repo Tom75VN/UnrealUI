@@ -100,8 +100,11 @@ local function Call(name, a, b, c)
   return pcall(fn, a)
 end
 
+-- The client reports some unbound layer buttons as "None" and refuses that name
+-- in a write: saved as a command, the restore failed and ran again every
+-- second for good (emulator 2026-12-12, LT layer, RS).
 local function Command(value)
-  if type(value) == "string" and value ~= "" then return value end
+  if type(value) == "string" and value ~= "" and value ~= "None" then return value end
   return nil
 end
 
@@ -281,11 +284,11 @@ function binds.Restore()
   local done = true
   local id, command, layer, list
   for id, command in pairs(original.base) do
-    if not binds.Write(nil, id, command or nil) then done = false end
+    if not binds.Write(nil, id, Command(command)) then done = false end
   end
   for layer, list in pairs(original.layers or { LT = original.layer or {} }) do
     for id, command in pairs(list) do
-      if not binds.Write(layer, id, command or nil) then done = false end
+      if not binds.Write(layer, id, Command(command)) then done = false end
     end
   end
   if done then store.original = nil end

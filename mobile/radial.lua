@@ -8,7 +8,7 @@
 -- and is drawn "down" while it is shown. Touch: the Game Menu tab's "Radial
 -- menu" entry (also placeable on the HUD); a tap on a segment runs it, a tap
 -- outside the wheel or on its middle closes it. Controller: Start held
--- (gamepadbar.lua) opens it, the D-pad moves the focus, A runs it, B goes
+-- (gamepadbar.lua) opens it, the left stick moves the focus, A runs it, B goes
 -- back, LB / RB turn the page, Y opens the emotes, X sits (R.Handle). With
 -- the "Hold, release to use" option, letting go of Start runs the focused
 -- segment (R.Release).
@@ -149,10 +149,18 @@ function R.Pad()
   return bar ~= nil and bar.bound and bar.active and true or false
 end
 
+-- The pad bar's button art, in the controller's own glyph set (the bar loads
+-- after this file).
+function R.PadGlyph(tex, id)
+  M.gamepadBar.Glyph(tex, id)
+end
+
 -- "3 taps to open" (user request 2026-12-10). The game world gets no mouse
 -- scripts, so taps are read from the cursor, which follows the finger
 -- (mobile/cameratouch.lua): a move after a rest is a new touch, further travel
--- makes it a drag. Taps on a frame (buttons, sticks, windows) do not count.
+-- makes it a drag. Taps on a frame (buttons, sticks, windows) do not count,
+-- nor any tap on an open interface (TT.OnInterface): a window's bare parts
+-- take no mouse, so the frame under the finger alone does not tell.
 -- A tap on the very pixel the cursor is already on does not move it (a mouse
 -- on an emulator), and the world reports no press (MuMu 2026-12-10: no
 -- WorldFrame mouse script, no IsMouseButtonDown). So a tiny frame rests under
@@ -203,6 +211,23 @@ function TT.OnWorld()
     or name == TT.catchName) or false
 end
 
+-- Whether (x, y), in UIParent units, lies on an open interface. The Quick
+-- Menu, the pad's Game Menu, the full chat (half width too: its game side
+-- closes it) and the world map take the whole screen; windows and popups
+-- their own rect (windowpad.lua).
+function TT.OnInterface(x, y)
+  local qa, menu, chat, map = M.quickActions, M.gamepadMenu, M.chat, M.mapWindow
+  if (qa and qa.IsOpen()) or (menu and menu.open) or (chat and chat.full)
+      or (map and map.IsOpen and map.IsOpen()) then
+    return true
+  end
+  local wp = M.windowPad
+  if not wp then return false end
+  local ok, scale = pcall(UIParent.GetEffectiveScale, UIParent)
+  scale = ok and tonumber(scale) or 1
+  return wp.Covers(x * scale, y * scale)
+end
+
 function TT.Uncatch()
   if not TT.caught then return end
   TT.caught = false
@@ -215,7 +240,13 @@ function TT.Stop()
   TT.Uncatch()
 end
 
+-- Asked at the touch-down: the tap that closes a window is still on it.
 local function Count(x, y, now)
+  if TT.OnInterface(x, y) then
+    TT.count = 0
+    TT.driver:Show()
+    return
+  end
   if TT.count == 0 or now - TT.tapAt > TT.gap
       or Far(x, y, TT.firstX, TT.firstY, TT.radius) then
     TT.count = 0
@@ -293,7 +324,8 @@ TT.driver:SetScript("OnUpdate", function()
       TT.count = 0
     elseif TT.count >= TT.taps then
       TT.Stop()
-      R.Open()
+      -- A window may have opened since the last tap.
+      if not TT.OnInterface(TT.x, TT.y) then R.Open() end
       return
     elseif now - TT.tapAt > TT.gap then
       TT.count = 0
@@ -313,6 +345,233 @@ M.radialPad = {
   Close = R.Close,
   Release = R.Release,
 }
+
+-- Left stick (user request 2026-12-12). No stick value reaches Lua (call
+-- trace, MuMu 2026-12-12): with the wheel on Escape's list (R.EscapeCloses)
+-- the client's pad cursor runs over it and steps natively from button to
+-- button, in 4 directions only (the stick's larger axis: 20 and 40 degrees
+-- both step right), at once on a new direction and every ~0.15 s while held.
+-- (GamepadCursor_OnStick, the client's analog stick handler, gets the right
+-- stick only.) The wheel keeps the cursor on a hidden hub button with one
+-- hidden button right, up, left and down of it: a push lands on one, which
+-- names the direction, and the cursor goes back to the hub.
+-- Diagonals (user request): turning while held from one direction to the next
+-- crosses their 45 degree line, which lights the segment between them; held
+-- there, it stays. In a spin (a second turn the same way, the last direction
+-- held under SP.spin) the light goes on to the new direction's own segment
+-- half that time later, so a turn lights every segment.
+local SP = {
+  radius = 28,      -- ring buttons, from the disc's centre: nearer than anything
+  size = 10,
+  hubName = "UnrealUIRadialStickHub",
+  ringName = "UnrealUIRadialStick",
+  dirs = { 1, 3, 5, 7 }, -- right, up, left, down (segment slots)
+  dpadGap = 0.1,    -- a cursor step this soon after a D-pad press is the D-pad's
+  releaseGap = 0.45, -- no step for this long: the stick was let go
+  spin = 1.0,
+  ring = {},
+  slotOf = {},
+}
+M.radialStick = SP
+
+function SP.Button(name, x, y)
+  local b = CreateFrame("Button", name, R.root)
+  b:SetWidth(SP.size)
+  b:SetHeight(SP.size)
+  b:SetPoint("CENTER", R.root, "CENTER", x, y + R.discY)
+  b:SetFrameLevel(R.root:GetFrameLevel() + 20)
+  b:EnableMouse(true)
+  b:Hide()
+  return b
+end
+
+function SP.Build()
+  if SP.hub then return true end
+  if not R.root then return false end
+  SP.hub = SP.Button(SP.hubName, 0, 0)
+  local n
+  for n = 1, table.getn(SP.dirs) do
+    local slot = SP.dirs[n]
+    local angle = R.Angle(slot)
+    local b = SP.Button(SP.ringName .. slot, SP.radius * math.cos(angle),
+      SP.radius * math.sin(angle))
+    SP.ring[n] = b
+    SP.slotOf[b] = slot
+  end
+  -- A child of the wheel: runs only while it is shown.
+  SP.driver = CreateFrame("Frame", nil, R.root)
+  SP.driver:SetScript("OnUpdate", SP.Update)
+  return true
+end
+
+-- Shown only while the pad drives: hidden buttons are skipped by the cursor,
+-- and touch taps reach the hub under them. The segments and the wheel's hub
+-- leave the cursor's path meanwhile (no mouse), so a push from the hub can
+-- only land on the ring.
+function SP.Show(on)
+  SP.on = on
+  SP.dir, SP.atHub = nil, nil
+  local method = on and "Show" or "Hide"
+  SP.hub[method](SP.hub)
+  SP.Ring(on)
+  local n
+  for n = 1, R.slots do
+    local seg = R.seg[n]
+    if seg then seg.btn:EnableMouse(not on) end
+  end
+  if R.hub then R.hub.btn:EnableMouse(not on) end
+end
+
+-- The client's cursor box drew a glow on the hidden hub (MuMu 2026-12-12):
+-- kept transparent while the ring is up, given back when the wheel closes.
+SP.boxes = { "GamepadCursorHighlight", "GamepadCursorHighlightHint" }
+
+function SP.HideBoxes()
+  local n
+  for n = 1, table.getn(SP.boxes) do
+    local box = U.G(SP.boxes[n])
+    if box and box:GetAlpha() ~= 0 then
+      box:SetAlpha(0)
+      SP.boxHid = true
+    end
+  end
+end
+
+function SP.GiveBoxes()
+  if not SP.boxHid then return end
+  SP.boxHid = nil
+  local n
+  for n = 1, table.getn(SP.boxes) do
+    local box = U.G(SP.boxes[n])
+    if box then box:SetAlpha(1) end
+  end
+end
+
+function SP.Ring(on)
+  SP.ringOn = on
+  local method = on and "Show" or "Hide"
+  local n
+  for n = 1, table.getn(SP.ring) do SP.ring[n][method](SP.ring[n]) end
+end
+
+-- One cursor step toward `dir` (a slot of SP.dirs) at `now`.
+function SP.Step(dir, now)
+  local held = SP.dir and now - SP.stepAt <= SP.releaseGap
+  SP.stepAt = now
+  if held and dir == SP.dir then return end
+  local light = dir
+  local sense = nil
+  SP.nextAt = nil
+  if held then
+    local turn = math.mod(dir - SP.dir + R.slots, R.slots)
+    if turn == 2 or turn == R.slots - 2 then
+      -- Turned to the next direction: the segment between the two.
+      sense = turn == 2 and 1 or -1
+      light = math.mod(SP.dir - 1 + sense + R.slots, R.slots) + 1
+      local took = now - SP.dirAt
+      if sense == SP.sense and took < SP.spin then SP.nextAt = now + took / 2 end
+    end
+  end
+  SP.sense = sense
+  SP.dir, SP.dirAt = dir, now
+  R.StickDir(light)
+end
+
+-- SetGamepadCursorFrame does not move the cursor on the wheel (MuMu
+-- 2026-12-12, by name or frame). A cursor whose button hides falls back to
+-- the hub, so the ring hides for a frame after each step.
+function SP.Update()
+  local on = R.Pad() and not R.closeT and not R.pickSlot and not R.RingOptionsShown()
+  if on ~= SP.on then SP.Show(on) end
+  if not on then
+    SP.GiveBoxes()
+    return
+  end
+  SP.HideBoxes()
+  local now = GetTime()
+  if type(UnrealUIDiagDB) == "table" and R.focus ~= SP.logFocus then -- TEMP
+    SP.logFocus = R.focus
+    if not SP.logged then
+      SP.logged = true
+      UnrealUIDiagDB.radialStick = {}
+    end
+    table.insert(UnrealUIDiagDB.radialStick, string.format("%.3f %s", now, tostring(R.focus)))
+  end
+  if SP.nextAt and now >= SP.nextAt then
+    SP.nextAt = nil
+    if now - SP.stepAt <= SP.releaseGap then R.StickDir(SP.dir) end
+  end
+  local get = U.G("GetGamepadCursorFrame")
+  if type(get) ~= "function" then return end
+  local ok, node = pcall(get)
+  if not ok then return end
+  if SP.away then
+    -- Hidden last frame to send the cursor home: back on screen.
+    SP.away:Show()
+    SP.away = nil
+  end
+  if not SP.ringOn then
+    SP.Ring(true)
+    return
+  end
+  if node == SP.hub then
+    SP.atHub = true
+    return
+  end
+  local dir = node and SP.slotOf[node]
+  if dir then
+    -- Only a step from the hub is the stick's: the cursor can also open on
+    -- the ring by itself.
+    if SP.atHub and now - (R.dpadAt or -1) > SP.dpadGap then SP.Step(dir, now) end
+    SP.atHub = nil
+    SP.Ring(false)
+  elseif node and M.radialPad.Owns(node) then
+    -- The cursor opens on one of the wheel's own buttons (a segment): hidden
+    -- for a frame with the ring, it goes to the hub.
+    SP.away = node
+    node:Hide()
+    SP.Ring(false)
+  end
+end
+
+R.onOpen = function()
+  SP.atHub = nil
+  if SP.Build() then SP.Show(R.Pad()) end
+end
+
+R.onClose = function()
+  SP.on = nil
+  SP.GiveBoxes()
+end
+
+-- The wheel stays on Escape's list for the pad cursor (R.EscapeCloses), so the
+-- client's B would close it outright. While a controller drives the open wheel
+-- the client's close calls do nothing; the wheel's own B (R.Handle) goes back
+-- one level. Its picker and ring options still close on the client's B.
+-- The B that closes the wheel from its first page reaches the client right
+-- after, with nothing left to close, and opened the Game Menu (MuMu
+-- 2026-12-12): the same calls do nothing for SP.backGap after the wheel's B.
+SP.keep = { "CloseSpecialWindows", "GamepadCursor_CloseLayer", "ToggleGameMenu" }
+SP.kept = {}
+SP.backGap = 0.3
+
+function SP.Keeps()
+  if R.padBackAt and GetTime() - R.padBackAt < SP.backGap then return true end
+  return R.IsOpen() and R.Pad() and not R.pickSlot and not R.RingOptionsShown()
+end
+
+function SP.Keep(name)
+  local old = getglobal(name)
+  if type(old) ~= "function" or SP.kept[name] then return end
+  SP.kept[name] = old
+  setglobal(name, function(...)
+    if SP.Keeps() then return 1 end
+    return old(...)
+  end)
+end
+
+local k
+for k = 1, table.getn(SP.keep) do SP.Keep(SP.keep[k]) end
 
 -- The client's pad cursor also walks the wheel's segment buttons, and the
 -- pad glow (padglow.lua) followed it onto another segment than the wheel's

@@ -57,8 +57,9 @@ local PLACEHOLDER_TEXT = "BLAH!"
 local OPEN_TICK_SECONDS = 0.2
 
 local function Num(object, method)
-  if not object or type(object[method]) ~= "function" then return nil end
-  local ok, value = pcall(object[method], object)
+  local fn = object and object[method]
+  if not fn then return nil end
+  local ok, value = pcall(fn, object)
   if ok then return tonumber(value) end
   return nil
 end

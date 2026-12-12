@@ -30,6 +30,9 @@ local SC = {
   TAP_GUARD = 0.25,    -- a tap this soon after a drag or glide only stops it
   Scroller = {},
   List = {},
+  -- Every scroller made, for the controller (windowpad.lua scrolls the list
+  -- the pad focus is in). Built once per window: no growth.
+  all = {},
 }
 M.scroll = SC
 
@@ -59,6 +62,7 @@ function SC.New(spec)
   local s = { spec = spec, velocity = 0 }
   local name, fn
   for name, fn in pairs(SC.Scroller) do s[name] = fn end
+  table.insert(SC.all, s)
   return s
 end
 
@@ -84,6 +88,8 @@ function SC.Scroller:Glide(distance)
 end
 
 function SC.Scroller:TapBlocked()
+  -- A controller press (windowpad.lua): no finger, nothing to guard.
+  if M.padPress then return false end
   if self.velocity ~= 0 then
     self.velocity = 0
     return true
@@ -190,6 +196,8 @@ function SC.NewList(spec)
     get = function() return list.offset end,
     set = function(offset) list:ScrollTo(offset) end,
   })
+  -- The clip, for the controller's reveal (windowpad.lua).
+  list.scroller.clip = scroll
   return list
 end
 
@@ -335,6 +343,7 @@ end
 -- Whether a row's tap is to be dropped: it ended a drag, stopped a glide, or
 -- landed on the part of a row the clip cuts off.
 function SC.List:TapBlocked()
+  if M.padPress then return false end
   if self.scroller:TapBlocked() then return true end
   local x, y = SC.Cursor()
   return x ~= nil and not SC.Over(self.frame, x, y)

@@ -298,6 +298,7 @@ local function Remember(tip, link, count)
   end
 
   rec.id = LinkID(link)
+  rec.link = link
   rec.count = tonumber(count) or 1
 end
 
@@ -320,12 +321,14 @@ local classicPrice = {
   -- 14px row + 5px bottom padding + 5px existing breathing room + the
   -- requested 4px separation from the native tooltip contents above it.
   extraHeight = 28,
+  step = 16,          -- each further price row
+  rows = {},
   inset = 10,
   gap = 8,
 }
 
-function classicPrice.Build(tip)
-  if classicPrice.row then return classicPrice.row end
+function classicPrice.Build(index)
+  if classicPrice.rows[index] then return classicPrice.rows[index] end
 
   local row = CreateFrame("Frame", nil, UIParent)
   pcall(row.SetFrameStrata, row, "TOOLTIP")
@@ -340,12 +343,13 @@ function classicPrice.Build(tip)
 
   row.readout = U.CreateMoneyReadout(row)
   row:Hide()
-  classicPrice.row = row
+  classicPrice.rows[index] = row
   return row
 end
 
 function classicPrice.Hide()
-  if classicPrice.row then classicPrice.row:Hide() end
+  local index
+  for index = 1, table.getn(classicPrice.rows) do classicPrice.rows[index]:Hide() end
   if classicPrice.tip then
     if classicPrice.baseWidth then
       pcall(classicPrice.tip.SetWidth, classicPrice.tip, classicPrice.baseWidth)
@@ -360,7 +364,8 @@ function classicPrice.Hide()
   classicPrice.active = nil
 end
 
-function classicPrice.Show(tip, copper, label)
+-- `prices`: { label, copper } per row, top to bottom.
+function classicPrice.Show(tip, prices)
   if not U.ThemeStyleUsesNativeChrome() then return false end
   if not tip or not tip.GetHeight or not tip.SetHeight then return false end
 
@@ -372,22 +377,28 @@ function classicPrice.Show(tip, copper, label)
     return false
   end
 
-  local row = classicPrice.Build(tip)
-  if not row or not row.readout then return false end
+  local total, labelWidth, contentWidth = table.getn(prices), 0, 0
+  local index, row
+  for index = 1, total do
+    row = classicPrice.Build(index)
+    if not row or not row.readout then return false end
 
-  if row.label then row.label:SetText(label or "") end
-  row.readout:SetAmount(copper)
+    if row.label then row.label:SetText(prices[index].label or "") end
+    row.readout:SetAmount(prices[index].copper)
 
-  local labelWidth = 0
-  if row.label and row.label.GetStringWidth then
-    local labelOk, value = pcall(row.label.GetStringWidth, row.label)
-    if labelOk then labelWidth = math.ceil(tonumber(value) or 0) end
+    if row.label and row.label.GetStringWidth then
+      local labelOk, value = pcall(row.label.GetStringWidth, row.label)
+      if labelOk then labelWidth = math.max(labelWidth, math.ceil(tonumber(value) or 0)) end
+    end
   end
-  local contentWidth = labelWidth + classicPrice.gap +
-                       (row.readout.contentWidth or 0)
+  for index = 1, total do
+    contentWidth = math.max(contentWidth, labelWidth + classicPrice.gap +
+                            (classicPrice.rows[index].readout.contentWidth or 0))
+  end
   local targetWidth = math.max(baseWidth,
                                contentWidth + classicPrice.inset * 2)
-  local targetHeight = baseHeight + classicPrice.extraHeight
+  local targetHeight = baseHeight + classicPrice.extraHeight +
+                       (total - 1) * classicPrice.step
 
   classicPrice.tip = tip
   classicPrice.baseWidth = baseWidth
@@ -396,15 +407,19 @@ function classicPrice.Show(tip, copper, label)
   -- Above the tooltip it is drawn into; re-read per show, since the native
   -- tooltip's level is not ours to assume.
   local levelOk, tipLevel = pcall(tip.GetFrameLevel, tip)
-  if levelOk and tonumber(tipLevel) then
-    pcall(row.SetFrameLevel, row, tipLevel + 5)
-  end
+  for index = 1, total do
+    row = classicPrice.rows[index]
+    if levelOk and tonumber(tipLevel) then
+      pcall(row.SetFrameLevel, row, tipLevel + 5)
+    end
 
-  row:SetWidth(contentWidth)
-  row.readout:ClearAllPoints()
-  row.readout:SetPoint("LEFT", row, "LEFT", labelWidth + classicPrice.gap, 0)
-  row:ClearAllPoints()
-  row:SetPoint("BOTTOMLEFT", tip, "BOTTOMLEFT", classicPrice.inset, 5)
+    row:SetWidth(contentWidth)
+    row.readout:ClearAllPoints()
+    row.readout:SetPoint("LEFT", row, "LEFT", labelWidth + classicPrice.gap, 0)
+    row:ClearAllPoints()
+    row:SetPoint("BOTTOMLEFT", tip, "BOTTOMLEFT", classicPrice.inset,
+                 5 + (total - index) * classicPrice.step)
+  end
 
   local widthSet = pcall(tip.SetWidth, tip, targetWidth)
   local heightSet = pcall(tip.SetHeight, tip, targetHeight)
@@ -420,7 +435,7 @@ function classicPrice.Show(tip, copper, label)
   end
 
   classicPrice.active = true
-  row:Show()
+  for index = 1, total do classicPrice.rows[index]:Show() end
   pcall(tip.Show, tip)
   return true
 end
@@ -448,21 +463,24 @@ local function Append(tip)
     return
   end
 
-  local sell = Lookup("sell", rec.id)
-  if not sell then
-    trace.result = "no sell price known for item " .. rec.id
-    return
-  end
-
   local count = rec.count or 1
   if count < 1 then count = 1 end
 
-  -- Always one row: the displayed sell value belongs to the hovered stack.
-  -- A single item naturally remains its unit value because count is one.
-  local stackSell = sell * count
-  local rows = { { label = U.L("COMMON_SELL"), copper = stackSell } }
+  -- Both values belong to the hovered stack. A single item naturally remains
+  -- its unit value because count is one.
+  local sell = Lookup("sell", rec.id)
+  local stackSell = sell and sell * count
+  -- The cheapest auction seen (core/auctionprice.lua), under the vendor's.
+  local auction = U.auctionPrice and U.auctionPrice.Get(rec.link, count)
+  local rows = {}
+  if stackSell then table.insert(rows, { label = U.L("COMMON_SELL"), copper = stackSell }) end
+  if auction then table.insert(rows, { label = U.L("COMMON_AUCTION"), copper = auction }) end
+  if not rows[1] then
+    trace.result = "no price known for item " .. rec.id
+    return
+  end
 
-  if classicPrice.Show(tip, stackSell, rows[1].label) then
+  if classicPrice.Show(tip, rows) then
     trace.panelFrame = nil
     trace.result = "classic in-tooltip price shown"
     trace.sell = stackSell
