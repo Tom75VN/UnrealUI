@@ -244,7 +244,9 @@ end
 
 -- Plainly off; a tap still says why (AH:Explain).
 local function Enable(button, enabled)
-  if button then pcall(button.SetAlpha, button, enabled and 1 or 0.5) end
+  if not button then return end
+  button.on = enabled and true or false -- dims a shortcut glyph with it
+  pcall(button.SetAlpha, button, enabled and 1 or 0.5)
 end
 
 -- An error once, in chat: an update must not repeat it every tick.
@@ -768,6 +770,9 @@ function AH:BuildScrollbar(owner)
   }
   bar.up = self:IconButton("ScrollUp", owner, "Scroll_Up", "prev")
   bar.down = self:IconButton("ScrollDown", owner, "Scroll_Down", "next")
+  -- The controller never focuses a scrollbar (windowpad.lua).
+  if bar.up then bar.up.uuiPadSkip = true end
+  if bar.down then bar.down.uuiPadSkip = true end
   return bar
 end
 
@@ -936,6 +941,8 @@ function AH:BuildOverlays(root)
   pcall(menu.EnableMouse, menu, true)
   pcall(ask.EnableMouse, ask, true)
   self.menu, self.ask = menu, ask
+  local function CloseOver() self:CloseOver() end
+  menu.uuiPadModal, ask.uuiPadModal = CloseOver, CloseOver
   self.menuFrame = Client.BuildMobileJournalFrame(menu, "BORDER", "List_Tile")
   self.menuRows = {}
   self.askFrame = Client.BuildMobileJournalFrame(ask, "BORDER", "List_Tile")
@@ -943,6 +950,8 @@ function AH:BuildOverlays(root)
   self.askCoins = self:BuildCoins(ask)
   self.askNo = Faced("AskNo", ask, "Button_Dark", "dismiss")
   self.askYes = Faced("AskYes", ask, "Button_Gold", "confirm")
+  -- A controller answers with A and B, no focus (windowpad.lua WP.Pair).
+  ask.uuiPadA, ask.uuiPadB = self.askYes, self.askNo
   Client.HideObject(catcher)
   Client.HideObject(menu)
   Client.HideObject(ask)
@@ -963,7 +972,8 @@ function AH:Build()
   local n
   for n = 1, table.getn(AH.TABS) do
     local tab = Faced("Tab" .. n, left, "Tab_Normal", "tab")
-    if tab then tab.uuiSubject = AH.TABS[n] end
+    -- `view`: for the controller's LB / RB (windowpad.lua WP.Paged).
+    if tab then tab.uuiSubject, tab.view = AH.TABS[n], AH.TABS[n] end
     self.tabs[n] = tab
   end
   self:BuildFilters(left)
@@ -1117,6 +1127,14 @@ function AH:Layout()
   self.scrollX = journal.MARGIN + self.leftWidth - spec.SCROLL_RIGHT - journal.SCROLL_WIDTH
   self:LayoutFilters(spec, journal)
   self:LayoutRight(spec, journal)
+  -- The controller's shortcuts on the gold buttons, their glyph inside the left
+  -- end (windowpad.lua): X searches or creates, Y buys out.
+  local keys = { { self.searchButton, "X" }, { self.createButton, "X" }, { self.buyButton, "Y" } }
+  local n
+  for n = 1, 3 do
+    local button = keys[n][1]
+    if button then button.uuiPadShortcut = { id = keys[n][2], point = "LEFT", x = S(30), y = 0 } end
+  end
   -- Rows and the list's place are laid again as they are drawn.
   self.rowLayout = (self.rowLayout or 0) + 1
   self.laidTab = nil
@@ -1215,12 +1233,15 @@ end
 function AH:DrawTabs()
   local spec, journal = AH.SPEC, Client.MOBILE_JOURNAL
   local count = table.getn(AH.TABS)
+  self.view = self.tab
   local width = (self.leftWidth - spec.TAB_INSET * 2 - spec.TAB_GAP * (count - 1)) / count
   local n
   for n = 1, count do
     local tab, id = self.tabs[n], AH.TABS[n]
     if tab then
       local on = self.tab == id
+      -- A does nothing on the tab in force, and its glyph covered RB's.
+      tab.uuiPadNoA = on or nil
       Client.SetMobileJournalSlicesFamily(tab.slices, on and "Tab_Selected" or "Tab_Normal")
       LayFaced(tab, journal.MARGIN + spec.TAB_INSET + (n - 1) * (width + spec.TAB_GAP), spec.TAB_TOP,
         width, spec.TAB_HEIGHT, L("MOBILE_AUCTION_TAB_" .. string.upper(id)), spec.TAB_SIZE,
@@ -1470,6 +1491,9 @@ end
 function AH:CreateCell(n, body)
   local cell = Button("Cell" .. n, body, "item")
   if not cell then return nil end
+  -- The controller's focus: the bright one, on the icon's rim (windowpad.lua).
+  local spec = SB.SPEC
+  cell.uuiPadRim, cell.uuiPadLoud = spec.BORDER_RIM - spec.BORDER_OVERLAP, true
   cell.framed = SB:FramedIcon(cell)
   local over = cell.framed.border or cell
   cell.count = Label(over, "NumberFontNormal")
@@ -2158,6 +2182,41 @@ end
 function AH:RowStep()
   local spec = AH.SPEC
   return self.tab == "sell" and spec.CELL + spec.CELL_GAP or spec.ROW_HEIGHT + spec.ROW_GAP
+end
+
+-- The controller's LT / RT (windowpad.lua WP.SwitchPanel): where it lands on
+-- the right panel, or on the left the row or bag item shown there.
+function AH:PadPanel(right)
+  if right then
+    if self.tab == "sell" then
+      local gold = self.money.Start.boxes[1]
+      return gold and gold.box
+    end
+    if self.tab == "mine" then return self.cancelButton end
+    return self.bidButton
+  end
+  local shown = self.picked
+  if self.tab == "sell" then shown = self.placed end
+  if not shown then return nil end
+  local index, row
+  for index, row in pairs(self.list.used) do
+    if row.uuiSubject and row.uuiSubject.key == shown.key then return row end
+  end
+  return nil
+end
+
+-- The controller's right from an auction's row to the picked one's button, and
+-- left back to that row (windowpad.lua WP.Move): the nearest element that way
+-- is a page or sort button.
+function AH:PadStep(focus, dir)
+  if not self.picked or not focus then return nil end
+  if dir == "DR" and focus.uuiAction == "auction" then return self:PadPanel(true) end
+  local gold = self.money.Bid.boxes[1]
+  if dir == "DL" and (focus == self.bidButton or focus == self.cancelButton
+      or (gold and focus == gold.box)) then
+    return self:PadPanel(false)
+  end
+  return nil
 end
 
 -- Taps after which the window is drawn again.

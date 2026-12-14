@@ -244,6 +244,7 @@ local trackerOrder = {}   -- iteration order for the tick and the chat handler
 local function NewTracker(id, unit, labelKey)
   local tracker = {
     id = id,
+    moverId = "castbar." .. id,
     unit = unit,
     labelKey = labelKey,
     bar = nil,
@@ -862,7 +863,8 @@ local function UpdateUnitVisibility(tracker)
   local onNameplate = tracker.id == "target" and
                       type(U.NameplateTargetCastbarActive) == "function" and
                       U.NameplateTargetCastbarActive()
-  local shown = not onNameplate and
+  -- Switched off in edit mode: showing it here would blink against the mover.
+  local shown = not onNameplate and U.MoverContentEnabled(tracker.moverId) and
                 (tracker.casting or U.IsUnlocked() or Finishing(widget))
   if shown then
     if not widget:IsShown() then widget:Show() end

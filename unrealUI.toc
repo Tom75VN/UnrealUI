@@ -2,12 +2,13 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.16.1
+## Version: 0.17.0
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
 ## SavedVariablesPerCharacter: UnrealUIProfileDB, UnrealUIFavoriteDB, UnrealUIBankCountDB, UnrealUIBankCacheDB, UnrealUIEquipmentSetDB, UnrealUIMobileDB
 
+core\startupstyle.lua
 core\init.lua
 
 # Translation layer. locale.lua only needs the UnrealUI table, and every
@@ -63,6 +64,8 @@ core\compat.lua
 # Estimated target distance for the nameplates; both clients.
 core\targetrange.lua
 core\weapons.lua
+# The glow trail behind the finger (mobile) or the cursor (desktop).
+core\cursortrail.lua
 core\config.lua
 core\profileshare.lua
 core\profilesend.lua
@@ -151,6 +154,8 @@ modules\durabilityframe.lua
 modules\worldmap.lua
 modules\worldmapzoom.lua
 modules\playerarrow.lua
+# Desktop: the trail behind the mouse cursor. Needs core\cursortrail.lua.
+modules\cursortrail.lua
 modules\microbar.lua
 modules\radialmenu.lua
 modules\xpbar.lua
@@ -324,6 +329,8 @@ mobile\gamepaddiag.lua
 mobile\scroll.lua
 mobile\frameborder.lua
 mobile\uiart.lua
+# The controller's B glyph on every close button (gamepadbar.lua art).
+mobile\padclose.lua
 mobile\movestick.lua
 mobile\cameratouch.lua
 mobile\camerastick.lua
@@ -438,6 +445,8 @@ mobile\durability.lua
 mobile\breathbar.lua
 # Logout, quit and resurrect popups in the mobile frame style.
 mobile\popups.lua
+# The flight master's map in the mobile design, with unrealMap's world art.
+mobile\taxi.lua
 mobile\nameplates.lua
 mobile\nameplateparts.lua
 mobile\nameplatepreview.lua
@@ -458,6 +467,13 @@ mobile\dialogpad.lua
 mobile\merchantpad.lua
 # Every other window on a controller (dialogpad.lua helpers, scroll.lua).
 mobile\windowpad.lua
+# Giving spells, macros and items a controller shortcut; wraps the cursor's
+# window list after windowpad.lua.
+mobile\padassign.lua
+# The Spellbook's shortcut section on a controller.
+mobile\spellbookpad.lua
+# The Quest Log on a controller.
+mobile\questlogpad.lua
 mobile\interactbutton.lua
 mobile\tutorial.lua
 # The client's tooltips in the mobile frame style; needs the journal client.
@@ -470,6 +486,8 @@ mobile\worldmapzoom.lua
 mobile\worldmap.lua
 # Player and touch coordinates, over this map or unrealMap's.
 mobile\worldmapcoords.lua
+# This map or unrealMap's with a controller (the pad bar, the map's controls).
+mobile\mappad.lua
 # The touch settings window (needs every mobile feature above).
 mobile\settingslocale.lua
 mobile\settingsdata.lua

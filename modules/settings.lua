@@ -2326,6 +2326,44 @@ local function BuildGeneralPage(parent)
     table.insert(widgets, zoneLevelsHint)
   end
 
+  -- The glow trail behind the mouse cursor (modules/cursortrail.lua).
+  local function TrailConfig()
+    return U.ModuleConfig("cursortrail", { enabled = false, rgb = false })
+  end
+
+  local function TrailOption(name, key, labelKey, y)
+    local box = U.CreateCheckbox(parent, {
+      name = name,
+      text = U.L(labelKey),
+      value = TrailConfig()[key],
+      onChange = function(value)
+        TrailConfig()[key] = value
+        if type(U.ApplyCursorTrail) == "function" then U.ApplyCursorTrail() end
+      end,
+    })
+    box.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y)
+    table.insert(widgets, box)
+
+    local hint = U.CreateSettingsLabel(parent, {
+      size = M.fontSize.small,
+      color = M.color.textDim,
+      inherits = "GameFontNormalSmall",
+      justify = "LEFT",
+    })
+    if hint then
+      U.AnchorSettingsDescription(hint, box.box)
+      hint:SetText(U.L(labelKey .. "_HINT"))
+      table.insert(widgets, hint)
+    end
+    return box
+  end
+
+  local cursorTrail = TrailOption("UnrealUISettingsCursorTrail", "enabled",
+                                  "SETTINGS_CURSOR_TRAIL", -358 - shift)
+  local cursorTrailRgb = TrailOption("UnrealUISettingsCursorTrailRgb", "rgb",
+                                     "SETTINGS_CURSOR_TRAIL_RGB", -414 - shift)
+  shift = shift + 112
+
   local tooltipFadeHold
   local tooltipConfig = U.ModuleConfig("tooltip", {
     followCursor = false,
@@ -2380,6 +2418,8 @@ local function BuildGeneralPage(parent)
     microbar.SetValue(U.ModuleConfig("microbar", { enabled = true }).enabled)
     reputation.SetValue(U.ModuleConfig("xpbar", { repEnabled = false }).repEnabled)
     zoneLevels.SetValue(U.ModuleConfig("worldmap", { zoneLevels = true }).zoneLevels)
+    cursorTrail.SetValue(TrailConfig().enabled)
+    cursorTrailRgb.SetValue(TrailConfig().rgb)
     tooltipConfig = U.ModuleConfig("tooltip", {
       followCursor = false,
       fadeHold = 0.25,

@@ -153,6 +153,7 @@ function HD.Build(bw)
   panel:Hide()
   bw.Frame(panel, bw.smallUnit)
   HD.panel = panel
+  panel.uuiPadModal = function() HD.Hide() end
 
   local M, inner = HD.M, HD.width - HD.pad * 2
   local y = HD.pad

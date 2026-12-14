@@ -337,6 +337,8 @@ function P.List:BuildScrollbar(owner)
   for n = 1, 2 do
     local button = CH.Button(self.name .. "Scroll" .. steps[n], owner)
     if button then
+      -- The controller never focuses a scrollbar (windowpad.lua).
+      button.uuiPadSkip = true
       button.uuiAction = "page"
       button.uuiSubject = { kind = "scroll", step = n == 1 and -1 or 1 }
       button.art = art(button, "ARTWORK", "Scroll_" .. steps[n])

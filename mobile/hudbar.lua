@@ -8,16 +8,17 @@
 -- Desktop's slot border / slot background come with the "Desktop bar style"
 -- choice (square buttons, below).
 --
--- Slots. Bar 1 is the HUD's spell slots 1-10 (hudarc.lua: pages and stances
--- follow; the mobile pages hold 10). Bars 2-5 each hold one fixed desktop
--- bar's 12 slots, so a character played on both sees the same spells:
---   2: 61-72  desktop bar 5 (bottom left); its buttons are the extra
---             buttons (hudpins.lua), which use the same slots
---   3: 49-60  desktop bar 4 (bottom right); 49-50 / 51-60 are also mobile
---             pages 5 / 6's buttons 9-10 / 1-10
---   4: 37-48  desktop bar 3; 37-40 / 41-48 are also mobile pages 4 / 5's
---             buttons 7-10 / 1-8
---   5: 25-36  desktop bar 2; also mobile pages 3-4's buttons (21-40)
+-- Slots. No action slot is on two bars or on a bar and a spell page (user
+-- request 2026-12-13: bar 4 on 37-48 showed page 4's buttons 7-10):
+--   1: the HUD's spell slots 1-10 (hudarc.lua: pages and stances follow);
+--      pages 1-6 hold 1-60, 10 each
+--   2: 61-72; its buttons are the extra buttons (hudpins.lua), one and the
+--      same
+--   3-5: 12 each from the stance pages the class does not use (B.First), of
+--      the 120 action slots the client has. Hunters, mages, paladins,
+--      priests, shamans, warlocks and rogues get all three; warriors and
+--      druids have one page left, so bar 3 only. Desktop shows these pages
+--      as its bars 7-10.
 -- A button past the count, or on a disabled bar, is moved off screen, never
 -- hidden, as with the pad bar: the client's ActionButtonDown / Up still
 -- reach the HUD's own.
@@ -69,10 +70,18 @@ local B = {
   bars = {
     { max = 10, x = -170, y = 20,
       defaults = { Enabled = true, Buttons = 10, PerRow = 5, Size = 92, Spacing = 8 } },
-    { max = 12, first = 61, x = -170, y = 230 },
-    { max = 12, first = 49, x = -170, y = 420 },
-    { max = 12, first = 37, x = -700, y = 230 },
-    { max = 12, first = 25, x = -700, y = 420 },
+    { max = 12, x = -170, y = 230 },
+    { max = 12, x = -170, y = 420 },
+    { max = 12, x = -700, y = 230 },
+    { max = 12, x = -700, y = 420 },
+  },
+  -- First slot of each stance page, and those a class's stances use (as
+  -- modules/actionbar.lua CLASS_RESERVED_PAGES).
+  stancePages = { 73, 85, 97, 109 },
+  stanceUsed = {
+    ROGUE = { [73] = true },
+    WARRIOR = { [73] = true, [85] = true, [97] = true },
+    DRUID = { [73] = true, [97] = true, [109] = true },
   },
   defaults = { Enabled = false, Buttons = 12, PerRow = 6, Size = 80, Spacing = 8,
     Arc = 180, Radius = 170, Rotation = 90 },
@@ -116,10 +125,44 @@ end
 -- Desktop's key shape: bar3Size.
 function B.Key(n, key) return "bar" .. n .. key end
 
+-- First action slot of bar `n` (3-5): the class's free stance pages in
+-- order. nil when none is left for it: the bar cannot be turned on or added.
+function B.First(n)
+  if not B.firsts then
+    if type(UnitClass) ~= "function" then return nil end
+    local ok, _, class = pcall(UnitClass, "player")
+    if not ok or type(class) ~= "string" then return nil end
+    local used = B.stanceUsed[class] or {}
+    local firsts, bar, i = {}, B.firstAdded, nil
+    for i = 1, table.getn(B.stancePages) do
+      if not used[B.stancePages[i]] then
+        firsts[bar] = B.stancePages[i]
+        bar = bar + 1
+      end
+    end
+    B.firsts = firsts
+  end
+  return B.firsts[n]
+end
+
+function B.Available(n)
+  return n < B.firstAdded or B.First(n) ~= nil
+end
+
+-- How many bars "Add bar" can give this character.
+function B.Most()
+  local total, n = 0, nil
+  for n = B.firstAdded, B.count do
+    if B.Available(n) then total = total + 1 end
+  end
+  return total
+end
+
 function B.Get(n, key)
   local config = B.Config()
   local value = config and config[B.Key(n, key)]
   if key == "Enabled" then
+    if not B.Available(n) then return false end
     if value == nil then return B.Default(n, key) end
     return value and true or false
   end
@@ -144,7 +187,8 @@ end
 
 function B.Added(n)
   local config = B.Config()
-  return n >= B.firstAdded and config and config[B.Key(n, "Added")] == true or false
+  return n >= B.firstAdded and B.Available(n)
+    and config and config[B.Key(n, "Added")] == true or false
 end
 
 function B.Enabled(n)
@@ -156,7 +200,7 @@ end
 function B.AllAdded()
   local n
   for n = B.firstAdded, B.count do
-    if not B.Added(n) then return false end
+    if B.Available(n) and not B.Added(n) then return false end
   end
   return true
 end
@@ -168,7 +212,7 @@ function B.AddBar()
   if not config or not B.Mixed() or not B.Register() then return false end
   local n
   for n = B.firstAdded, B.count do
-    if not B.Added(n) then
+    if B.Available(n) and not B.Added(n) then
       config[B.Key(n, "Added")] = true
       B.Changed()
       local U = UnrealUI
@@ -371,9 +415,10 @@ function B.HoldsExtra(k)
   return B.Enabled(2) and k <= B.Get(2, "Buttons")
 end
 
--- Action slot of button `pos` of bar `n` (2-5).
+-- Action slot of button `pos` of bar `n` (3-5); nil for a bar not available.
 function B.Slot(n, pos)
-  return B.bars[n].first + pos - 1
+  local first = B.First(n)
+  return first and first + pos - 1 or nil
 end
 
 -- Modern WoW style (user request 2026-12-07) -----------------------------------
@@ -655,7 +700,7 @@ function B.BuildPanel(n, frame, contentTop)
     local j, key
     for j = 1, B.count do
       enable[j].SetValue(B.Get(j, "Enabled"))
-      if enable[j].SetShown then enable[j].SetShown(not mixed) end
+      if enable[j].SetShown then enable[j].SetShown(not mixed and B.Available(j)) end
     end
     local current = B.Shape(n)
     if shape.SetValue then shape.SetValue(current) end

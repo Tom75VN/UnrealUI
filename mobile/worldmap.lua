@@ -375,6 +375,10 @@ end
 
 -- Per map tick: follows the cursor into touches and fires a still one.
 local function StepTap(now)
+  if W.MobilePadActive and W.MobilePadActive() then
+    M.touch, M.cursorX, M.cursorY, M.movedAt = nil, nil, nil, nil
+    return
+  end
   local x, y = W.CursorPixels()
   if not x then return end
   local touch = M.touch
@@ -784,6 +788,8 @@ local function BuildControls(root, s, level)
       if spec[1] == "layers" then
         M.layers = button
         M.layersY = layout.controlY + (i - 1) * layout.controlStep
+      elseif spec[1] == "locate" then
+        M.locate = button
       end
     end
   end
@@ -807,6 +813,7 @@ local function BuildHint(root, s, level)
   local layout = M.layout
   local ok, hint = pcall(CreateFrame, "Button", "UnrealUIMobileMapHint", root)
   if not ok or not hint then return end
+  M.hint = hint
   local size = layout.hintIcon * s
   hint:SetHeight(size)
   hint:SetFrameLevel(level)
@@ -1111,6 +1118,7 @@ function M.BuildMenu()
   Paint(continentTitle, MENU_GOLD)
   Paint(zoneTitle, MENU_GOLD)
   M.menuCatcher, M.menu = catcher, menu
+  menu.uuiPadModal = function() M.CloseMenu() end
   M.menuTitles = { continentTitle, zoneTitle }
   M.menuTitleLines = { Line(menu), Line(menu) }
   -- Each title line drawn twice: its art is only ~55-95% opaque and its
@@ -1671,6 +1679,54 @@ end
 function M.OnLayersTap()
   if table.getn(extraLayers) == 0 then return end
   if M.layersOpen then M.CloseLayers() else M.OpenLayers() end
+end
+
+-- For a controller (mobile/mappad.lua): the map's root and round controls by
+-- kind ("root", "zoom-in", "zoom-out", "layers"), and the layers press. Same
+-- contract in unrealMap's MapMobile.lua.
+function W.MobileControl(kind)
+  if kind == "root" then return M.root end
+  if kind == "layers" then return M.layers end
+  if kind == "locate" then return M.locate end
+  if kind == "zones" then return M.crumb end
+  if kind == "back" then return M.back end
+  if kind == "hint" then return M.hint end
+  if not M.zoomButtons then return nil end
+  if kind == "zoom-in" then return M.zoomButtons[1] end
+  if kind == "zoom-out" then return M.zoomButtons[-1] end
+  return nil
+end
+
+function W.MobileLayersTap()
+  if M.layers and M.layers:IsVisible() then M.OnLayersTap() end
+end
+
+function W.MobilePadMenu()
+  if M.layersOpen then return M.layersMenu, M.layerRows end
+  if M.menuOpen then return M.menu, M.menuRows end
+end
+
+function W.MobilePadBack()
+  if M.layersOpen then M.CloseLayers() return true end
+  if M.menuOpen then M.CloseMenu() return true end
+  return false
+end
+
+W.MobilePadClose = M.CloseMap
+
+-- Uses the same verified continent/zone lookup as a touch, at the reticle.
+function W.MobilePadSelect()
+  if M.menuOpen or M.layersOpen or not W.ZoomToCanvas then return end
+  local continent, zone = Current(GetCurrentMapContinent), Current(GetCurrentMapZone)
+  local u, v = W.ZoomToCanvas(0.5, 0.5)
+  if continent >= 0 and zone == 0 and u and u >= 0 and u <= 1 and v >= 0 and v <= 1 then
+    if not (continent > 0 and OpenZoneAt(continent, u, v)) and type(ProcessMapClick) == "function" then
+      pcall(ProcessMapClick, u, v)
+    end
+    BindNow()
+  elseif W.ZoomBy then
+    W.ZoomBy(1)
+  end
 end
 
 -- A tap read from the cursor while the layers menu is open. True when it

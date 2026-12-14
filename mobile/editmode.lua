@@ -307,7 +307,7 @@ end
 -- size (spell buttons) shows its width instead of a percent.
 function E.ScaleModel(id)
   if not (U.MoverScalable and U.MoverScalable(id)) then return nil end
-  local min, max, step = U.MoverScaleRange()
+  local min, max, step = U.MoverScaleRange(id)
   local text, unit = U.L("MOVER_SCALE"), 1
   local base, sizeMin, sizeMax, sizeStep = U.MoverSizeRange(id)
   if base then
@@ -1076,6 +1076,8 @@ function E.DrawBar(place)
     { "settings", M.L("EDIT_SETTINGS"), E.mode == "global" },
     { "save", U.L("MOVER_SAVE_EXIT"), false },
   }
+  -- One anchor alone (U.UnlockMover): no options for the whole layout.
+  if U.SoloMover() then table.remove(items, 3) end
   local widths, total, i = {}, spec.BAR_PAD * 2, nil
   for i = 1, table.getn(items) do
     widths[i] = math.max(spec.BAR_MIN, E.Measure(items[i][2], spec.BAR_SIZE) + 52)
@@ -1111,6 +1113,11 @@ function E.DrawBar(place)
         on and E.COLOR.dark or (items[i][1] == "save" and E.COLOR.gold or E.COLOR.title))
     end
     x = x + widths[i] + spec.BAR_GAP
+  end
+  i = table.getn(items) + 1
+  while E.tools[i] do
+    E.Client.HideObject(E.tools[i])
+    i = i + 1
   end
 
   -- The touch hint, beside the toolbar while no panel is open.
@@ -1607,3 +1614,34 @@ function editor.CoversCursor()
   if not ok or type(x) ~= "number" or type(y) ~= "number" then return false end
   return editor.Covers(x, y)
 end
+
+-- The client's HUD layout editor is off (user request 2026-12-14): this edit
+-- mode places the HUD. Its button in Options (OptionsMobileSection8 on the
+-- client seen, matched by its text) is hidden and its openers do nothing. A
+-- layout the player already saved with it stays applied.
+E.CLIENT_OPENERS = { "HUDLayoutEditor_Open", "HUDLayoutEditor_Toggle" }
+E.CLIENT_BUTTON_TEXT = "HUD Layout"
+
+function E.ClientEditorOff() end
+
+function E.DisableClientEditor()
+  if not getglobal or not setglobal then return end
+  local i
+  for i = 1, table.getn(E.CLIENT_OPENERS) do
+    local name = E.CLIENT_OPENERS[i]
+    if type(getglobal(name)) == "function" then
+      setglobal(name, E.ClientEditorOff)
+    end
+  end
+  for i = 1, 16 do
+    local button = getglobal("OptionsMobileSection" .. i)
+    if button and button:GetText() == E.CLIENT_BUTTON_TEXT then
+      -- Under a hidden parent, so the client cannot show it again.
+      local holder = CreateFrame("Frame", nil, UIParent)
+      holder:Hide()
+      button:SetParent(holder)
+    end
+  end
+end
+
+pcall(E.DisableClientEditor)

@@ -4,6 +4,133 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-14
+
+### Added
+
+- Radial menu: "Minimap zoom" on the left page zooms your minimap in and out.
+
+#### Desktop
+
+- Game Settings: "Cursor trail" and "RGB cursor trail" options add a glow behind your mouse (off).
+
+#### Mobile
+
+- Radial menu: move and resize it with "Move & size" on the Customize screen.
+
+#### Gamepad
+
+- Spells, macros and items: press Y, pick a page with the D-pad, then the button to assign them.
+- D-pad Up starts with your mount, or your Hearthstone until you have one.
+- Spellbook: see a spell's controller shortcut, browse every button page and clear shortcuts.
+- Spellbook: LB/RB switch tabs, or button pages once you choose a spell.
+- Talents: read talents as you move, A learns, X opens Build Advisor.
+- Quest Log: browse, search, follow and map your quests, with button icons on each action.
+- Auction House: LB/RB switch tabs, LT/RT jump between panels, Right goes to Bid.
+- Auction House: X searches or creates an auction, Y buys out, shown on the gold buttons.
+- Bags: LB/RB switch tabs, even with only your bags open.
+- Bags and bank: the "..." menu has its own button.
+- Windows: the right stick scrolls the section you are in; scrollbars are never selected.
+- Yes-or-no questions: press A or B, with no highlight to move.
+- Game menu: the highlighted button now shows the A glyph.
+- Game Settings: "Controller buttons" shows PlayStation, Xbox or Switch icons (Auto).
+- Radial menu: point the right stick at any segment, diagonals included, for an exact pick.
+- Radial menu: D-pad left and right step to the neighbouring segment.
+- Radial menu: hints under the wheel show the right stick and D-pad controls.
+- Radial menu: customize its segments, from the wheel or the emotes page.
+- Radial menu: on "Minimap zoom", push the right stick up or down.
+- Merchant: move into your Inventory and sell items.
+- Bank, mailbox and trade: LB/RB switch the tabs of the side you are on.
+- Merchant, bank, mailbox and trade: LT/RT jump to the left or right panel.
+- World map: pan, center on yourself, zoom in with RT and out with LT.
+- World map: press Y, highlight a layer and press A to toggle it.
+- World map: press R3 for a free cursor, and R3 again to pan.
+- World map: press RB, then move left or right between columns.
+- World map: press X to browse unrealQuest quests with the D-pad.
+- World map: Y opens the Quest Journal; on a quest card, X follows and Y opens it.
+- Camera: the look-back icon marks R3. Tap to flip the camera, hold to zoom.
+- Windows: every close button now shows the B glyph.
+- Character: press X to transmogrify and B to close, shown on the buttons.
+- Character: Up on a top equipment slot now jumps to the bottom one.
+
+### Changed
+
+#### Mobile
+
+- World map: a larger player arrow that grows as you zoom in.
+- Chat: a gold gem replaces the small yellow square on tabs with unread messages.
+- Flight map: new design, using unrealMap's HD world map when installed.
+- Flight master: a clearer flight confirmation with fare and a picture of the destination.
+- Bags, bank, merchant, mail, trade, NPC and item text: Modern WoW scrollbars.
+- Edit mode: Warriors and Druids now get bar 3 only, without bars 4 and 5.
+- Gamepad bar: B uses a round icon matching the other action slots.
+- Gamepad bar: the jump icon is centered within its disc.
+- Gamepad bar: B and jump icons now use cleaner high-resolution artwork.
+- Gamepad bar: the B icon is thicker and matches the gold HUD icon style.
+- Character: Quick View has a centred title, without the hint beside it.
+
+#### Gamepad
+
+- Quick Menu: Start no longer opens it over an open window.
+- Flight confirmation: just press A to fly or B to cancel.
+- Popups: the left stick moves between buttons, like the D-pad.
+- Bank, mailbox and trade: the controller starts on your items, not the tabs.
+- LB + Y: a new raid marker no longer takes one you just placed on another enemy.
+- Button bar: holding LB greys out targets and markers you cannot use.
+- Button bar: B is greyed out when there is nothing to cancel.
+- Gamepad bar hints: LB targets an ally, RB an enemy, holding Start opens the radial menu; auto-run, target menu and cancel hints removed.
+- Button bar: more space around L3 and R3, in the Spellbook too.
+- Radial menu: the left stick no longer picks segments; use the right stick.
+- Button hints: the box is hidden when it only shows A and B.
+- On-screen keyboard: removed the button hints shown under it.
+- Camera: while holding R3, push up to zoom in and down to zoom out.
+- Button bar: spell slots sit a little higher, clear of the button hints.
+
+### Fixed
+
+- Rogue: main-hand and off-hand poison charges were shown on each other's icons.
+- Edit mode: a switched-off pet or target cast bar kept blinking.
+
+#### Mobile
+
+- Interaction icons: mining, herbs, skinning, locks and repairs were blurry.
+- Chat: the chat box flickered and jumped around as new messages arrived.
+- Chat: a chat moved in Edit mode jumped back to its old place while typing.
+- Edit mode: bars 3-5 no longer share spells with spell pages; set their spells again.
+- Bags and other windows: tapping them could open the Quick Menu hidden behind.
+- Auto-run: after opening the map or a menu, swipes could stop steering your character.
+- Trainer: your Available, Unavailable and Learned filters were forgotten between visits.
+- Enchants and item use: tapping an item that refused it left its icon stuck under your finger.
+- Pet bar: spell cooldowns drew a dark square over the round buttons.
+- Chat: the "+" button that adds a tab was barely visible.
+
+#### Gamepad
+
+- Social, Spellbook and other full-screen windows: B did not close them.
+- Bags: pressing A on some items did nothing.
+- Bags: pressing B while moving an item left the move unfinished.
+- Button bar: a quick tap on LB flashed the ally buttons.
+- Button bar: the X icon at auctioneers, chests, signs and meeting stones was blurry.
+- Gamepad bar: greyed-out buttons no longer animate when pressed.
+- Chat: the on-screen keyboard showed only its button hints, without any keys.
+- Text boxes: the on-screen keyboard could stay hidden behind screens like the trainer.
+- Radial menu: the right stick could flip pages by accident.
+- Merchant: "Buy Back" and "Buy" in an item's popup could not be reached.
+- Merchant: hidden buttons could be pressed, and Y could show an error.
+- On-screen keyboard: using it no longer moves the highlight or closes the window behind it.
+- Menus and item panels: while one is open, you stay in it, and B closes it.
+- Targeting buttons: LB and RB on screen looked blurry and jagged.
+- Text boxes: the highlight now lines up with the box.
+- Windows: pressing the D-pad at an edge no longer flashes the button hints.
+- NPC and quest windows: the Goodbye button now shows the B glyph.
+- Controller button icons were too small in menus, windows and the world map.
+
+### Removed
+
+#### Mobile
+
+- Options: the "HUD Layout" button is gone; use unrealUI's Edit mode to move your HUD.
+
 ## [0.16.1] - 2026-12-12
 
 ### Added

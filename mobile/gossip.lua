@@ -84,7 +84,8 @@ end
 function gs.Render(dialog)
   local name, unit = D.Npc()
   dialog:Header(name, M.merchant.Subname(), unit)
-  dialog:Buttons({ { text = M.L("GOSSIP_GOODBYE"), run = function() dialog:Close() end } })
+  dialog:Buttons({ { text = M.L("GOSSIP_GOODBYE"), back = true,
+                    run = function() dialog:Close() end } })
   dialog:Begin()
   local greeting = dialog.greeting
   if greeting ~= "" then

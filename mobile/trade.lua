@@ -195,6 +195,7 @@ function tr.BuildPicker()
   local height = tr.height - p.top - p.bottom
   local panel = CreateFrame("Frame", nil, tr.frame)
   tr.picker = panel
+  panel.uuiPadModal = tr.ClosePicker
   panel:Hide()
   panel:SetFrameLevel(tr.frame:GetFrameLevel() + 20)
   panel:SetWidth(width * k)
@@ -550,6 +551,7 @@ function tr.BuildMoney()
       pcall(edit.SetAutoFocus, edit, false)
       pcall(edit.SetMaxLetters, edit, letters)
       pcall(edit.ClearFocus, edit)
+      edit.uuiPadArt = box
       tr.edits[key] = edit
     end
     local coin = bw.Texture(tr.frame, "ARTWORK", "Interface\\MoneyFrame\\UI-MoneyIcons", 18)

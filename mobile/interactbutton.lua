@@ -25,21 +25,48 @@ M.interactButton = interact
 
 local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\interact-"
 
--- Art name -> native paths below "interface\", lower case.
+-- Art name -> native paths below "interface\", lower case. The pad bar draws
+-- the same names in its pad-x- art (gamepadbar.lua), so every name here needs
+-- both an interact- and a pad-x- texture. Cursor names: emulator grid
+-- 2026-12-05; attack, transmogrify and the repeatable turn-in are guessed
+-- names, never seen from the client.
 interact.sources = {
-  buy = { "cursor\\buy", "buttons\\mui-interact-vendor" },
+  attack = { "cursor\\attack" },
+  battlemaster = { "cursor\\pvp" },
+  buy = { "cursor\\buy", "cursor\\pickup", "buttons\\mui-interact-vendor" },
+  directions = { "cursor\\directions" },
+  disarmtrap = { "cursor\\disarmtrap" },
+  engineer = { "cursor\\engineerskin" },
+  fishing = { "cursor\\fishing" },
   flightmaster = { "cursor\\taxi", "cursor\\flightmaster",
     "buttons\\mui-interact-flightmaster" },
+  herb = { "cursor\\gatherherbs" },
+  innkeeper = { "cursor\\innkeeper" },
+  inspect = { "cursor\\inspect" },
   interact = { "cursor\\interact", "buttons\\mui-interact-doororbutton",
     "buttons\\mui-interact-chair", "buttons\\mui-interact-meetingstone" },
+  lock = { "cursor\\picklock" },
   lootall = { "cursor\\lootall", "cursor\\loot", "buttons\\mui-interact-loot",
     "buttons\\mui-interact-chest" },
   mail = { "cursor\\mail", "buttons\\mui-interact-mailbox" },
+  mine = { "cursor\\mine" },
+  openhand = { "cursor\\openhand" },
   quest = { "cursor\\quest", "buttons\\mui-interact-questgiver" },
+  questinteract = { "cursor\\questinteract" },
+  questturnin = { "cursor\\questturnin" },
+  repair = { "cursor\\repairnpc" },
+  repairhammer = { "cursor\\repair" },
+  repeatablequest = { "cursor\\questrepeatable" },
+  repeatablequestdone = { "cursor\\repeatablequestdone",
+    "cursor\\questrepeatableturnin" },
+  skin = { "cursor\\skin" },
+  skinalliance = { "cursor\\skinalliance" },
+  skinhorde = { "cursor\\skinhorde" },
   speak = { "cursor\\speak", "buttons\\mui-interact-gossip" },
   stablemaster = { "cursor\\stablemaster",
     "buttons\\mui-interact-stablemaster" },
   trainer = { "cursor\\trainer" },
+  transmogrify = { "cursor\\transmogrify" },
 }
 
 -- Interaction type (HUD_UpdateInteractIcon's argument) -> art name; used when
@@ -120,7 +147,6 @@ function interact.Skin(kind)
   local art, dim = interact.Lookup(key, kind)
   interact.name = art and string.sub(art, string.len(TEXTURES) + 1) or nil
   interact.dim = art and dim or false
-  interact.key, interact.kind = key, type(kind) == "string" and string.lower(kind) or nil
   if art then
     pcall(texture.SetTexture, texture, art)
     interact.Dim(texture, dim)
@@ -132,15 +158,14 @@ function interact.Skin(kind)
 end
 
 -- What the client offers now (the pad bar's X icon, gamepadbar.lua): shown,
--- art name (nil for a path without art), out of range, then the client's own
--- path and type (lower case). The client hides InteractButton when there is
--- nothing to interact with.
+-- art name (nil for a path without art) and out of range. The client hides
+-- InteractButton when there is nothing to interact with.
 function interact.Current()
   local button = Global("InteractButton")
   if not button or not button.IsVisible then return false end
   local ok, shown = pcall(button.IsVisible, button)
   if not ok or not shown or shown == 0 then return false end
-  return true, interact.name, interact.dim, interact.key, interact.kind
+  return true, interact.name, interact.dim
 end
 
 -- Shows the same icon on the marker over the NPC.

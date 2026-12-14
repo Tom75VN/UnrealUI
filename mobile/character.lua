@@ -144,11 +144,12 @@ CH.SPEC = {
   WEAPON_TOP = 458, WEAPON_GAP = 22, AMMO_SIZE = 22,
   -- Header button, TRANSMOG_GAP left of Close.
   TRANSMOG_WIDTH = 300, TRANSMOG_HEIGHT = 68, TRANSMOG_SIZE = 30, TRANSMOG_GAP = 20,
+  PAD_GLYPH = 66,             -- controller glyph on those two buttons
   -- Full-height doll (CH:DollScale): the most its heights stretch and its
   -- slots grow, and the least share of its alcove's width the slots leave.
   DOLL_MAX_STRETCH = 1.8, DOLL_MAX_GROW = 1.3, DOLL_MIN_ALCOVE = 0.75,
   QUICK_TOP = 20, QUICK_HEIGHT = 560,
-  QUICK_TITLE_X = 28, QUICK_TITLE_Y = 46, QUICK_TITLE_SIZE = 44, QUICK_HINT_SIZE = 23,
+  QUICK_TITLE_X = 28, QUICK_TITLE_Y = 46, QUICK_TITLE_SIZE = 44,
   QUICK_RULE_Y = 88, QUICK_RULE = 24, QUICK_ROWS_Y = 116, QUICK_ROW = 58,
   QUICK_ROW_X = 14, QUICK_TEXT_X = 16, QUICK_ROW_SIZE = 28, QUICK_BOTTOM = 28,
   -- Stats page.
@@ -593,6 +594,20 @@ function CH:Build()
       self.slots[index] = slot
     end
   end
+  -- Controller: Up from a column's top slot goes to its bottom one (user
+  -- request 2026-12-14).
+  local tops = {}
+  local n
+  for n = 1, index do
+    local slot = self.slots[n]
+    if slot and slot.uuiColumn ~= "weapons" then
+      if slot.uuiRow == 1 then
+        tops[slot.uuiColumn] = slot
+      elseif slot.uuiRow == table.getn(CH.SLOTS[slot.uuiColumn]) and tops[slot.uuiColumn] then
+        tops[slot.uuiColumn].uuiPadUp = slot
+      end
+    end
+  end
   self.ammoArrow = CH.Texture(doll, "ARTWORK")
 
   -- Mouse-less hit area for drag rotation (CH:StepTouch).
@@ -604,8 +619,6 @@ function CH:Build()
   self.quick = quick
   self.quickFrame = Client.BuildMobileJournalFrame(quick, "BORDER", "Content_Tile")
   self.quickTitle = CH.Label(quick, "GameFontNormalLarge")
-  self.quickHint = CH.Label(quick)
-  if self.quickHint then pcall(self.quickHint.SetJustifyH, self.quickHint, "RIGHT") end
   self.quickRule = CH.Texture(quick, "ARTWORK", CH.ART.divider)
   self.quickRows = {}
   for n = 1, 12 do
@@ -743,8 +756,14 @@ function CH:LayoutHeader(spec, journal)
   CH.Pin(self.subtitle, "LEFT", root, "TOPLEFT", spec.NAME_X + spec.DIAMOND + spec.DIAMOND_GAP, -spec.SUB_Y)
   CH.At(self.close, W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH, journal.CLOSE_TOP,
     journal.CLOSE_WIDTH, journal.CLOSE_HEIGHT)
+  -- Controller shortcuts (windowpad.lua): B closes, X opens Transmogrify.
+  if self.close then
+    self.close.uuiPadShortcut = { id = "B", point = "BOTTOMLEFT",
+      x = CH.S(8), y = CH.S(10), size = CH.S(spec.PAD_GLYPH) }
+  end
   local t = self.transmog
   if t then
+    t.uuiPadShortcut = { id = "X", point = "LEFT", x = CH.S(-8), y = 0, size = CH.S(spec.PAD_GLYPH) }
     CH.At(t, W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH - spec.TRANSMOG_GAP - spec.TRANSMOG_WIDTH,
       journal.CLOSE_TOP + (journal.CLOSE_HEIGHT - spec.TRANSMOG_HEIGHT) / 2,
       spec.TRANSMOG_WIDTH, spec.TRANSMOG_HEIGHT)
@@ -872,8 +891,7 @@ function CH:LayoutQuick(spec, x0, width, height)
   CH.At(quick, x0, spec.QUICK_TOP, width, quickHeight, self.content)
   local rowHeight = math.max(spec.QUICK_ROW, (quickHeight - spec.QUICK_ROWS_Y - spec.QUICK_BOTTOM) / 6)
   self.Client.LayMobileJournalFrame(self.quickFrame, quick, unit)
-  CH.Pin(self.quickTitle, "LEFT", quick, "TOPLEFT", spec.QUICK_TITLE_X, -spec.QUICK_TITLE_Y)
-  CH.Pin(self.quickHint, "RIGHT", quick, "TOPRIGHT", -spec.QUICK_TITLE_X, -spec.QUICK_TITLE_Y)
+  CH.Pin(self.quickTitle, "CENTER", quick, "TOPLEFT", width / 2, -spec.QUICK_TITLE_Y)
   CH.At(self.quickRule, spec.QUICK_ROW_X, spec.QUICK_RULE_Y, width - spec.QUICK_ROW_X * 2, spec.QUICK_RULE, quick)
   self.quickWidth = width
   local columnWidth = (width - spec.QUICK_ROW_X * 2) / 2
@@ -1135,8 +1153,7 @@ end
 
 function CH:DrawQuick()
   local spec, color = CH.SPEC, self.Client.MOBILE_JOURNAL.COLOR
-  CH.Fit(self.quickTitle, CH.L("QUICK_VIEW"), spec.QUICK_TITLE_SIZE, self.quickWidth / 2, CH.COLOR.gold)
-  CH.Fit(self.quickHint, CH.L("QUICK_HINT"), spec.QUICK_HINT_SIZE, self.quickWidth / 2 - spec.QUICK_TITLE_X, color.muted)
+  CH.Fit(self.quickTitle, CH.L("QUICK_VIEW"), spec.QUICK_TITLE_SIZE, self.quickWidth - spec.QUICK_TITLE_X * 2, CH.COLOR.gold)
   local rows = CH.QuickRows()
   local limit = self.quickColumn - spec.QUICK_TEXT_X * 2
   local n

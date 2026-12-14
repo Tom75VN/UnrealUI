@@ -145,6 +145,7 @@ function menu.Show(panel)
   menu.Lift(panel, 70)
   panel:Show()
   menu.open = panel
+  panel.uuiPadModal = bw.CloseMenu
 end
 
 function bw.CloseMenu()

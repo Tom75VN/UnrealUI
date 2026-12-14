@@ -20,6 +20,7 @@
 
 if not UnrealUIMobile then return end
 
+local U = UnrealUI
 local M = UnrealUIMobile
 local QJ = M.questJournal
 local SB = M.spellbook
@@ -200,6 +201,24 @@ function TR.TypeShown(kind)
   return value ~= nil and value ~= false and value ~= 0
 end
 
+-- The client forgets the filters between visits, so the player's picks are
+-- saved (kind -> shown) and put back before the list is read.
+function TR.SavedTypes()
+  return U.ModuleConfig("mobileTrainer")
+end
+
+function TR.ApplySavedTypes()
+  local saved = TR.SavedTypes()
+  local i
+  for i = 1, table.getn(TR.TYPES) do
+    local kind = TR.TYPES[i]
+    local shown = saved[kind]
+    if shown ~= nil and shown ~= TR.TypeShown(kind) then
+      Read("SetTrainerServiceTypeFilter", kind, shown and 1 or 0)
+    end
+  end
+end
+
 -- The client's filtered list as skill lines, each with its services. Indices
 -- hold only until the list next changes, so they are read again each refresh.
 function TR.ReadLines()
@@ -287,6 +306,9 @@ function TR:BuildScrollbar(owner)
   }
   bar.up = self:IconButton("ScrollUp", owner, "Scroll_Up", "prev")
   bar.down = self:IconButton("ScrollDown", owner, "Scroll_Down", "next")
+  -- The controller never focuses a scrollbar (windowpad.lua).
+  if bar.up then bar.up.uuiPadSkip = true end
+  if bar.down then bar.down.uuiPadSkip = true end
   return bar
 end
 
@@ -938,6 +960,7 @@ function TR:Refresh()
   self.refreshedAt = Client.Now() or 0
   self.dirty = false
   self:UpdateScale()
+  TR.ApplySavedTypes()
   local lines = TR.ReadLines()
   self.lines = lines
   self.service = self:Resolve(lines)
@@ -974,7 +997,9 @@ function TR:OnTap(button)
     return
   elseif action == "type" then
     -- 1 / 0 as the stock filter menu passes them.
-    Read("SetTrainerServiceTypeFilter", subject, TR.TypeShown(subject) and 0 or 1)
+    local shown = not TR.TypeShown(subject)
+    TR.SavedTypes()[subject] = shown
+    Read("SetTrainerServiceTypeFilter", subject, shown and 1 or 0)
     self.list:Reset()
   elseif action == "foldall" then
     local fold = not self.allFolded

@@ -25,6 +25,10 @@
 -- A tap reads a talent (tooltip), a second tap on it learns a rank, as the
 -- client's own window does. GameTooltip:SetTalent and LearnTalent are the
 -- desktop path's calls, not yet runtime-verified on mobile.
+--
+-- Controller (windowpad.lua): the focused talent is read as by a first tap, so
+-- A learns it; B closes, X opens and closes the advisor. Open, the advisor
+-- keeps the focus and B closes it.
 
 if not UnrealUIMobile then return end
 
@@ -72,6 +76,7 @@ TL.ART = {
 TL.SPEC = {
   ADVISOR_BUTTON_WIDTH = 300, ADVISOR_BUTTON_HEIGHT = 72, ADVISOR_BUTTON_TOP = 14,
   ADVISOR_BUTTON_GAP = 22, ADVISOR_BUTTON_SIZE = 29,
+  PAD_GLYPH = 66, -- controller glyph on Close and the advisor button
   STATUS_GAP = 48, STATUS_Y = 36, STATUS_SIZE = 30, HINT_Y = 72, HINT_SIZE = 23,
   TREE_GAP = 10, PANEL_PAD = 8,
   -- Header band: desktop's 33-unit header at HEADER_HEIGHT; every header
@@ -131,6 +136,9 @@ TL.TREE = {
   art = { u1 = 0.19921875, u2 = 0.97265625, width = 198, top = 256, bottom = 75,
           bottomV = 0.4140625, cropTop = 0.35 },
   slot = 64 / 37, rankBorder = 32 / 37,
+  -- The slot art's border line lies this share of the button outside it, each
+  -- side: the controller highlight is fitted there.
+  rim = (40 / 37 - 1) / 2,
   pointsPerTier = 5, firstTalentLevel = 10, maxLevel = 60,
   nameColor = { 1.00, 0.82, 0.00 },
   pointsColor = { 1.00, 1.00, 1.00 },
@@ -624,6 +632,7 @@ function TL:BuildTalent(state, index)
   if not button then return nil end
   TL.Client.RaiseMobileJournalObject(button, state.frame, 2)
   button.uuiTab = state.id
+  button.uuiPadRim = TL.TREE.rim
   button.slot = TL.Texture(button, "BACKGROUND", TL.ART.slot)
   button.icon = TL.Texture(button, "BORDER")
   TL.Cover(button.icon, button)
@@ -721,7 +730,11 @@ function TL:Build()
     TL.Cover(self.close.art, self.close)
   end
   self.advisorButton = TL.FacedButton("AdvisorButton", root, "Button_Dark", "advisor")
-  if self.advisorButton then Client.ClearMobileJournalLabelShadow(self.advisorButton.label) end
+  if self.advisorButton then
+    Client.ClearMobileJournalLabelShadow(self.advisorButton.label)
+    -- Its X works over the open advisor too.
+    self.advisorButton.uuiPadKeep = true
+  end
 
   self.trees = Client.CreateMobileJournalPanel(TL.NAME .. "Trees", root, 1)
   if not self.trees then return false end
@@ -767,6 +780,15 @@ function TL:LayoutHeader()
   self.advisorX = closeX - spec.ADVISOR_BUTTON_GAP - spec.ADVISOR_BUTTON_WIDTH
   TL.At(self.advisorButton, self.advisorX, spec.ADVISOR_BUTTON_TOP,
     spec.ADVISOR_BUTTON_WIDTH, spec.ADVISOR_BUTTON_HEIGHT)
+  -- Controller shortcuts (windowpad.lua), as on the Character window.
+  if self.close then
+    self.close.uuiPadShortcut = { id = "B", point = "BOTTOMLEFT",
+      x = TL.S(8), y = TL.S(10), size = TL.S(spec.PAD_GLYPH) }
+  end
+  if self.advisorButton then
+    self.advisorButton.uuiPadShortcut = { id = "X", point = "LEFT",
+      x = TL.S(-8), y = 0, size = TL.S(spec.PAD_GLYPH) }
+  end
 end
 
 -- The tree art at its own aspect, scaled to cover (x, y, w, h) of the panel
@@ -1175,6 +1197,8 @@ function TL:DrawHeader(unspent)
   TL.Client.PlaceMapDrawerObject(self.status, "LEFT", self.root, "TOPLEFT", TL.S(x), -TL.S(spec.STATUS_Y))
   TL.Fit(self.hint, TL.L("MOBILE_TALENTS_HINT"), spec.HINT_SIZE, limit, color.muted)
   TL.Client.PlaceMapDrawerObject(self.hint, "LEFT", self.root, "TOPLEFT", TL.S(x), -TL.S(spec.HINT_Y))
+  -- It speaks of taps: not with a controller.
+  TL.Show(self.hint, not self.padOn)
 
   local button = self.advisorButton
   if button then
@@ -1246,6 +1270,41 @@ function TL:TapTalent(button)
   self.dirty = true
 end
 
+function TL:SetAdvisor(open)
+  if not self.shown or self.advisorOpen == open then return end
+  self.advisorOpen = open
+  self:SlideAdvisor(open)
+  -- Drawer open / close sounds.
+  local qa = M.quickActions
+  if qa and qa.Sound then
+    pcall(qa.Sound, open and "quick-drawer-open" or "quick-drawer-close")
+  end
+  self:Select(nil)
+  self:Refresh()
+end
+
+-- B on the pad (the panel's uuiPadModal).
+function TL.CloseAdvisor()
+  TL:SetAdvisor(false)
+end
+
+-- The pad's focus reads a talent, so its A is the second tap.
+function TL:FollowPad()
+  local pad = M.windowPad
+  local bar = pad and pad.was and pad.Bar()
+  local on = bar and bar.active and true or false
+  if on ~= self.padOn then self.padOn, self.dirty = on, true end
+  local focus = on and pad.focus or nil
+  if focus == self.padFocus then return end
+  local last = self.padFocus
+  self.padFocus = focus
+  if focus and focus.uuiAction == "talent" then
+    self:Select(focus)
+  elseif last and self.selected == last then
+    self:Select(nil)
+  end
+end
+
 function TL:OnTap(button)
   local action = button and button.uuiAction
   if not action or not self.shown then return end
@@ -1258,13 +1317,8 @@ function TL:OnTap(button)
     self:Close()
     return
   elseif action == "advisor" then
-    self.advisorOpen = not self.advisorOpen
-    self:SlideAdvisor(self.advisorOpen)
-    -- Drawer open / close sounds.
-    local qa = M.quickActions
-    if qa and qa.Sound then
-      pcall(qa.Sound, self.advisorOpen and "quick-drawer-open" or "quick-drawer-close")
-    end
+    self:SetAdvisor(not self.advisorOpen)
+    return
   elseif action == "advice" then
     local saved = TL.Saved()
     saved.off = not saved.off or nil
@@ -1565,6 +1619,12 @@ function TL:AdvisorRefresh()
   end
   self:ShowNext(nextButton)
   adv.statusText, adv.warningText, adv.highlight = status, warning, highlight
+  -- Controller: open, the panel keeps the focus and B closes it; sliding out,
+  -- it is left at once.
+  if adv.panel then
+    adv.panel.uuiPadModal = self.advisorOpen and TL.CloseAdvisor or nil
+    adv.panel.uuiPadBlock = not self.advisorOpen or nil
+  end
   if self:AdvisorVisible() and data then
     TL.Client.ShowObject(adv.panel)
     self:DrawAdvisor()
@@ -1816,7 +1876,7 @@ end
 function TL:Close()
   if not self.shown then return end
   self:Select(nil)
-  self.shown = false
+  self.shown, self.padFocus = false, nil
   TL.Client.HideObject(self.root)
 end
 
@@ -1861,6 +1921,12 @@ TL.ticker:SetScript("OnEvent", function(_, name)
 end)
 TL.ticker:SetScript("OnUpdate", function()
   if not TL.shown then return end
+  -- Every frame: a press right after a D-pad move finds the talent read.
+  local followed, why = pcall(TL.FollowPad, TL)
+  if not followed then
+    TL.errors = TL.errors + 1
+    TL.lastError = tostring(why)
+  end
   local now = TL.Now()
   if now - (TL.ticker.last or 0) < TL.REFRESH_INTERVAL then return end
   TL.ticker.last = now

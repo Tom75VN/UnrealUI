@@ -423,7 +423,8 @@ function P:Header(name, role, unit, fallback)
   end
 end
 
--- One or two buttons, each: text, run, off. A single one sits between ornaments.
+-- One or two buttons, each: text, run, off, back (leaves as the pad's B does).
+-- A single one sits between ornaments.
 function P:Buttons(list)
   local k = bw.k
   local count = table.getn(list)
@@ -435,6 +436,7 @@ function P:Buttons(list)
       button.run = spec.run
       button.SetText(spec.text)
       button.on = not spec.off
+      button.back = spec.back
       button.down = false
       button.Paint()
       button:ClearAllPoints()
@@ -511,11 +513,8 @@ function P:Build()
   self.list = CreateFrame("Frame", nil, child)
   self.list:SetWidth(self.inner * k)
   self.list:SetHeight(D.minView * k)
-  self.thumb = frame:CreateTexture(nil, "OVERLAY")
-  self.thumb:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-  self.thumb:SetVertexColor(0.75, 0.6, 0.3, 0.7)
-  self.thumb:SetWidth(5 * k)
-  self.gridTop = D.top -- bw.ScrollTo's thumb track
+  self.scrollBar = bw.NewScrollBar(frame, self, 80)
+  self.gridTop = D.top -- bw.ScrollTo's scrollbar
 
   self:BuildFooter()
 

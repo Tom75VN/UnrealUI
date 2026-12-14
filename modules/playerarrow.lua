@@ -1,6 +1,8 @@
 -- unrealUI :: modules/playerarrow.lua
 
-if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
+-- Mobile client: only the world-map arrow is replaced (the native one is tiny
+-- on a phone); the minimap keeps its native player and corpse arrows.
+if not UnrealUI then return end
 local U = UnrealUI
 local M = U.media
 local ARROW = U.RegisterModule("playerarrow")
@@ -69,6 +71,35 @@ local function Atan2(y, x)
   return 0
 end
 
+-- Mobile: the map zoom is unrealMap's, or else mobile/worldmapzoom.lua's.
+local function MobileZoomOwner()
+  local addon = U.G("unrealMap")
+  local owner = addon and addon.MapWindow
+  if not owner or not owner.ZoomPlace then
+    local host = U.G("UnrealUIMobile")
+    owner = host and host.mapWindow
+  end
+  if owner and owner.ZoomPlace and owner.ZoomState then return owner end
+  return nil
+end
+
+-- Mobile: the arrow grows with the zoom (the zoom counter-scales the frame, so
+-- this is its size on screen). Both writes happen only on change; the zoom may
+-- raise the canvas level after the arrow was built.
+local function SizeMobileArrow(frame, owner)
+  local layout = M.playerArrow
+  local zoom = owner and owner.ZoomState() or 1
+  local growth = math.min(1 + (zoom - 1) * layout.mobileZoomGrowth,
+    layout.mobileMaxGrowth)
+  if growth ~= state.worldMapGrowth then
+    state.worldMapGrowth = growth
+    frame:SetWidth(layout.mobileWorldMapTextureSize * growth)
+    frame:SetHeight(layout.mobileWorldMapTextureSize * growth)
+  end
+  local level = (NumberMethod(U.G("WorldMapButton"), "GetFrameLevel") or 0) + 8
+  if NumberMethod(frame, "GetFrameLevel") ~= level then frame:SetFrameLevel(level) end
+end
+
 -- GetPlayerMapPosition is the only position source: it projects onto the
 -- viewed map and returns 0, 0 on any map the player is not on. The stock
 -- PositionWorldMapArrowFrame calls are not: the client stops making them off
@@ -99,7 +130,13 @@ local function UpdateWorldMapPosition()
   end
   -- On a zoomed map (modules/worldmapzoom.lua) the arrow keeps its size and
   -- hides outside the visible part; nil means the zoom is not installed.
-  local placed = U.WorldMapZoomPlace and U.WorldMapZoomPlace(frame, x, y)
+  local place = U.WorldMapZoomPlace
+  if U.mobile then
+    local owner = MobileZoomOwner()
+    SizeMobileArrow(frame, owner)
+    place = owner and owner.ZoomPlace
+  end
+  local placed = place and place(frame, x, y)
   if placed == nil then
     frame:ClearAllPoints()
     frame:SetPoint("CENTER", canvas, "TOPLEFT", x * width, -y * height)
@@ -265,6 +302,7 @@ local function BuildWorldMapArrow()
   local canvas = U.G("WorldMapButton")
   if not canvas then return nil end
   local frame = MakeArrow("UnrealUIPlayerArrowWorldMap", canvas,
+    U.mobile and M.playerArrow.mobileWorldMapTextureSize or
     M.playerArrow.worldMapTextureSize)
   if frame then frame:Hide() end
   return frame
@@ -283,8 +321,10 @@ function ARROW:OnEnable()
     return
   end
 
-  state.minimap = BuildMinimapArrow()
-  state.corpse = BuildMinimapCorpseArrow()
+  if not U.mobile then
+    state.minimap = BuildMinimapArrow()
+    state.corpse = BuildMinimapCorpseArrow()
+  end
   state.worldMap = BuildWorldMapArrow()
   if state.worldMap then
     state.worldMapDriver = BuildWorldMapDriver()
@@ -311,6 +351,8 @@ function ARROW:OnEnable()
     SetCell(state.worldMap.arrow, initialCell)
   end
   state.enabled = true
+  -- The shared updater only turns the minimap arrows.
+  if U.mobile then return end
   Refresh()
   U.RegisterUpdate("playerarrow.refresh", M.playerArrow.updateInterval, Refresh)
 end

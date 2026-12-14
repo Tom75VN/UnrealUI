@@ -8,7 +8,8 @@
 --
 -- Forever picks a segment with the right stick and releases to confirm. Here
 -- a segment is chosen by pointing (mouse hover, a tap) or, with a controller,
--- by the left stick (R.StickDir, fed by mobile/radial.lua).
+-- by the right stick (R.StickDir, fed by mobile/radial.lua) and the D-pad
+-- (R.StepFocus).
 --
 -- OPie's interaction options (RADIAL_ROADMAP.md, Phase 1), in the profile:
 -- "release" (OPie's Quick mode: let go of Start on the focused segment to
@@ -64,7 +65,8 @@ local R = {
   -- Forever's pages (GamepadRadialMixin:InitializeRadialData), keys of
   -- R.defs; false is an empty slot. Left, centre, right.
   layout = {
-    { "finder", false, false, "guild", "social", false, false, false },
+    -- Bottom: the minimap zoom, where Forever has Tracking.
+    { "finder", false, false, "guild", "social", false, "minimapzoom", false },
     { "bags", "professions", "character", "talents", "quests", "chat", "menu",
       "spellbook" },
     { "map", "travel", "questitems", false, "pvp", false, false, false },
@@ -1106,9 +1108,96 @@ function R.TravelEntry()
   }
 end
 
+-- Minimap zoom (user request 2026-12-14): Forever's Tracking menu zooms the
+-- minimap with the right stick; here a page of the wheel does, zoom in on top,
+-- zoom out below, and the stick's up / down (R.ZoomStick). Minimap:SetZoom /
+-- GetZoom / GetZoomLevels: DOCUMENTED_NOT_RUNTIME_VERIFIED.
+R.zoomRepeat = 0.15 -- Forever's: a held stick steps this often
+R.zoomArt = "Interface\\AddOns\\unrealUI\\media\\Textures\\modern-wow\\minimap\\"
+
+-- The minimap, its zoom index and the highest one; nil without them.
+function R.MinimapState()
+  local map = U.G("Minimap")
+  if not map or type(map.GetZoom) ~= "function"
+      or type(map.SetZoom) ~= "function" then return nil end
+  local ok, zoom = pcall(map.GetZoom, map)
+  zoom = ok and tonumber(zoom)
+  if not zoom then return nil end
+  local found, levels = pcall(map.GetZoomLevels, map)
+  return map, zoom, (found and tonumber(levels) or 6) - 1
+end
+
+function R.CanZoomMinimap(step)
+  local map, zoom, top = R.MinimapState()
+  return map ~= nil and zoom + step >= 0 and zoom + step <= top
+end
+
+-- step 1 zooms in, -1 out.
+function R.ZoomMinimap(step)
+  local map, zoom, top = R.MinimapState()
+  if not map then return false end
+  local to = zoom + step
+  if to < 0 or to > top or not pcall(map.SetZoom, map, to) then return false end
+  -- The minimap's own + / - grey out at the ends.
+  R.EnableButton("MinimapZoomIn", to < top)
+  R.EnableButton("MinimapZoomOut", to > 0)
+  R.Refresh()
+  return true
+end
+
+function R.EnableButton(name, on)
+  local button = U.G(name)
+  local method = on and "Enable" or "Disable"
+  if button and type(button[method]) == "function" then
+    pcall(button[method], button)
+  end
+end
+
+-- The right stick on the zoom page (y is down), past `push`. A push still held
+-- from choosing the segment waits for the stick's release.
+function R.ZoomStick(y, push)
+  if y > -push and y < push then
+    R.zoomWait = nil
+    return
+  end
+  if R.zoomWait or R.closeT then return end
+  local now = R.Now()
+  if R.zoomAt and now - R.zoomAt < R.zoomRepeat then return end
+  R.zoomAt = now
+  local step = y < 0 and 1 or -1
+  R.StickDir(step > 0 and 3 or 7)
+  R.ZoomMinimap(step)
+end
+
+function R.ZoomStepEntry(step, text, texture)
+  return {
+    label = text, family = "minimapsettings", keepOpen = true,
+    texture = R.zoomArt .. texture,
+    disabledText = "RADIAL_ZOOM_LIMIT",
+    enabled = function() return R.CanZoomMinimap(step) end,
+    run = function() R.ZoomMinimap(step) end,
+  }
+end
+
+-- The zoom page: top and bottom slots.
+R.zoomSlots = {
+  [3] = R.ZoomStepEntry(1, "RADIAL_ZOOM_IN", "ZoomIn32"),
+  [7] = R.ZoomStepEntry(-1, "RADIAL_ZOOM_OUT", "ZoomOut32"),
+}
+
+-- The main page's segment.
+function R.MinimapZoomEntry()
+  return {
+    label = "RADIAL_MINIMAP_ZOOM", family = "minimapsettings",
+    keepOpen = true,
+    available = function() return R.MinimapState() ~= nil end,
+    run = function() R.OpenSub("minimapzoom") end,
+  }
+end
+
 -- A sub-page's title.
 R.subTitle = { emotes = "RADIAL_EMOTES", questitems = "RADIAL_QUEST_ITEMS",
-  travel = "RADIAL_TRAVEL" }
+  travel = "RADIAL_TRAVEL", minimapzoom = "RADIAL_MINIMAP_ZOOM" }
 
 function R.Available(entry)
   if not entry then return false end
@@ -1139,6 +1228,10 @@ function R.Slots(index)
       local key = R.EmoteKeyAt(n)
       slots[n] = key and list[key] or (R.customizing and R.placeholder) or nil
     end
+    return slots
+  end
+  if index == "minimapzoom" then
+    for n = 1, R.slots do slots[n] = R.zoomSlots[n] end
     return slots
   end
   if index == "questitems" then
@@ -1380,9 +1473,12 @@ end
 
 function R.ClosePicker()
   R.CloseRingOptions()
-  R.pickSlot, R.pickAnim = nil, nil
+  R.pickSlot, R.pickAnim, R.pickMove = nil, nil, nil
   if R.pickScroller then R.pickScroller:Stop() end
-  if R.picker then R.picker:Hide() end
+  if R.picker then
+    if R.picker.hints then R.picker.hints.a:Hide() end
+    R.picker:Hide()
+  end
 end
 
 -- Mobile: the Quick Menu's panel (gold frame with corner ornaments), as nine
@@ -1822,6 +1918,118 @@ function R.PickScrollTo(offset)
   end
 end
 
+-- Scrolls the list so a controller's cursor on `node` has that row whole and
+-- the next ones peeking: a row out of view is hidden, and cannot be stepped to.
+function R.PickFollow(node)
+  local p = R.picker
+  if not p or not p.body or not node then return end
+  local n
+  for n = 1, R.pickCount or 0 do
+    if p.cells[n] == node then
+      local h = R.pickCell[2]
+      local row = node.row or 0
+      local low = (row + 1.25) * h - R.PickView()
+      local high = (row - 0.25) * h
+      local at = R.pickOffset or 0
+      if at < low then R.PickScrollTo(low) elseif at > high then R.PickScrollTo(high) end
+      return
+    end
+  end
+end
+
+-- LB / RB in the picker: the tab before or after the shown one.
+function R.PickTurn(step)
+  if not R.pickTab then return end
+  local tabs, at, n = {}, 1, nil
+  for n = 1, table.getn(R.pickTabs) do
+    local tab = R.pickTabs[n]
+    if (tab ~= "forms" or R.FormCount() > 0)
+        and (tab ~= "rings" or not R.SubRing(R.sub)) then
+      table.insert(tabs, tab)
+      if tab == R.pickTab then at = table.getn(tabs) end
+    end
+  end
+  local count = table.getn(tabs)
+  at = math.mod(at - 1 + step + count, count) + 1
+  R.OpenPicker(R.pickSlot, tabs[at], 1)
+  R.pickMove = true
+end
+
+-- A controller's glyphs on the picker: B on Cancel, LB / RB on the ends of the
+-- tab strip, and A on the button its cursor is on (R.PickHint).
+R.pickGlyph = 57   -- wheel units: the minimum glyph (unreal-ui.md)
+
+function R.PickGlyphs()
+  local p = R.picker
+  if not p or not U.mobile then return end
+  local pad = R.Pad()
+  R.ContextLabel(p.cancel, pad and "B" or nil, R.Text("RADIAL_CANCEL"))
+  local h = p.hints
+  if not pad then
+    if h then h:Hide() end
+    return
+  end
+  if not h then
+    -- A frame of its own, above the pad cursor's glow (padglow.lua: TOOLTIP,
+    -- its button's level + 6; the tabs' is the picker's + 26).
+    h = CreateFrame("Frame", nil, p)
+    h:SetAllPoints(p)
+    h:SetFrameStrata("TOOLTIP")
+    h:SetFrameLevel(p:GetFrameLevel() + 40)
+    local key
+    for _, key in ipairs({ "lb", "rb", "a" }) do
+      local t = h:CreateTexture(nil, "OVERLAY")
+      t:SetWidth(R.pickGlyph)
+      t:SetHeight(R.pickGlyph)
+      t:Hide()
+      h[key] = t
+    end
+    p.hints = h
+  end
+  local first, last, n
+  for n = 1, table.getn(p.tabs) do
+    if Truthy(p.tabs[n]:IsShown()) then first, last = first or p.tabs[n], p.tabs[n] end
+  end
+  if first then
+    h.lb:ClearAllPoints()
+    h.lb:SetPoint("CENTER", first, "LEFT", 0, 0)
+    R.PadGlyph(h.lb, "LB")
+    h.lb:Show()
+    h.rb:ClearAllPoints()
+    h.rb:SetPoint("CENTER", last, "RIGHT", 0, 0)
+    R.PadGlyph(h.rb, "RB")
+    h.rb:Show()
+  else
+    h.lb:Hide()
+    h.rb:Hide()
+  end
+  h:Show()
+end
+
+function R.PickHint(node)
+  local p = R.picker
+  local h = p and p.hints
+  if not h then return end
+  -- From the corner: left of it, more on a tab, clear of RB; up there too, off
+  -- the tab's label.
+  local x, y, n = nil, -6, nil
+  if node == p.cancel then x = -6 end
+  for n = 1, table.getn(p.tabs) do
+    if p.tabs[n] == node then x, y = -20, 2 end
+  end
+  for n = 1, table.getn(p.cells) do
+    if p.cells[n] == node then x = -10 end
+  end
+  if not x or not Truthy(node:IsShown()) then
+    h.a:Hide()
+    return
+  end
+  h.a:ClearAllPoints()
+  h.a:SetPoint("CENTER", node, "TOPRIGHT", x, y)
+  R.PadGlyph(h.a, "A")
+  h.a:Show()
+end
+
 -- Where the list starts under the header.
 function R.ListTop(tabs)
   return tabs and (R.tabTop + R.tabHeight + R.listGap) or 40
@@ -1953,7 +2161,10 @@ end
 function R.OpenPicker(slot, tab, page)
   if not slot then return end
   local p = R.BuildPicker()
-  if not R.pickSlot then R.openedAt = R.Now() end
+  -- A controller's cursor starts on the current choice (mobile/radial.lua).
+  if not R.pickSlot then R.openedAt, R.pickMove = R.Now(), true end
+  R.pickCurrent = nil
+  R.Tip(nil) -- a segment's tooltip would stay over the list
   R.pickSlot = slot
   local emotes = R.sub == "emotes"
   local ring = R.SubRing(R.sub)
@@ -2033,7 +2244,7 @@ function R.OpenPicker(slot, tab, page)
     end
     -- The segment there now: white name, accent outline.
     local on = key == current or (not key and not current)
-    if on then currentRow = row end
+    if on then currentRow, R.pickCurrent = row, b end
     local color = on and R.white or R.gold
     b.text:SetTextColor(color[1], color[2], color[3])
     if U.mobile then
@@ -2050,6 +2261,7 @@ function R.OpenPicker(slot, tab, page)
     b.hot:Hide()
     b:Show()
   end
+  R.pickCurrent = R.pickCurrent or p.cells[1]
   for n = shown + 1, table.getn(p.cells) do p.cells[n]:Hide() end
   local shownTabs = {}
   for n = 1, table.getn(p.tabs) do
@@ -2103,6 +2315,7 @@ function R.OpenPicker(slot, tab, page)
     U.ModernWowMetalFrame(p, R.pickWidth, p:GetHeight(), true)
     U.ModernWowMetalFrameFill(p, R.fillBoost)
   end
+  R.PickGlyphs()
   R.PlacePicker(p)
   p:Show()
 end
@@ -2231,6 +2444,7 @@ function R.BuildRingOptions()
     edit:SetScript("OnEscapePressed", function() pcall(edit.ClearFocus, edit) end)
     -- A tap anywhere on the box.
     pcall(edit.SetHitRectInsets, edit, -10, -10, -7, -7)
+    edit.uuiPadArt = field
     p.edit = edit
   end
 
@@ -2387,6 +2601,7 @@ function R.Build()
   end)
   dim:Hide()
   R.shade = dim
+  R.shadeTexture = shade -- R.Layout clears it on the minimap zoom page
 
   -- The wheel hangs on an unscaled point (R.Place), so the opening's scale
   -- spring never moves its centre, wherever it opens.
@@ -2505,6 +2720,7 @@ function R.Build()
     if U.mobile then R.ContextPlate(b) end
     R.context[n] = b
   end
+  R.BuildLegend(root, context)
 
   for n = 1, R.slots do R.Segment(n) end
 
@@ -2567,6 +2783,10 @@ function R.Build()
     if R.onClose then pcall(R.onClose) end
   end)
   root:SetScript("OnMouseWheel", function(a, b)
+    -- The client's pad cursor scrolls with the right stick's up / down
+    -- (MuMu 2026-12-13): that stick points at segments (mobile/radial.lua),
+    -- LB / RB turn the page.
+    if R.Pad() then return end
     local delta = tonumber(b) or tonumber(arg1) or 0
     if delta > 0 then R.Turn(-1) elseif delta < 0 then R.Turn(1) end
   end)
@@ -2761,6 +2981,7 @@ function R.AnimParts()
     { R.context[1], 0.66, 0.25 },
     { R.context[2], 0.72, 0.25 },
     { R.context[3], 0.78, 0.25 },
+    { R.legend, 0.66, 0.25 },
     { R.turn[1], 0.55, 0.25 },
     { R.turn[2], 0.55, 0.25 },
   }
@@ -2884,7 +3105,7 @@ end
 -- sets it, so it is only called while R.Pad() is true.
 function R.PadGlyph() end
 
-R.glyphSize, R.glyphGap = 48, 4
+R.glyphSize, R.glyphGap = 57, 4
 
 -- Controller buttons are always shown as their glyph, never named in text
 -- (.claude/rules/unreal-ui.md). Puts `id`'s glyph on `b`; nil hides it.
@@ -2921,9 +3142,14 @@ function R.IsOpen()
   return R.root and not R.closeT and Truthy(R.root:IsShown()) or false
 end
 
-function R.Scale()
+-- The scale at which the whole wheel takes R.fill of the screen's height.
+function R.FitScale()
   local screen = tonumber(UIParent:GetHeight()) or 768
-  local scale = screen * R.fill / (R.top + R.bottom) * R.UserScale()
+  return screen * R.fill / (R.top + R.bottom)
+end
+
+function R.Scale()
+  local scale = R.FitScale() * R.UserScale()
   if scale < 0.4 then scale = 0.4 elseif scale > 2.5 then scale = 2.5 end
   R.baseScale = scale
   R.root:SetScale(scale)
@@ -2959,6 +3185,8 @@ function R.Place()
   if not anchor then return end
   anchor:ClearAllPoints()
   local x, y = R.MousePoint()
+  -- Mobile: where the player dragged it (mobile/radial.lua).
+  if not x and R.SavedPoint then x, y = R.SavedPoint() end
   if x then
     anchor:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
   else
@@ -2975,6 +3203,10 @@ function R.Layout()
   local slots = R.Slots(R.sub or R.page)
   R.items = slots
   R.confirmDelete = nil
+  -- No dimming while zooming: the minimap has to be seen.
+  if R.shadeTexture then
+    R.shadeTexture:SetVertexColor(0, 0, 0, R.sub == "minimapzoom" and 0 or R.dim)
+  end
   R.PaintHeader()
   R.Refresh()
   if not R.focus then R.PreLight() end
@@ -2987,7 +3219,8 @@ function R.PaintHeader()
   if not R.header then return end
   local color = R.notice and R.red or R.white
   local title = R.customizing
-    and (R.sub == "questitems" and "RADIAL_QUEST_HIDE" or "RADIAL_CUSTOMIZE")
+    and (R.sub == "questitems" and "RADIAL_QUEST_HIDE"
+      or (R.Pad() and "RADIAL_CUSTOMIZE_PAD" or "RADIAL_CUSTOMIZE"))
     or (R.sub and R.subTitle[R.sub] or "RADIAL_TITLE")
   local ring = R.SubRing(R.sub)
   R.header:SetText(R.notice or (ring and R.RingName(ring)) or R.Text(title))
@@ -3004,7 +3237,8 @@ end
 -- is lit: under the pointer, or the controller's focus. Forever shows its
 -- Game Menu segment's performance tooltip the same way.
 function R.Tip(slot)
-  local entry = slot and R.items[slot]
+  -- Never over the picker: the wheel's light can be painted again under it.
+  local entry = slot and not R.pickSlot and R.items[slot]
   local lines
   if entry and type(entry.tooltip) == "function" and R.Option("tips") then
     local ok, value = pcall(entry.tooltip)
@@ -3097,16 +3331,27 @@ function R.PlaceDots()
   end
 end
 
+R.plateMid, R.padRowGap = 1, 42
+
 function R.PaintContext()
   local pad = R.Pad()
   local top, middle, last = R.context[1], R.context[2], R.context[3]
-  local b, x, y
-  if pad then b, x, y = "B", "X", "Y" end
-  -- The glyphs are taller than a row: a pad's two rows sit further apart (the
-  -- third is never shown with one).
+  local b, x, y, back
+  if pad then b, x, y, back = "B", "X", "Y", "BACK" end
+  -- The plate's dark band is 124 high, centred R.plateMid above the art's
+  -- centre (user 2026-12-13: 50 apart, the rows overran it). A pad's rows sit
+  -- R.padRowGap apart, their glyphs' circles just clear; three of them (the
+  -- main wheel) about the band's centre, two (a page, Customize) either side.
+  local three = pad and not R.sub and not R.customizing
+  local mid, step = R.plateMid, pad and R.padRowGap or 40
+  local first, second, third = mid + step, mid, mid - step
+  if pad and not three then first, second = mid + step / 2, mid - step / 2 end
+  top:ClearAllPoints()
+  top:SetPoint("CENTER", R.contextArt, "CENTER", 0, first)
   middle:ClearAllPoints()
-  middle:SetPoint("CENTER", R.contextArt, "CENTER", 0,
-    pad and 40 - R.glyphSize - 2 or 0)
+  middle:SetPoint("CENTER", R.contextArt, "CENTER", 0, second)
+  last:ClearAllPoints()
+  last:SetPoint("CENTER", R.contextArt, "CENTER", 0, third)
   if R.customizing then
     R.ContextLabel(top, b, R.Text("RADIAL_DONE"))
     if R.SubRing(R.sub) then
@@ -3114,18 +3359,23 @@ function R.PaintContext()
     elseif R.sub == "questitems" then
       R.ContextLabel(middle, x, R.Text("RADIAL_QUEST_SHOW_ALL"))
     else
-      R.ContextLabel(middle, nil, R.Text("RADIAL_RESET"))
+      R.ContextLabel(middle, x, R.Text("RADIAL_RESET"))
     end
     middle:Show()
-    last:Hide()
+    -- Mobile: its place and size, in edit mode. Pointing only: edit mode drags.
+    if R.OpenLayout and not pad and not R.sub then
+      R.ContextLabel(last, nil, R.Text("RADIAL_MOVE_SIZE"))
+      last:Show()
+    else
+      last:Hide()
+    end
   elseif R.sub then
     local ring = R.SubRing(R.parent)
     R.ContextLabel(top, b, ring and R.RingName(ring) or R.Text("RADIAL_TITLE"))
     local mine = R.SubRing(R.sub)
     R.ContextLabel(middle, x, R.Text("RADIAL_CUSTOMIZE_BUTTON"))
-    -- A controller fills only the player's own rings; on the quest items page
-    -- it hides and shows them.
-    if mine or R.sub == "questitems" or (R.sub == "emotes" and not pad) then
+    -- On the quest items page it hides and shows them.
+    if mine or R.sub == "questitems" or R.sub == "emotes" then
       middle:Show()
     else
       middle:Hide()
@@ -3135,13 +3385,107 @@ function R.PaintContext()
     R.ContextLabel(top, y, R.Text("RADIAL_EMOTES"))
     R.ContextLabel(middle, x, R.Text("RADIAL_SIT"))
     middle:Show()
-    -- Pointing only: a controller has no way to choose a segment to change.
-    R.ContextLabel(last, nil, R.Text("RADIAL_CUSTOMIZE_BUTTON"))
-    if pad then last:Hide() else last:Show() end
+    R.ContextLabel(last, back, R.Text("RADIAL_CUSTOMIZE_BUTTON"))
+    last:Show()
   end
   top.text:SetTextColor(R.gold[1], R.gold[2], R.gold[3])
   middle.text:SetTextColor(R.gold[1], R.gold[2], R.gold[3])
   last.text:SetTextColor(R.gold[1], R.gold[2], R.gold[3])
+  R.PaintLegend()
+end
+
+-- Pad legend on the bottom plate's two ends (user request 2026-12-13): the
+-- right stick picks (its 4-way glyph: the left-right and up-down ones on one
+-- spot), D-pad left / right step. Each glyph is a texture beside its text
+-- (.claude/rules/unreal-ui.md). No mouse: the pad cursor stays on its
+-- hub (mobile/radial.lua).
+R.legendGlyph, R.legendGap, R.legendX = R.glyphSize, 4, 200
+-- The stick's art leaves more room around its circle: drawn larger (size).
+R.legendPick = { { "RSH", "RSV", size = 64 } }
+R.legendStep = { { "DL" }, { "DR" } }
+R.legendZoom = { { "RSV", size = 64 } } -- the zoom page, instead of pick
+
+-- `layout`: one list of glyph ids per place, drawn stacked there.
+function R.LegendItem(parent, layout)
+  local item = { glyphs = {}, layout = layout }
+  local n, k
+  for n = 1, table.getn(layout) do
+    item.glyphs[n] = {}
+    for k = 1, table.getn(layout[n]) do
+      local t = parent:CreateTexture(nil, "OVERLAY")
+      t:SetWidth(layout[n].size or R.legendGlyph)
+      t:SetHeight(layout[n].size or R.legendGlyph)
+      item.glyphs[n][k] = t
+    end
+  end
+  item.text = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  item.text:SetTextColor(R.gold[1], R.gold[2], R.gold[3])
+  return item
+end
+
+function R.BuildLegend(root, plate)
+  local legend = CreateFrame("Frame", nil, root)
+  legend:SetAllPoints(plate)
+  legend:Hide()
+  legend.pick = R.LegendItem(legend, R.legendPick)
+  legend.step = R.LegendItem(legend, R.legendStep)
+  legend.zoom = R.LegendItem(legend, R.legendZoom)
+  R.legend = legend
+end
+
+function R.ShowLegend(item, on)
+  local method = on and "Show" or "Hide"
+  item.text[method](item.text)
+  local n, k
+  for n = 1, table.getn(item.glyphs) do
+    for k = 1, table.getn(item.glyphs[n]) do
+      local t = item.glyphs[n][k]
+      t[method](t)
+    end
+  end
+end
+
+-- Glyphs then text, the pair centred on `x` from the plate's centre.
+function R.PlaceLegend(item, x, label)
+  local text, glyphs, layout = item.text, item.glyphs, item.layout
+  local count = table.getn(glyphs)
+  text:SetText(label)
+  local width = count * R.legendGlyph + R.legendGap
+    + (tonumber(text:GetStringWidth()) or 0)
+  local left = x - width / 2
+  local n, k
+  for n = 1, count do
+    for k = 1, table.getn(glyphs[n]) do
+      local t = glyphs[n][k]
+      t:ClearAllPoints()
+      t:SetPoint("CENTER", R.legend, "CENTER", left + (n - 0.5) * R.legendGlyph,
+        R.plateMid)
+      R.PadGlyph(t, layout[n][k])
+    end
+  end
+  text:ClearAllPoints()
+  text:SetPoint("LEFT", R.legend, "CENTER", left + count * R.legendGlyph + R.legendGap,
+    R.plateMid)
+end
+
+
+function R.PaintLegend()
+  local legend = R.legend
+  if not legend then return end
+  if not R.Pad() then
+    legend:Hide()
+    return
+  end
+  local zoom = R.sub == "minimapzoom"
+  R.ShowLegend(legend.pick, not zoom)
+  R.ShowLegend(legend.zoom, zoom)
+  if zoom then
+    R.PlaceLegend(legend.zoom, -R.legendX, R.Text("RADIAL_LEGEND_ZOOM"))
+  else
+    R.PlaceLegend(legend.pick, -R.legendX, R.Text("RADIAL_LEGEND_PICK"))
+  end
+  R.PlaceLegend(legend.step, R.legendX, R.Text("RADIAL_LEGEND_STEP"))
+  legend:Show()
 end
 
 -- A segment's icon: an item's own texture (entry.texture, a path or a
@@ -3493,6 +3837,8 @@ end
 -- icon's pointer version was taken out (RADIAL_ROADMAP.md, 2026-12-11).
 function R.Release()
   if not R.IsOpen() or not R.Option("release") or R.customizing then return false end
+  -- The stick has zoomed already: letting go must not step once more.
+  if R.sub == "minimapzoom" then return false end
   if not R.moved or not R.focus or not R.items[R.focus] then return false end
   R.Trigger(R.focus)
   return true
@@ -3503,6 +3849,7 @@ function R.OpenSub(name)
   R.parent = R.SubRing(R.sub) and R.sub or nil
   R.openedAt = R.Now()
   R.sub = name
+  R.zoomWait = true -- R.ZoomStick
   -- A ring opens on its first page with something; coming back keeps the page.
   local ring = R.SubRing(name)
   if ring then R.ringPage = R.RingPages(ring)[1] end
@@ -3532,6 +3879,8 @@ function R.Context(which)
   if R.customizing then
     if which == 1 then
       R.EndCustomize()
+    elseif which == 3 then
+      if R.OpenLayout and not R.sub then R.OpenLayout() end
     elseif R.SubRing(R.sub) then
       R.OpenRingOptions()
     elseif R.sub == "questitems" then
@@ -3660,10 +4009,11 @@ end
 
 -- Controller ----------------------------------------------------------------
 
--- The left stick picks the segment it points at, as Forever's stick does
+-- The right stick picks the segment it points at, as Forever's stick does
 -- (GamepadRadial ProcessInput: the 45 degree sector of the stick's angle).
--- The mobile client reads the direction from its pad cursor
--- (mobile/radial.lua) and hands the slot that way here. An empty slot lights
+-- The mobile client reads the stick through its pad cursor
+-- (mobile/radial.lua) and hands the slot that way here; the left stick picks
+-- nothing (user 2026-12-13). An empty slot lights
 -- nothing; the focus stays for A (or Start's release).
 function R.StickDir(slot)
   if not R.IsOpen() or R.closeT then return end
@@ -3674,18 +4024,53 @@ function R.StickDir(slot)
   R.Light()
 end
 
+-- D-pad right / left: the focus one segment clockwise (-1) or
+-- counter-clockwise (1), skipping empty slots; with none, the top one first.
+-- A sure step after the stick's rough pick (user request 2026-12-13).
+function R.StepFocus(sense)
+  local slot, n = R.focus, nil
+  for n = 1, R.slots do
+    if slot then
+      slot = math.mod(slot - 1 + sense + R.slots, R.slots) + 1
+    else
+      slot = 3
+    end
+    if R.items[slot] then
+      R.StickDir(slot)
+      return
+    end
+  end
+end
+
 -- A pad button while the wheel is open; true when the wheel took it.
 function R.Handle(id, down)
   if not R.IsOpen() then return false end
   if id == "START" then return false end
   if not down then return true end
-  -- The picker and the ring options are the client's pad cursor's: it moves,
-  -- presses, and its B hides the panel (their OnHide). Closing it here first
-  -- made that B open the Game Menu (MuMu 2026-12-11).
-  if R.pickSlot or R.RingOptionsShown() then return true end
-  -- The client's cursor also steps on the D-pad: that step picks nothing.
-  if id == "DU" or id == "DD" or id == "DL" or id == "DR" then R.dpadAt = GetTime() end
-  if id == "A" then
+  -- The picker is the client's pad cursor's: it moves and presses. B is taken
+  -- here, the client's kept off the wheel (mobile/radial.lua); LB / RB turn
+  -- its tabs.
+  if R.pickSlot then
+    if id == "B" then
+      R.padBackAt = GetTime()
+      R.ClosePicker()
+      R.Layout()
+    elseif id == "LB" then
+      R.PickTurn(-1)
+    elseif id == "RB" then
+      R.PickTurn(1)
+    end
+    return true
+  end
+  -- The ring options are the cursor's too, and its B hides them (their
+  -- OnHide). Closing them here first made that B open the Game Menu (MuMu
+  -- 2026-12-11).
+  if R.RingOptionsShown() then return true end
+  if id == "DR" then
+    R.StepFocus(-1)
+  elseif id == "DL" then
+    R.StepFocus(1)
+  elseif id == "A" then
     if R.focus then R.Trigger(R.focus) end
   elseif id == "B" then
     R.padBackAt = GetTime() -- the client's own B follows (mobile/radial.lua)
@@ -3697,8 +4082,9 @@ function R.Handle(id, down)
   elseif id == "Y" then
     if not R.sub then R.OpenEmotes() end
   elseif id == "X" then
-    if not R.sub or R.sub == "questitems" or R.SubRing(R.sub) then R.Context(2) end
+    R.Context(2) -- sit, a page's Customize, or Reset while customizing
+  elseif id == "BACK" then
+    if not R.sub and not R.customizing then R.Context(3) end
   end
-  -- The D-pad picks nothing: the left stick does (R.StickDir).
   return true
 end

@@ -16,9 +16,12 @@
 -- visible Button right of the menu button. If it stayed in the native row when
 -- the menu button moved, it is moved by the same distance.
 --
--- The client may lay the chat out again (reload, chat window updates), so the
--- positions are checked twice a second and whenever one changes. None of these frames is taken to be
--- protected, so this also runs in combat.
+-- The client may lay the chat out again (reload, chat window updates, and on
+-- mobile as messages arrive: the chat flashed between its place and ours, user
+-- report 2026-12-14), so the positions are checked twice a second and whenever
+-- one changes. At rest the place we set is held (chat.Holding): put back in the
+-- client's own SetPoint / SetWidth / SetHeight call, else in the same update.
+-- None of these frames is taken to be protected, so this also runs in combat.
 
 if not UnrealUIMobile then return end
 
@@ -78,6 +81,42 @@ function chat.Move(frame, rect, bottom)
   Call(frame, "SetHeight", rect.height / r)
   chat.busy = busy
   rect.bottom = bottom
+  chat.Keep(frame, rect)
+end
+
+-- At rest, the place we set is the place held (a copy: callers reuse rect).
+function chat.Keep(frame, rect)
+  if chat.full or chat.InputOpen() then return end
+  local last = chat.last[frame]
+  if not last then
+    last = {}
+    chat.last[frame] = last
+  end
+  last.left, last.bottom, last.width, last.height, last.r =
+    rect.left, rect.bottom, rect.width, rect.height, rect.r
+end
+
+-- A widget reader, held without garbage (mobile/widgetread.lua).
+function chat.Read(frame, name)
+  local fn = M.Method and M.Method(frame, name) or frame[name]
+  if not fn then return nil end
+  local ok, value = pcall(fn, frame)
+  if ok then return value end
+  return nil
+end
+
+-- True when the frame is on `rect` with one anchor point: a second point the
+-- client adds after ours places it elsewhere
+-- (frames.extra_anchor_point_survives_addon_setpoint).
+function chat.Same(frame, rect)
+  local points = tonumber(chat.Read(frame, "GetNumPoints"))
+  if points and points ~= 1 then return false end
+  local now = chat.Rect(frame)
+  if not now then return false end
+  return math.abs(now.left - rect.left) <= 0.5
+    and math.abs(now.bottom - rect.bottom) <= 0.5
+    and math.abs(now.width - rect.width) <= 0.5
+    and math.abs(now.height - rect.height) <= 0.5
 end
 
 -- Holding still ----------------------------------------------------------
@@ -87,12 +126,25 @@ end
 -- is remembered while the input is closed and put back at once: on the input's
 -- OnHide, after any client SetPoint for chat.settle seconds, and on the first
 -- update where a bottom edge differs.
+--
+-- Outside these, once chat.grace seconds have passed since the last loading
+-- screen, our place is held too: any client move is undone in its own call
+-- (hooks) or in the same update (chat.Moved reads every edge, not only the
+-- bottom one), before the frame is drawn. During the grace the client's late
+-- layout is taken as before.
 chat.last = {}
-chat.raw = {}
+chat.rawL, chat.rawB, chat.rawW, chat.rawH = {}, {}, {}, {}
 chat.hooked = {}
 chat.settle = 2
 chat.settleUntil = 0
+chat.grace = 5
+chat.holdFrom = nil         -- set on PLAYER_ENTERING_WORLD
 chat.holdNames = { "ChatFrameMenuButton", "ChatFrame1" }
+chat.hookMethods = { "SetPoint", "SetWidth", "SetHeight", "SetAllPoints" }
+
+function chat.Holding()
+  return chat.holdFrom ~= nil and GetTime() >= chat.holdFrom
+end
 
 function chat.Held(i)
   if i <= table.getn(chat.holdNames) then return Global(chat.holdNames[i]) end
@@ -104,9 +156,13 @@ function chat.InputOpen()
   return visible and visible ~= 0 and true or false
 end
 
-function chat.Restore(frame)
+-- `force` re-anchors even a frame that reads as in place (input open: a second
+-- client SetPoint of the same layout).
+function chat.Restore(frame, force)
   local last = chat.last[frame]
-  if last then chat.Move(frame, last, last.bottom) end
+  if not last then return end
+  if not force and chat.Same(frame, last) then return end
+  chat.Move(frame, last, last.bottom)
 end
 
 function chat.RestoreAll()
@@ -127,13 +183,18 @@ function chat.OnMoved(frame)
       chat.Expand()
       return
     end
+    -- Placed from Edit Mode: held there while typing too (chat.PlaceUser).
+    if not chat.full and chat.layout and chat.layout.Placed() then
+      chat.PlaceUser(Global("ChatFrame1"))
+      return
+    end
     -- A second SetPoint of the same layout would stretch a restored frame.
     local mixed = chat.mixedFrame == frame and chat.mixedAt == GetTime()
     local rect = chat.Rect(frame)
     if not mixed and (not rect or rect.bottom >= last.bottom - 0.5) then return end
     chat.mixedFrame, chat.mixedAt = frame, GetTime()
-    chat.Restore(frame)
-  elseif GetTime() < chat.settleUntil then
+    chat.Restore(frame, true)
+  elseif not chat.full and (GetTime() < chat.settleUntil or chat.Holding()) then
     chat.Restore(frame)
   end
 end
@@ -143,8 +204,8 @@ function chat.OnInput(closed)
   if closed then
     chat.Shrink()
     chat.RestoreAll()
-  else
-    chat.Expand()
+  elseif not chat.Expand() then
+    chat.Place()
   end
 end
 
@@ -154,7 +215,13 @@ function chat.Hook()
     local frame = chat.Held(i)
     if frame and not chat.hooked[frame] and type(hooksecurefunc) == "function" then
       chat.hooked[frame] = true
-      pcall(hooksecurefunc, frame, "SetPoint", function() chat.OnMoved(frame) end)
+      local moved = function() chat.OnMoved(frame) end
+      local m
+      for m = 1, table.getn(chat.hookMethods) do
+        if frame[chat.hookMethods[m]] then
+          pcall(hooksecurefunc, frame, chat.hookMethods[m], moved)
+        end
+      end
     end
   end
   local box = Global("ChatFrameEditBox")
@@ -165,15 +232,24 @@ function chat.Hook()
   end
 end
 
--- True when a held frame's bottom edge is not where the last check left it.
+-- True when a held frame is not where the last check left it: its bottom and
+-- left edges, and ChatFrame1's size too (the client may only resize it).
+-- Runs every update: readers held, no garbage.
 function chat.Moved()
+  local main = Global("ChatFrame1")
   local i
   for i = 1, table.getn(chat.holdNames) + 1 do
     local frame = chat.Held(i)
     -- The full screen chat moves as it scrolls.
-    if frame and not (chat.full and frame == Global("ChatFrame1")) then
-      local _, bottom = Call(frame, "GetBottom")
-      if bottom ~= chat.raw[i] then return true end
+    if frame and not (chat.full and frame == main) then
+      if chat.Read(frame, "GetBottom") ~= chat.rawB[i]
+          or chat.Read(frame, "GetLeft") ~= chat.rawL[i] then
+        return true
+      end
+      if frame == main and (chat.Read(frame, "GetWidth") ~= chat.rawW[i]
+          or chat.Read(frame, "GetHeight") ~= chat.rawH[i]) then
+        return true
+      end
     end
   end
   return false
@@ -185,8 +261,10 @@ function chat.Record()
   for i = 1, table.getn(chat.holdNames) + 1 do
     local frame = chat.Held(i)
     if frame then
-      local _, bottom = Call(frame, "GetBottom")
-      chat.raw[i] = bottom
+      chat.rawB[i] = chat.Read(frame, "GetBottom")
+      chat.rawL[i] = chat.Read(frame, "GetLeft")
+      chat.rawW[i] = chat.Read(frame, "GetWidth")
+      chat.rawH[i] = chat.Read(frame, "GetHeight")
       if rest then chat.last[frame] = chat.Rect(frame) end
     end
   end
@@ -833,6 +911,7 @@ function chat.ShowClose(size)
     face:SetAllPoints(button)
     button:SetScript("OnClick", function() chat.CloseInput() end)
     chat.buttons.close = button
+    if M.padClose then M.padClose.Add(button) end
   end
   local _, level = Call(Global("ChatFrame1"), "GetFrameLevel")
   button:SetWidth(1.1 * size)
@@ -948,6 +1027,14 @@ function chat.Kind(frame, box)
   if type(name) == "string" and (string.find(name, "^TargetFrame")
     or name == "ComboFrame") then return "protected" end
   if chat.IsChatName(frame) then return "chat" end
+  -- The client's pad keyboard (GamepadKeyboardFrame) is the chat's own typing:
+  -- faded as HUD it showed only its button hints (MuMu 2026-12-13).
+  if type(name) == "string" and string.find(name, "^GamepadKeyboard") then
+    return "chat"
+  end
+  -- The controller's focus glow (padglow.lua) is the only highlight on the
+  -- keyboard's keys: faded as HUD, no key showed as focused (MuMu 2026-12-13).
+  if frame.uuiPadGlow then return "chat" end
   local kids = { pcall(frame.GetChildren, frame) }
   local n
   for n = 2, table.getn(kids) do
@@ -1150,7 +1237,9 @@ function chat.Check()
   else
     chat.Shrink()
   end
-  if not chat.InputOpen() and GetTime() < chat.settleUntil then chat.RestoreAll() end
+  if not chat.InputOpen() and (GetTime() < chat.settleUntil or chat.Holding()) then
+    chat.RestoreAll()
+  end
   chat.Place()
   chat.Record()
 end
@@ -1202,17 +1291,25 @@ end
 -- The chat on the player's own anchor (mobile/chatlayout.lua): its place and
 -- size, with the button row under its left edge. Not while the input is open:
 -- the client raises the chat then.
+-- Kept there while typing too: the client's own typing layout put the chat
+-- back at its native place until the message was sent (user report
+-- 2026-12-14). The input hangs under the chat (chat.InputDrop), so a chat
+-- placed lower than that is raised while typing to keep the input on screen.
 function chat.PlaceUser(frame)
   local anchor = chat.layout and chat.layout.Rect()
   local rect = frame and chat.Rect(frame)
-  if not anchor or not rect or chat.full or chat.InputOpen() then return end
-  if math.abs(rect.left - anchor.left) > 0.5 or math.abs(rect.bottom - anchor.bottom) > 0.5
+  if not anchor or not rect or chat.full then return end
+  local bottom = anchor.bottom
+  if chat.InputOpen() then bottom = math.max(bottom, chat.InputDrop(rect)) end
+  local points = tonumber(chat.Read(frame, "GetNumPoints"))
+  if math.abs(rect.left - anchor.left) > 0.5 or math.abs(rect.bottom - bottom) > 0.5
       or math.abs(rect.width - anchor.width) > 0.5
-      or math.abs(rect.height - anchor.height) > 0.5 then
+      or math.abs(rect.height - anchor.height) > 0.5
+      or (points and points ~= 1) then
     rect.left, rect.width, rect.height = anchor.left, anchor.width, anchor.height
-    chat.Move(frame, rect, anchor.bottom)
+    chat.Move(frame, rect, bottom)
   end
-  chat.PlaceRowAt(anchor.left, anchor.bottom)
+  chat.PlaceRowAt(anchor.left, bottom)
 end
 
 function chat.PlaceRowAt(left, top)
@@ -1394,7 +1491,13 @@ local lastScan = 0
 
 -- Reply shows after a whisper: look for it soon after one.
 pcall(driver.RegisterEvent, driver, "CHAT_MSG_WHISPER")
+-- After a loading screen the client lays the chat out late: held after a grace.
+pcall(driver.RegisterEvent, driver, "PLAYER_ENTERING_WORLD")
 driver:SetScript("OnEvent", function()
+  if event == "PLAYER_ENTERING_WORLD" then
+    chat.holdFrom = GetTime() + chat.grace
+    return
+  end
   lastScan = math.min(lastScan, GetTime() - chat.scanPeriod + 0.5)
 end)
 

@@ -32,6 +32,24 @@ local PG = {
   -- UIParent units per texel: the glow reaches about 14 units each side of
   -- the line, its corners about 15 round.
   scale = 0.3,
+  -- A framed panel (mobile/frameborder.lua art): a line twice as thick with
+  -- that art's corners, lying over its gold line (user request 2026-12-13,
+  -- design/core.md). `x`, `y`: the art's texels from the frame's edge in to
+  -- the line, at the sides and at the top and bottom.
+  panel = {
+    texture = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\pad-glow-panel",
+    scale = 0.6, x = 4, y = 12,
+  },
+  -- An icon with its own border (`uuiPadRim`, windowpad.lua): the panel's
+  -- tight corners, a line near twice as thick (user request 2026-12-14).
+  rim = {
+    texture = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\pad-glow-panel",
+    scale = 0.55,
+  },
+  -- An icon in a grid of gold-rimmed icons, where the gold glow is lost (the
+  -- Auction House's Sell bags, user request 2026-12-14): over the rim glow a
+  -- white frame, `edge` of the icon's width thick.
+  loud = { edge = 0.075 },
   color = { 1, 0.78, 0.34 },
   -- Pulse: vertex alpha between low and 1 over `period` seconds.
   period = 1.6, low = 0.6,
@@ -51,20 +69,23 @@ function PG.Get(object, method, a)
   return nil
 end
 
--- A glow drawn on its own frame under `parent`. `strata` optional.
-function PG.New(parent, strata)
+-- A glow drawn on its own frame under `parent`. `strata` optional, `look`
+-- as PG.panel (the element glow without).
+function PG.New(parent, strata, look)
   local holder = CreateFrame("Frame", nil, parent or UIParent)
   holder:Hide()
   holder:EnableMouse(false)
+  -- Not HUD to the full screen chat (chat.Kind).
+  holder.uuiPadGlow = true
   if strata then holder:SetFrameStrata(strata) end
   local cut = PG.cut
   local slices = PG.U.CreateNineSlice(holder, {
-    texture = PG.texture, sheet = { PG.size, PG.size },
+    texture = look and look.texture or PG.texture, sheet = { PG.size, PG.size },
     cell = { 0, 0, PG.size, PG.size },
     cuts = { left = cut, top = cut, right = cut, bottom = cut },
     layer = "OVERLAY",
   })
-  local glow = { holder = holder, slices = slices }
+  local glow = { holder = holder, slices = slices, scale = look and look.scale }
   local key, fn
   for key, fn in pairs(Glow) do glow[key] = fn end
   table.insert(PG.glows, glow)
@@ -72,9 +93,45 @@ function PG.New(parent, strata)
   return glow
 end
 
+-- The rim glow with a white frame (PG.loud), for Attach.
+function PG.NewLoud(parent, strata)
+  local glow = PG.New(parent, strata, PG.rim)
+  local holder = glow.holder
+  -- Top, bottom, left, right.
+  local edges = {}
+  local points = { { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" },
+    { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }
+  local n
+  for n = 1, 4 do
+    edges[n] = holder:CreateTexture(nil, "OVERLAY")
+    edges[n]:SetTexture("Interface\\Buttons\\WHITE8X8")
+    edges[n]:SetPoint(points[n][1], holder, points[n][1], 0, 0)
+    edges[n]:SetPoint(points[n][2], holder, points[n][2], 0, 0)
+    edges[n]:SetVertexColor(1, 1, 1, 1)
+  end
+  glow.edges = edges
+  return glow
+end
+
+-- The glow of a framed panel, for Attach(panel, 0). `unit`: UI units per
+-- texel of its border, as given to border.Lay (bags.lua bw.Frame: unit * k).
+function PG.NewPanel(parent, unit)
+  local look = PG.panel
+  local glow = PG.New(parent, nil, look)
+  glow.padX, glow.padY = -look.x * unit, -look.y * unit
+  return glow
+end
+
+-- What the glow wraps. An edit box is smaller than its drawn bed (its line is
+-- inset and lowered in it): it names the bed in `uuiPadArt`.
+function PG.Art(frame)
+  return frame and frame.uuiPadArt or frame
+end
+
 -- Follows `target` (its size is read again each frame); `pad` UIParent
 -- units between the target's edge and the glow's line, outward.
 function Glow:Attach(target, pad)
+  target = PG.Art(target)
   if not target then return self:Hide() end
   if self.target ~= target or self.pad ~= pad then
     self.target, self.pad, self.laid = target, pad or 0, nil
@@ -110,18 +167,25 @@ function Glow:Layout()
   local into = (tonumber(PG.Get(target, "GetEffectiveScale")) or 1)
     / (tonumber(PG.Get(holder, "GetEffectiveScale")) or 1)
   local ratio = PG.Ratio(holder)
-  local pad = self.pad * ratio
-  w, h = w * into + 2 * pad, h * into + 2 * pad
+  local padX, padY = (self.padX or self.pad) * ratio, (self.padY or self.pad) * ratio
+  w, h = w * into + 2 * padX, h * into + 2 * padY
   -- Compared as numbers: no string built every frame.
   local sw, sh = math.floor(w * 10), math.floor(h * 10)
   if self.laid and self.laidW == sw and self.laidH == sh then return end
   self.laid, self.laidW, self.laidH = true, sw, sh
   holder:ClearAllPoints()
-  holder:SetPoint("TOPLEFT", target, "TOPLEFT", -pad / into, pad / into)
+  holder:SetPoint("TOPLEFT", target, "TOPLEFT", -padX / into, padY / into)
   holder:SetWidth(math.max(w, 1))
   holder:SetHeight(math.max(h, 1))
+  if self.edges then
+    local thick = math.max(2, PG.loud.edge * w)
+    self.edges[1]:SetHeight(thick)
+    self.edges[2]:SetHeight(thick)
+    self.edges[3]:SetWidth(thick)
+    self.edges[4]:SetWidth(thick)
+  end
   local line = PG.line
-  PG.U.LayoutNineSlice(self.slices, holder, PG.scale * ratio, w, h,
+  PG.U.LayoutNineSlice(self.slices, holder, (self.scale or PG.scale) * ratio, w, h,
     { left = line, top = line, right = line, bottom = line })
   -- The middle of the texture is empty: never drawn.
   local middle = self.slices.pieces[5]
@@ -171,6 +235,43 @@ function PG.Claimed(node)
   return false
 end
 
+-- The A glyph on the Game Menu's highlighted button (user request
+-- 2026-12-13): the client's hint goes transparent with its box. It rides on
+-- the cursor glow, hidden with it. Sized from the button's height: the
+-- windows' scale (bags.k) is unset until the Inventory is first built.
+PG.menu = { name = "GameMenuFrame", glyph = 0.8, inset = 0.1 }
+
+-- Runs every frame: written only on change.
+function PG.Mark(node)
+  local bar = PG.M.gamepadBar
+  if not bar or not bar.Glyph then return end
+  if PG.marked == node and PG.markFamily == bar.family then return end
+  PG.marked, PG.markFamily = node, bar.family
+  local menu = PG.U.G(PG.menu.name)
+  if not menu or PG.Get(node, "GetParent") ~= menu then
+    if PG.mark then PG.mark:Hide() end
+    return
+  end
+  if not PG.mark then
+    PG.mark = CreateFrame("Frame", nil, PG.cursor.holder)
+    PG.markTex = PG.mark:CreateTexture(nil, "OVERLAY")
+  end
+  PG.mark:ClearAllPoints()
+  PG.mark:SetAllPoints(node)
+  PG.mark:SetFrameLevel(PG.cursor.holder:GetFrameLevel() + 2)
+  -- The button's height in the glyph's own units.
+  local h = (tonumber(PG.Get(node, "GetHeight")) or 0)
+    * (tonumber(PG.Get(node, "GetEffectiveScale")) or 1)
+    / (tonumber(PG.Get(PG.mark, "GetEffectiveScale")) or 1)
+  local size = math.max(PG.menu.glyph * h, bar.GlyphSide(PG.mark))
+  PG.markTex:SetWidth(size)
+  PG.markTex:SetHeight(size)
+  PG.markTex:ClearAllPoints()
+  PG.markTex:SetPoint("CENTER", PG.mark, "TOPRIGHT", -PG.menu.inset * h, -PG.menu.inset * h)
+  bar.Glyph(PG.markTex, "A")
+  PG.mark:Show()
+end
+
 -- The node the cursor is on (TrackNode is passed nil when there is none; a
 -- node that went away is caught by IsVisible).
 function PG.Cursor()
@@ -182,6 +283,7 @@ function PG.Cursor()
     else
       if not PG.cursor then PG.cursor = PG.New(UIParent, "TOOLTIP") end
       PG.cursor:Attach(node, 0)
+      PG.Mark(node)
     end
     if box and PG.Get(box, "GetAlpha") ~= 0 then PG.Get(box, "SetAlpha", 0) end
     PG.hid = true

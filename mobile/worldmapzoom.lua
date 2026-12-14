@@ -996,6 +996,12 @@ local function EndTouch()
 end
 
 local function StepTouch(now)
+  -- The controller warps the mouse between nodes; those moves are not fingers.
+  if W.MobilePadActive and W.MobilePadActive() then
+    state.down, state.dragging, state.gliding = false, false, false
+    state.touchX, state.touchY, state.touchAt = nil, nil, nil
+    return
+  end
   local x, y = Cursor()
   if not x then return end
   local still = now - (state.touchAt or 0)
@@ -1214,6 +1220,24 @@ function W.ZoomCenterPlayer()
   Apply()
   state.version = state.version + 1
   return true
+end
+
+-- Controller movement in visible-window fractions, y down. Apply owns bounds
+-- and marker placement, just as it does for a touch drag.
+function W.ZoomPanBy(x, y)
+  if x == 0 and y == 0 then
+    if state.padPanning then state.version = state.version + 1 end
+    state.padPanning = nil
+    return false
+  end
+  if not state.installed or state.zoom <= MIN_ZOOM then return false end
+  state.down, state.dragging, state.gliding = false, false, false
+  local before = state.moveVersion
+  state.panX = state.panX + x * state.winW / state.zoom
+  state.panY = state.panY + y * state.winH / state.zoom
+  Apply()
+  if before ~= state.moveVersion then state.padPanning = true end
+  return before ~= state.moveVersion
 end
 
 -- For other addons on the mobile layout (unrealQuest's quest drawer, user

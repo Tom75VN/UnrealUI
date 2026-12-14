@@ -577,6 +577,11 @@ function Client.CreateMapDrawerButton(name, parent, level, onClick)
   if type(onClick) == "function" then
     pcall(button.SetScript, button, "OnClick", function() onClick(button) end)
   end
+  -- A "...Close" button is a window's X: the pad's B glyph (padclose.lua).
+  local padClose = UnrealUIMobile.padClose
+  if padClose and type(name) == "string" and string.sub(name, -5) == "Close" then
+    padClose.Add(button)
+  end
   return button
 end
 
@@ -1075,6 +1080,8 @@ function Client.CreateMobileJournalSearchBox(parent, name)
   pcall(box.SetText, box, "")
   local template = ResolveObject("GameFontHighlight")
   if template then pcall(box.SetFontObject, box, template) end
+  -- `parent` is the field's drawn bed: the pad glow wraps it (padglow.lua).
+  box.uuiPadArt = parent
   return box
 end
 

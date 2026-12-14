@@ -323,7 +323,7 @@ function bw.Button(parent, width, height, label, icon, onClick, size)
   if icon then b.icon = bw.Texture(b, "ARTWORK", bw.art .. "Icon_" .. icon, iconSize) end
 
   function b.SetText(value)
-    local iconRoom = b.icon and (iconSize + 8) * bw.k or 0
+    local iconRoom = b.icon and ((b.iconSize or iconSize) + 8) * bw.k or 0
     bw.FitText(b.label, value, b:GetWidth() - iconRoom - 20 * bw.k)
     local total = iconRoom + bw.TextWidth(b.label)
     if b.icon then
@@ -386,6 +386,7 @@ function bw.CloseButton(window, size, onClick, top)
   b:SetScript("OnClick", onClick)
   -- The controller's B presses it; its focus does not start on it (windowpad.lua).
   b.uuiPadClose = true
+  if UnrealUIMobile.padClose then UnrealUIMobile.padClose.Add(b) end
   return b
 end
 
@@ -1163,17 +1164,25 @@ function bw.ScrollTo(offset, owner)
   owner.offset = math.max(0, math.min(range, offset))
   owner.list:ClearAllPoints()
   owner.list:SetPoint("TOPLEFT", owner.child, "TOPLEFT", 0, owner.offset * bw.k)
-  if range > 0 then
-    local track = owner.viewHeight
-    local height = math.max(40, track * track / owner.content)
-    owner.thumb:SetHeight(height * bw.k)
-    owner.thumb:ClearAllPoints()
-    owner.thumb:SetPoint("TOPRIGHT", owner.frame, "TOPRIGHT", -9 * bw.k,
-                         -((owner.gridTop or bw.gridTop) + (track - height) * owner.offset / range) * bw.k)
-    owner.thumb:Show()
-  else
-    owner.thumb:Hide()
-  end
+  bw.DrawScrollBar(owner, owner.gridTop or bw.gridTop, range)
+end
+
+-- The window's scrollbar in its right margin (scroll.lua, SC.NewBar); an
+-- arrow tap glides `step` units. Also for the merchant, mail and dialogs.
+bw.barWidth, bw.barRight = 12, 13
+function bw.NewScrollBar(parent, owner, step)
+  return M.scroll.NewBar({
+    owner = parent, width = bw.barWidth, step = step,
+    scale = function() return bw.k end,
+    glide = function(distance)
+      if owner.scroller then owner.scroller:Glide(distance) end
+    end,
+  })
+end
+
+function bw.DrawScrollBar(owner, top, range)
+  owner.scrollBar:Draw("TOPRIGHT", -bw.barRight, top, owner.viewHeight, owner.offset,
+                       range, owner.viewHeight, owner.content)
 end
 
 function bw.OverGrid(x, y, owner)
@@ -1204,6 +1213,8 @@ function bw.Drag(owner)
       -- The merchant scrolls its list its own way (mc.ScrollTo).
       set = function(offset) (owner.ScrollTo or bw.ScrollTo)(offset, owner) end,
     })
+    -- The controller's right stick (windowpad.lua).
+    owner.scroller.padArea = owner.scroll
   end
   owner.scroller:Step()
 end
@@ -1332,6 +1343,7 @@ function bw.Tap(entry)
   end
   if bw.Targeting() then
     M.PickupContainerSlot(entry.bag, entry.slot)
+    if M.gearPicker then M.gearPicker.DropRefused() end
     return
   end
   bw.detail.Toggle(entry)
@@ -1497,6 +1509,7 @@ function bw.BuildTab(index, view, label, width, owner)
   -- The client draws this text above its anchor's centre (user screenshots).
   tab.label:SetPoint("CENTER", tab, "CENTER", 0, -1 * bw.k)
   tab.text = label
+  tab.view = view -- merchantpad.lua: which tab LB / RB are on
   bw.FitText(tab.label, label, (width - 24) * bw.k)
   function tab.Paint()
     local selected = owner.view == view
@@ -1542,6 +1555,7 @@ function bw.BuildSearch(width, owner)
   bw.EditFont(edit, size)
   pcall(edit.SetAutoFocus, edit, false)
   pcall(edit.ClearFocus, edit)
+  edit.uuiPadArt = bed
   owner.edit = edit
   local clear = CreateFrame("Button", nil, bed)
   clear:SetWidth(50 * k)
@@ -1554,6 +1568,14 @@ function bw.BuildSearch(width, owner)
   clear:SetScript("OnClick", function() bw.ClearSearch(owner) end)
   clear:Hide()
   owner.clear = clear
+end
+
+-- The controller opens the "..." menu by a button of its own, its glyph on it;
+-- the D-pad passes it (windowpad.lua). Search, Sort and Stack are reached with
+-- the D-pad (user request 2026-12-14). For the Inventory and the Bank window.
+function bw.PadKeys(owner)
+  -- Right corner: the left one is under Stack's A glyph.
+  if owner.more then owner.more.uuiPadShortcut = { id = "BACK", point = "TOPRIGHT" } end
 end
 
 function bw.ClearSearch(owner)
@@ -1648,10 +1670,7 @@ function bw.BuildGrid(owner)
   owner.list = CreateFrame("Frame", nil, child)
   owner.list:SetWidth(width)
   owner.list:SetHeight(owner.viewHeight * k)
-  owner.thumb = frame:CreateTexture(nil, "OVERLAY")
-  owner.thumb:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-  owner.thumb:SetVertexColor(0.75, 0.6, 0.3, 0.7)
-  owner.thumb:SetWidth(5 * k)
+  owner.scrollBar = bw.NewScrollBar(frame, owner, bw.pitch)
   local mark = CreateFrame("Frame", nil, owner.list)
   owner.mark = mark
   pcall(mark.EnableMouse, mark, false)
@@ -1717,6 +1736,7 @@ function bw.Build()
   bw.sort = bw.Button(frame, 160, 50, M.L("BAGS_SORT_SHORT"), "Sort", bw.Sort)
   bw.sort:SetPoint("RIGHT", bw.stack, "LEFT", -10 * k, 0)
   bw.BuildSearch(bw.width - bw.side * 2 - bw.moreWidth - 160 * 2 - 30)
+  bw.PadKeys(bw)
   bw.Rule(frame, 194)
 
   bw.BuildGrid(bw)

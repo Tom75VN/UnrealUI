@@ -25,6 +25,7 @@ local G = {
   M = UnrealUIMobile,
   U = UnrealUI,
   glyph = 1.35,       -- glyph size over the font height
+  settle = 0.25,      -- seconds the strip must stay before it is drawn
   -- The client's texts that write pad letters. scale: the drawn line's size
   -- over the client's (user, 2026-12-05: larger for the small phone screen).
   -- background: the client's backdrop, hidden and drawn again around the
@@ -240,6 +241,25 @@ function G.Parts(line, text)
   return nil
 end
 
+-- Only A and B: every window has those, so the strip says nothing and is left
+-- out (user, 2026-12-13).
+function G.Basic(parts)
+  local n
+  for n = 1, table.getn(parts) do
+    local id = parts[n].id
+    if id and id ~= "A" and id ~= "B" then return false end
+  end
+  return true
+end
+
+-- The pad keyboard labels its own keys, so its strip is left out too (user,
+-- 2026-12-13).
+function G.Typing()
+  local keyboard = G.U.G("GamepadKeyboardFrame")
+  local shown = keyboard and G.Get(keyboard, "IsVisible")
+  return shown and shown ~= 0
+end
+
 -- Drawing -----------------------------------------------------------------------
 
 G.lines = {}
@@ -264,6 +284,7 @@ function G.Restore(line)
   end
   if line.row then line.row:Hide() end
   line.text = nil
+  line.since = nil
 end
 
 function G.Piece(line, kind, index)
@@ -300,7 +321,8 @@ function G.Draw(line, parts)
   end
   G.Set(line.row, "SetScale", line.scale or 1)
 
-  local glyph = math.floor(size * (line.glyph or G.glyph) + 0.5)
+  local glyph = math.floor(math.max(size * (line.glyph or G.glyph),
+    bar.GlyphSide(line.row)) + 0.5)
   -- The client colors its words inline; its base color is not theirs.
   local r, g, b = 1, 1, 1
   if not line.entries then r, g, b = G.Get(source, "GetTextColor") end
@@ -364,6 +386,7 @@ function G.Update(line)
   -- A hidden frame keeps the state: its text stays hidden for the next show.
   if not visible or visible == 0 then
     if line.row then line.row:Hide() end
+    line.since = nil
     return
   end
   if G.Gone(line) then
@@ -379,6 +402,31 @@ function G.Update(line)
   if not parts then
     if line.hidden or (line.row and line.row:IsShown()) then G.Restore(line) end
     return
+  end
+  if line.entries and (G.Basic(parts) or G.Typing()) then
+    if line.row then line.row:Hide() end
+    line.hidden = true
+    line.text = nil
+    line.since = nil
+    G.Set(source, "Hide")
+    G.Set(line.background, "Hide")
+    return
+  end
+  -- The strip appears only once it has stayed: a D-pad press at a window's
+  -- edge takes the client's cursor elsewhere until windowpad.lua brings it
+  -- back, and its strip flashed for that moment (screenrecord 2026-12-13).
+  -- One already up changes at once.
+  local up = line.row and G.Get(line.row, "IsShown")
+  if line.entries and (not up or up == 0) then
+    local now = GetTime()
+    line.since = line.since or now
+    if now - line.since < G.settle then
+      line.hidden = true
+      line.text = nil
+      G.Set(source, "Hide")
+      G.Set(line.background, "Hide")
+      return
+    end
   end
   if text ~= line.text then
     local ok, drawn = pcall(G.Draw, line, parts)

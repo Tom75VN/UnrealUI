@@ -487,17 +487,9 @@ end
 
 -- The bar beside text that has more below or above.
 function dt.PaintThumb(block)
-  local list, thumb, k = block.list, block.thumb, bw.k
-  if list.max <= 0 then
-    thumb:Hide()
-    return
-  end
-  local height = math.max(24, list.view * list.view / list.content)
-  thumb:SetHeight(height * k)
-  thumb:ClearAllPoints()
-  thumb:SetPoint("TOPLEFT", block.owner, "TOPLEFT", (block.x + block.width + 6) * k,
-                 -(block.y + (list.view - height) * list.offset / list.max) * k)
-  thumb:Show()
+  local list = block.list
+  block.scrollBar:Draw("TOPLEFT", block.x + block.width + 11, block.y, list.view,
+                       list.offset, list.max, list.view, list.content)
 end
 
 function dt.NewText(owner, size, pitch)
@@ -509,11 +501,11 @@ function dt.NewText(owner, size, pitch)
     draw = function(row, item, _, body) dt.DrawTextRow(block, row, item, body) end,
     moved = function() dt.PaintThumb(block) end,
   })
-  block.thumb = owner:CreateTexture(nil, "OVERLAY")
-  block.thumb:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-  block.thumb:SetVertexColor(0.75, 0.6, 0.3, 0.8)
-  block.thumb:SetWidth(5 * bw.k)
-  block.thumb:Hide()
+  block.scrollBar = M.scroll.NewBar({
+    owner = owner, width = 10, step = pitch * 2,
+    scale = function() return bw.k end,
+    glide = function(distance) block.list:Glide(distance) end,
+  })
   return block
 end
 
@@ -528,6 +520,7 @@ function dt.LevelText(block)
     pcall(frames[i].SetFrameStrata, frames[i], strata)
     frames[i]:SetFrameLevel(level + i)
   end
+  block.scrollBar:Level(strata, level + 4)
   for i = 1, table.getn(pool) do
     pcall(pool[i].SetFrameStrata, pool[i], strata)
     pool[i]:SetFrameLevel(level + 4)
@@ -642,8 +635,14 @@ end
 -- The first tap on the panel's X can bring no click (user report 2026-12-04,
 -- cause not found), so the tap is also read from the cursor, which follows the
 -- finger (mobile.worldmap_tap_no_mouse_events): a jump onto the X that then
--- holds still. A drag keeps moving and does not count.
+-- holds still. A drag keeps moving and does not count. Not with the pad: its
+-- cursor warps the pointer, which closed the panel A had just opened on the
+-- first slot (MuMu 2026-12-14); B closes it there.
 function dt.WatchClose()
+  if M.scroll.PadDriven() then
+    dt.touch = nil
+    return
+  end
   local ok, x, y = pcall(GetCursorPosition)
   if not ok or not x or not y then return end
   local touch = dt.touch
@@ -679,6 +678,7 @@ function dt.Build()
   local k = bw.k
   local panel = CreateFrame("Frame", "UnrealUIMobileBagDetail", bw.frame)
   dt.panel = panel
+  panel.uuiPadModal = dt.Close
   panel:Hide()
   panel:EnableMouse(true)
   panel:SetFrameLevel(bw.frame:GetFrameLevel() + 10)
@@ -1232,7 +1232,29 @@ end
 -- (barpicker.lua; user request 2026-12-08). A docked bag fades with its owner.
 function dt.AddToBar()
   local e, link = dt.entry, dt.Link()
-  if not link or not dt.Barable(e) or M.ContainerSlotLink(e.bag, e.slot) ~= link then return end
+  if link then dt.EntryToBar(e, link) end
+end
+
+-- A bag item the action bar takes: gear, a usable item or pet food.
+function dt.Keepable(e)
+  local link = dt.Barable(e) and M.ContainerSlotLink(e.bag, e.slot)
+  return link and (dt.Slottable(link) or UnrealUI.IsPetFood(link)) and link or nil
+end
+
+-- The controller's Y on a bag slot or in its item's panel (padassign.lua).
+function dt.PadSubject(frame)
+  local e
+  if dt.entry and dt.panel and M.dialogPad.Under(frame, dt.panel) then
+    e = dt.entry
+  elseif M.dialogPad.Under(frame, bw.frame) then
+    e = frame.entry
+  end
+  local link = e and dt.Keepable(e)
+  return link and function() dt.EntryToBar(e, link) end or nil
+end
+
+function dt.EntryToBar(e, link)
+  if not dt.Barable(e) or M.ContainerSlotLink(e.bag, e.slot) ~= link then return end
   if M.CursorHasItem() or not M.barPicker then return end
   local bag, slot = e.bag, e.slot
   local texture = M.ContainerSlotInfo(bag, slot)

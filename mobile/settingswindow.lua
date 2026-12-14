@@ -129,7 +129,7 @@ S.SPEC = {
   LIST_TOP_GAP = 10, LIST_BOTTOM_GAP = 10, SCROLL_GAP = 18, SCROLL_RIGHT = 14,
   SECTION = 74, SECTION_SIZE = 30, SECTION_RULE = 14,
   ROW_PAD_Y = 22, ROW_TEXT_X = 46, ROW_GAP = 8, TEXT_GAP = 8,
-  TITLE_SIZE = 31, DESC_SIZE = 25, MARK = 22, MARK_X = 14, GLYPH = 36, GLYPH_GAP = 8,
+  TITLE_SIZE = 31, DESC_SIZE = 25, MARK = 22, MARK_X = 14, GLYPH = 66, GLYPH_GAP = 8,
   SWITCH_WIDTH = 124, SWITCH_HEIGHT = 62, STATE_SIZE = 26, CONTROL_GAP = 28,
   ACTION_WIDTH = 230, ACTION_HEIGHT = 88, ACTION_SIZE = 29, OPTION_BUTTON = 200,
   SEGMENT = 100, SEGMENT_GAP = 12, SEGMENT_SIZE = 28, SEGMENT_ICON = 40,
@@ -468,6 +468,7 @@ function S:BuildConfirm()
   if not box then return false end
   pcall(box.EnableMouse, box, true)
   local c = { cover = cover, box = box }
+  box.uuiPadModal = function() self:Answer("cancel") end
   c.dim = S.Texture(cover, "BACKGROUND", S.WHITE)
   Client.SetMapDrawerColor(c.dim, { 0, 0, 0, S.SPEC.CONFIRM_DIM })
   S.Cover(c.dim, cover)
@@ -534,6 +535,9 @@ function S:DrawConfirm()
   S.Show(c.detail, detailY ~= nil)
   local input = ask.input and self:BuildConfirmInput(c)
   if c.input then S.Show(c.input.holder, input and true or false) end
+  -- With no field, a controller answers with A and B (windowpad.lua WP.Pair).
+  c.box.uuiPadA = not input and c.accept or nil
+  c.box.uuiPadB = not input and c.cancel or nil
   local inputY
   if input then
     inputY = y + spec.CONFIRM_GAP
@@ -738,6 +742,8 @@ function S:BuildScrollbar(owner)
   for n = 1, 2 do
     local button = S.Button("Scroll" .. steps[n], owner)
     if button then
+      -- The controller never focuses a scrollbar (windowpad.lua).
+      button.uuiPadSkip = true
       button.uuiAction = "scroll"
       button.uuiSubject = n == 1 and -1 or 1
       button.art = art(button, "ARTWORK", "Scroll_" .. steps[n])
@@ -924,7 +930,13 @@ end
 function S:SelectInput(row)
   local input = row and row.input
   if not input or not input.shown or not input.box then return end
-  pcall(input.box.SetFocus, input.box)
+  -- With the pad in use, the on-screen keyboard too (windowpad.lua).
+  local pad = M.windowPad
+  if pad and pad.Bar() then
+    pad.Type(input.box)
+  else
+    pcall(input.box.SetFocus, input.box)
+  end
   pcall(input.box.HighlightText, input.box)
 end
 
@@ -1933,6 +1945,11 @@ function S:StepTouch(now)
   local gap = now - (self.movedAt or 0)
   self.cursorX, self.cursorY, self.movedAt = x, y, now
   if first then return end
+  -- The controller's cursor warping the pointer is no finger (scroll.lua).
+  if M.scroll and M.scroll.PadDriven and M.scroll.PadDriven() then
+    self.touch = nil
+    return
+  end
   -- Screen pixels per design unit.
   local px = S.S(1) * (self.Client.GetObjectEffectiveScale(self.root) or 1)
   if px <= 0 then return end

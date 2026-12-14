@@ -394,8 +394,7 @@ function bk.Build()
   area:SetHeight(bk.height * k)
   area:SetPoint("TOPLEFT", frame, "TOPRIGHT", bk.gap * k, 0)
 
-  local _
-  _, bk.count = bw.BuildHeader(frame, bw.media .. "Textures\\modern-wow\\bags\\slot", 106,
+  bk.title, bk.count = bw.BuildHeader(frame, bw.media .. "Textures\\modern-wow\\bags\\slot", 106,
                                M.L("BANK_TITLE"), function() bk.Close() end)
 
   local tabWidth = math.floor((inner - 30 - 16) / 3)
@@ -408,6 +407,7 @@ function bk.Build()
   bk.sort = bw.Button(frame, bk.tool, 50, M.L("BAGS_SORT_SHORT"), "Sort", bk.Sort)
   bk.sort:SetPoint("RIGHT", bk.stack, "LEFT", -10 * k, 0)
   bw.BuildSearch(inner - bk.tool * 2 - 20, bk)
+  bw.PadKeys(bk)
   bw.Rule(frame, 194)
 
   bw.BuildGrid(bk)

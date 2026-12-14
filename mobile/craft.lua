@@ -751,6 +751,8 @@ function CR:BuildArrows(bar, which)
     local piece = pieces[i]
     local button = CR.Button(which .. piece[1], parent)
     if button then
+      -- The controller never focuses a scrollbar (windowpad.lua).
+      button.uuiPadSkip = true
       button.uuiAction = "arrow"
       button.uuiSubject = { which = which, step = piece[3] }
       button.art = Client.AddMobileJournalArt(button, "ARTWORK", piece[2])
@@ -943,6 +945,7 @@ function CR:BuildMenu()
   Client.RaiseMobileJournalObject(catcher, self.root, 30)
   pcall(panel.EnableMouse, panel, true)
   self.catcher, self.menu = catcher, panel
+  panel.uuiPadModal = function() self:CloseMenu() end
   self.menuFrame = Client.BuildMobileJournalFrame(panel, "BORDER", "List_Tile")
   self.menuRows = {}
   Client.HideObject(catcher)
@@ -2301,6 +2304,7 @@ function CR:TargetBanner()
       else
         M.PickupContainerSlot(target.bag, target.slot)
       end
+      if picker then picker.DropRefused() end
       return
     end
   end

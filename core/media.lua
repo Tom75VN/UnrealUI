@@ -105,7 +105,7 @@ M.compactTextShadowOffset = { 1, -1 }
 -- backdrop-edge path that is known not to rasterise (see core/style.lua).
 -- ---------------------------------------------------------------------------
 M.texture = {
-  plain = "Interface\\BUTTONS\\WHITE8X8",
+  plain = UnrealUIStartupStyle.plain,
   statusBar = "Interface\\AddOns\\unrealUI\\media\\Textures\\normTex2",
   -- 8x8, alpha 0 everywhere. A native StatusBar fill given this draws nothing
   -- whatever its vertex colour; a nil fill still draws as a solid tint here.
@@ -1106,6 +1106,11 @@ M.playerArrow = {
   columns = 8,
   minimapTextureSize = 27 * 0.8 * 64 / 45,
   worldMapTextureSize = 27 * 64 / 45,
+  -- Mobile world map (modules/playerarrow.lua): larger on a phone screen, and
+  -- growing with the zoom up to mobileMaxGrowth (user request).
+  mobileWorldMapTextureSize = 36 * 64 / 45,
+  mobileZoomGrowth = 0.25,
+  mobileMaxGrowth = 1.5,
   updateInterval = 0.05,
   parkOffset = -5000,
 }
@@ -5283,17 +5288,17 @@ M.languageFlag = {
 -- unit colours stay as they are -- the accent marks unrealUI's own chrome, not
 -- game state.
 M.color = {
-  background = { 0.06, 0.06, 0.06, 0.85 },
-  border     = { 0.16, 0.16, 0.16, 1.00 },
+  background = UnrealUIStartupStyle.color.background,
+  border     = UnrealUIStartupStyle.color.border,
   unitFrameBorder = { 0.05, 0.05, 0.05, 1.00 },
   shadow     = { 0.00, 0.00, 0.00, 0.55 },
   shadowStrong = { 0.00, 0.00, 0.00, 0.90 },
 
   -- #f5ae0a and two derived tones: one dimmed for inactive accents, one
   -- translucent for the fill behind a selected row.
-  accent     = { 0.96, 0.68, 0.04, 1.00 },
-  accentDim  = { 0.55, 0.39, 0.03, 1.00 },
-  accentFill = { 0.96, 0.68, 0.04, 0.22 },
+  accent     = UnrealUIStartupStyle.color.accent,
+  accentDim  = UnrealUIStartupStyle.color.accentDim,
+  accentFill = UnrealUIStartupStyle.color.accentFill,
 
   -- The scrim the cooldown wipe is drawn from. Neutral black rather than an
   -- accent: it is a shade over game content, not unrealUI chrome, and it has to
@@ -5301,9 +5306,9 @@ M.color = {
   -- the wipe being legible and the icon under it staying recognisable.
   cooldownWipe = { 0.00, 0.00, 0.00, 0.60 },
 
-  text       = { 0.90, 0.90, 0.90, 1.00 },
+  text       = UnrealUIStartupStyle.color.text,
   textDim    = { 0.60, 0.60, 0.60, 1.00 },
-  textAccent = { 0.96, 0.68, 0.04, 1.00 },
+  textAccent = { unpack(UnrealUIStartupStyle.color.accent) },
   -- The player's own guild on a nameplate's guild line; the same green as
   -- the tooltip's guild line (modules/tooltip.lua COLOR.guild).
   guildOwn   = { 0.30, 1.00, 0.50, 1.00 },
@@ -5312,7 +5317,7 @@ M.color = {
   -- the button is a skinned stock one (U.StyleStockCloseButton) or unrealUI's
   -- own. Restrained semantic red: closing is the one destructive-shaped action
   -- on an otherwise neutral window chrome.
-  closeGlyph = { 1.00, 0.25, 0.25, 1.00 },
+  closeGlyph = UnrealUIStartupStyle.color.closeGlyph,
 
   health     = { 0.25, 0.75, 0.30, 1.00 },
   healthBg   = { 0.10, 0.10, 0.10, 0.90 },

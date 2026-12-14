@@ -267,6 +267,18 @@ function SD.InterfaceItems()
       get = function() return SD.M.gamepadBar.Enabled() end,
       set = function(value) SD.M.gamepadBar.SetEnabled(value) end,
     })
+    table.insert(items, {
+      kind = "choice", style = "segments", key = "padGlyphs",
+      title = SD.L("SET_PAD_GLYPHS"), desc = SD.L("SET_PAD_GLYPHS_HINT"),
+      options = {
+        { value = "auto", text = SD.L("SET_PAD_GLYPHS_AUTO") },
+        { value = "playstation", text = "PlayStation" },
+        { value = "xbox", text = "Xbox" },
+        { value = "switch", text = "Nintendo Switch" },
+      },
+      get = function() return SD.M.gamepadBar.GlyphStyle() or "auto" end,
+      set = function(value) SD.M.gamepadBar.SetGlyphStyle(value) end,
+    })
   end
   if SD.M.cameraStick then
     table.insert(items, {
@@ -406,7 +418,15 @@ function SD.InterfaceItems()
       step = radial.scaleStep, suffix = "%",
       title = SD.L("RADIAL_SET_SCALE"),
       get = function() return radial.UserScale() * 100 end,
-      set = function(value) radial.SetOption("scale", tonumber(value) or radial.scaleMax) end,
+      set = function(value)
+        value = tonumber(value) or radial.scaleMax
+        -- Through its anchor, so a moved wheel stays where it is.
+        if radial.RegisterLayout and radial.RegisterLayout() then
+          SD.U.SetMoverScale(radial.layoutId, value)
+        else
+          radial.SetOption("scale", value)
+        end
+      end,
     })
   end
   return items

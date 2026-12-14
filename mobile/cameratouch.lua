@@ -27,8 +27,7 @@
 -- Unverified: which finger the cursor follows while the left stick is held;
 -- only cursor positions on the right half count.
 --
--- The particles reuse the dot's texture: round, so nothing needs rotating.
--- They are additive; the alpha blend they fall back to also works with it.
+-- The particles are core/cursortrail.lua's, wearing the dot's texture.
 -- "RGB camera trail" (off by default) swaps in a white copy of the texture and
 -- tints it: the hue moves with time, each particle keeping the one it was laid
 -- with, the dot showing the current one.
@@ -39,35 +38,24 @@ local M = UnrealUIMobile
 local cam = {}
 M.cameraTouch = cam
 
-local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\"
-cam.dotPath = TEXTURES .. "CameraTouch_Dot"
-cam.whitePath = TEXTURES .. "CameraTouch_DotWhite"
-
-cam.hueSpeed = 0.35     -- RGB trail: colour cycles per second
-cam.saturation = 0.6    -- RGB trail
+local CT = UnrealUI.cursorTrail
+local Opacity = CT.Opacity
 
 cam.dotSize = 96
 cam.dotAlpha = 0.9
 cam.dotFade = 0.2       -- seconds for the dot to fade after release
-cam.trailSize = 56      -- side of a particle when it is laid
-cam.trailAlpha = 0.85   -- of a particle when it is laid
-cam.trailLife = 0.9     -- seconds for one particle to fade out; sets the length
-cam.trailSpacing = 7    -- travel between two particles
-cam.trailShrink = 0.75  -- share of its side a particle loses over its life
-cam.trailAdditive = true
-cam.maxParticles = 180  -- pooled textures, created once; only live ones are touched
+-- The trail (core/cursortrail.lua): particle side and alpha when laid, seconds
+-- to fade, travel between two, share of the side lost, pooled textures.
+cam.trailStyle = { size = 56, alpha = 0.85, life = 0.9, spacing = 7,
+                   shrink = 0.75, count = 180 }
 cam.maxJump = 120       -- a larger move between two frames is a new touch
 cam.rightShare = 0      -- the finger counts only right of this share of the screen (0: whole screen)
 cam.touchGap = 0.2      -- a cursor move after this long at rest is a new touch
 cam.dragStart = 12      -- travel from the touch-down point that makes a drag
 
-local anchor, dot
-local particles = {}
-local nextParticle = 1
-local liveParticles = 0
+local anchor, dot, trail
 local active = false
 local releaseAt
-local sampleX, sampleY
 local getCursor = GetCursorPosition
 
 local function Global(name)
@@ -89,12 +77,6 @@ local function Now()
   return ok and tonumber(value) or 0
 end
 
--- Texture:SetAlpha darkens on this client; vertex alpha is translucent.
--- r, g, b default to white: the texture's own colours.
-local function Opacity(texture, alpha, r, g, b)
-  pcall(texture.SetVertexColor, texture, r or 1, g or 1, b or 1, alpha)
-end
-
 function cam.Rainbow()
   return type(UnrealUIMobileDB) == "table" and UnrealUIMobileDB.rgbCameraTrail == true
 end
@@ -102,18 +84,7 @@ end
 -- The RGB trail's colour at `now`; nothing when it is off.
 local function Hue(now)
   if not cam.Rainbow() then return nil end
-  local h = now * cam.hueSpeed
-  h = (h - math.floor(h)) * 6
-  local sector = math.floor(h)
-  local f = h - sector
-  local low = 1 - cam.saturation
-  local down, up = 1 - cam.saturation * f, 1 - cam.saturation * (1 - f)
-  if sector == 0 then return 1, up, low
-  elseif sector == 1 then return down, 1, low
-  elseif sector == 2 then return low, 1, up
-  elseif sector == 3 then return low, down, 1
-  elseif sector == 4 then return up, low, 1 end
-  return 1, low, down
+  return CT.Hue(now)
 end
 
 -- The raw cursor in UIParent units.
@@ -219,67 +190,9 @@ local function Finger(now)
   return nil
 end
 
-local function Resize(texture, side)
-  texture:SetWidth(side)
-  texture:SetHeight(side)
-end
-
--- One particle at (x, y); it stays there for its whole life. A full pool
--- reuses the oldest.
-local function Spawn(x, y, now)
-  local entry = particles[nextParticle]
-  nextParticle = nextParticle + 1
-  if nextParticle > cam.maxParticles then nextParticle = 1 end
-  if not entry.live then liveParticles = liveParticles + 1 end
-  entry.live = true
-  entry.born = now
-
-  local texture = entry.texture
-  texture:ClearAllPoints()
-  texture:SetPoint("CENTER", anchor, "BOTTOMLEFT", x, y)
-  Resize(texture, cam.trailSize)
-  entry.r, entry.g, entry.b = Hue(now)
-  Opacity(texture, cam.trailAlpha, entry.r, entry.g, entry.b)
-  texture:Show()
-end
-
--- Lays particles every trailSpacing from the last sample towards (x, y).
-local function Extend(x, y, now)
-  local dx, dy = x - sampleX, y - sampleY
-  local distance = math.sqrt(dx * dx + dy * dy)
-  while distance >= cam.trailSpacing do
-    local ratio = cam.trailSpacing / distance
-    sampleX, sampleY = sampleX + dx * ratio, sampleY + dy * ratio
-    Spawn(sampleX, sampleY, now)
-    dx, dy = x - sampleX, y - sampleY
-    distance = math.sqrt(dx * dx + dy * dy)
-  end
-end
-
 local function PlaceDot(x, y)
   dot:ClearAllPoints()
   dot:SetPoint("CENTER", anchor, "BOTTOMLEFT", x, y)
-end
-
-local function FadeTrail(now)
-  if liveParticles < 1 then return end
-  local i
-  for i = 1, cam.maxParticles do
-    local entry = particles[i]
-    if entry.live then
-      local age = now - entry.born
-      if age >= cam.trailLife then
-        entry.live = false
-        entry.texture:Hide()
-        liveParticles = liveParticles - 1
-      else
-        local spent = age / cam.trailLife
-        Resize(entry.texture, cam.trailSize * (1 - cam.trailShrink * spent))
-        Opacity(entry.texture, cam.trailAlpha * (1 - spent) * (1 - spent),
-                entry.r, entry.g, entry.b)
-      end
-    end
-  end
 end
 
 local function FadeDot(now)
@@ -303,22 +216,16 @@ end
 function cam.Clear()
   active, releaseAt = false, nil
   dot:Hide()
-  local i
-  for i = 1, cam.maxParticles do
-    particles[i].live = false
-    particles[i].texture:Hide()
-  end
-  liveParticles = 0
+  CT.Clear(trail)
 end
 
 -- The texture the dot and the particles wear, changed only with the option.
 local function Dress()
-  local path = cam.Rainbow() and cam.whitePath or cam.dotPath
+  local path = cam.Rainbow() and CT.whitePath or CT.dotPath
   if path == cam.worn then return end
   cam.worn = path
   dot:SetTexture(path)
-  local i
-  for i = 1, cam.maxParticles do particles[i].texture:SetTexture(path) end
+  CT.SetTexture(trail, path)
 end
 
 local function Tick()
@@ -326,24 +233,24 @@ local function Tick()
   local x, y = Finger(now)
   if muting then MuteFocus() end
   if not cam.Enabled() then
-    if active or releaseAt or liveParticles > 0 then cam.Clear() end
+    if active or releaseAt or trail.live > 0 then cam.Clear() end
     return
   end
   if x then
     if not active then
       active, releaseAt = true, nil
-      sampleX, sampleY = x, y
+      CT.Start(trail, x, y)
       Dress()
       dot:Show()
     else
-      Extend(x, y, now)
+      CT.Extend(trail, x, y, now, cam.Rainbow())
     end
     Opacity(dot, cam.dotAlpha, Hue(now))
     PlaceDot(x, y)
   elseif active then
     active, releaseAt = false, now
   end
-  FadeTrail(now)
+  CT.Fade(trail, now)
   FadeDot(now)
 end
 
@@ -376,18 +283,26 @@ local function Kept()
   return cs ~= nil and cs.Kept()
 end
 
--- cam.steerFailed: the stick missed a drag this auto-run (cam.StickMissed);
--- the right side is left to the camera until auto-run ends.
+-- The world map over the HUD: its drags pan the map, so no steering then. A
+-- WorldMapFrame child ticks only while the map is drawn (IsVisible does not
+-- track the fullscreen map here, mobile/worldmapwindow.lua).
+cam.mapGap = 0.5  -- map frames take over 0.2 s on a zoom (MuMu 2026-12-13)
+local function MapOpen()
+  return cam.mapAt ~= nil and Now() - cam.mapAt <= cam.mapGap
+end
+
+-- cam.steerFailed: the stick missed cam.missLimit drags this auto-run
+-- (cam.StickMissed); the right side is left to the camera until it ends.
 local function SteerWanted()
   if type(UnrealUIDiagDB) == "table" and UnrealUIDiagDB.autoRunStickOff then
     return false
   end
   if StickOn() then return false end
   if not AutoRunning() then
-    cam.steerFailed = false
+    cam.steerFailed, cam.misses = false, 0
     return false
   end
-  return not cam.steerFailed
+  return not cam.steerFailed and not MapOpen()
 end
 
 -- Player report on 0.15.1 (not reproduced on MuMu): during auto-run the
@@ -395,7 +310,14 @@ end
 -- drag that began over the steering area while the stick reports no move
 -- means the stick is not getting the touch (with the touch, the cursor
 -- stays frozen). cam.missGap: how long such a drag may last.
+--
+-- A window or menu over the area takes drags the same way, and giving up on
+-- the first one left steering off for the rest of the auto-run (Quick Menu
+-- and map drags, MuMu 2026-12-13). So a stick that has reported a move since
+-- login is never given up on, and one that has not only after cam.missLimit
+-- missed drags.
 cam.missGap = 0.3
+cam.missLimit = 3
 
 -- A drag that began on a HUD button is that button's touch (the stick lies
 -- under the buttons): the client only turns the camera, the character does
@@ -404,7 +326,7 @@ cam.missGap = 0.3
 function cam.StickMissed(now)
   if not dragging or not downX or not cam.dragAt or downOnButton then return false end
   if now - cam.dragAt < cam.missGap then return false end
-  if cam.lastMove and cam.lastMove >= cam.dragAt then return false end
+  if cam.lastMove then return false end
   local _, width = Call(UIParent, "GetWidth")
   width = tonumber(width)
   if not width or width <= 0 or downX < width * cam.steerArea[1] then
@@ -684,9 +606,13 @@ function cam.Suppress()
     end)
   end
 
-  if cam.steering and not cam.steerFailed and cam.StickMissed(Now()) then
-    cam.steerFailed = true
-    cam.Trace("stick missed", { downX = math.floor(downX) })
+  -- Once per drag (cam.dragAt).
+  if cam.steering and not cam.steerFailed and cam.dragAt ~= cam.missedAt and
+     cam.StickMissed(Now()) then
+    cam.missedAt = cam.dragAt
+    cam.misses = (cam.misses or 0) + 1
+    cam.steerFailed = cam.misses >= cam.missLimit
+    cam.Trace("stick missed", { downX = math.floor(downX), n = cam.misses })
   end
 
   if SteerWanted() then
@@ -739,21 +665,17 @@ anchor:SetHeight(1)
 anchor:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, 0)
 
 dot = anchor:CreateTexture(nil, "OVERLAY")
-dot:SetTexture(cam.dotPath)
+dot:SetTexture(CT.dotPath)
 dot:SetWidth(cam.dotSize)
 dot:SetHeight(cam.dotSize)
 dot:Hide()
 
-do
-  local i
-  for i = 1, cam.maxParticles do
-    local texture = anchor:CreateTexture(nil, "ARTWORK")
-    texture:SetTexture(cam.dotPath)
-    if cam.trailAdditive then Call(texture, "SetBlendMode", "ADD") end
-    Resize(texture, cam.trailSize)
-    texture:Hide()
-    particles[i] = { texture = texture, live = false, born = 0 }
-  end
+trail = CT.New(anchor, cam.trailStyle)
+
+local worldMap = Global("WorldMapFrame")
+if worldMap then
+  local watch = CreateFrame("Frame", nil, worldMap)
+  watch:SetScript("OnUpdate", function() cam.mapAt = Now() end)
 end
 
 -- Every frame: the feedback, and the right stick hidden again if needed (it

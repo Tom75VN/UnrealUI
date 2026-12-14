@@ -240,12 +240,28 @@ local function Shrink(button)
     size = { w, h }
     mm.zoomSize[button] = size
   end
-  pcall(button.SetWidth, button, size[1] * mm.zoomShare)
-  pcall(button.SetHeight, button, size[2] * mm.zoomShare)
+  local w, h = size[1] * mm.zoomShare, size[2] * mm.zoomShare
+  local ok, now = pcall(button.GetWidth, button)
+  if ok and now and math.abs(now - w) < 0.1 then return end
+  pcall(button.SetWidth, button, w)
+  pcall(button.SetHeight, button, h)
+end
+
+local function PinZoom(button, point, minimap, relPoint, y)
+  local ok, p, rel, rp, px, py = pcall(button.GetPoint, button, 1)
+  if ok and p == point and rel == minimap and rp == relPoint and px and py
+    and math.abs(px) < 0.5 and math.abs(py - y) < 0.5
+    and button:GetNumPoints() == 1 then
+    return
+  end
+  pcall(button.ClearAllPoints, button)
+  pcall(button.SetPoint, button, point, minimap, relPoint, 0, y)
 end
 
 -- Zoom buttons under the square, "-" at the bottom-left and "+" at the
 -- bottom-right (apart, for touch), smaller than native (user request 2026-12-01/02).
+-- Ticked, written only on change: the client's own HUD layout can put them back
+-- at their native places and size (emulator 2026-12-14).
 function mm.PlaceZoom()
   local minimap = Global("Minimap")
   local zoomIn, zoomOut = Global("MinimapZoomIn"), Global("MinimapZoomOut")
@@ -253,14 +269,8 @@ function mm.PlaceZoom()
   local below = (mm.edge or 0) + mm.zoomGap
   if zoomIn then Shrink(zoomIn) end
   if zoomOut then Shrink(zoomOut) end
-  if zoomIn then
-    pcall(zoomIn.ClearAllPoints, zoomIn)
-    pcall(zoomIn.SetPoint, zoomIn, "TOPRIGHT", minimap, "BOTTOMRIGHT", 0, -below)
-  end
-  if zoomOut then
-    pcall(zoomOut.ClearAllPoints, zoomOut)
-    pcall(zoomOut.SetPoint, zoomOut, "TOPLEFT", minimap, "BOTTOMLEFT", 0, -below)
-  end
+  if zoomIn then PinZoom(zoomIn, "TOPRIGHT", minimap, "BOTTOMRIGHT", -below) end
+  if zoomOut then PinZoom(zoomOut, "TOPLEFT", minimap, "BOTTOMLEFT", -below) end
 end
 
 -- Modern WoW's + / - art (the desktop Modern WoW minimap's files), on the
@@ -1216,9 +1226,9 @@ end
 function mm.Setup()
   if not mm.maskOk then
     mm.maskOk = mm.Square()
-    if mm.maskOk then mm.PlaceZoom() end
     mm.StyleZoom()
   end
+  if mm.maskOk then mm.PlaceZoom() end
   pcall(mm.PlaceLogo)
   mm.StyleRim()
   if mm.maskOk then mm.PlaceMap() end

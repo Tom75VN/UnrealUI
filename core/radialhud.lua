@@ -386,6 +386,8 @@ end
 
 function H.Refresh()
   if not H.Register() then return end
+  -- Mobile: the wheel's own anchor (mobile/radial.lua).
+  if R.RegisterLayout then R.RegisterLayout() end
   H.RefreshRings()
   H.RefreshQuest()
   if H.Wanted() then

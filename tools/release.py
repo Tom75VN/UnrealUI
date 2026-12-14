@@ -23,7 +23,7 @@ README = ROOT / "README.md"
 UNRELEASED = "Unreleased"
 CATEGORIES = ("Added", "Changed", "Fixed", "Removed", "Security")
 # Optional "#### " groups inside a category, in this order, after shared items.
-PLATFORMS = ("Desktop", "Mobile")
+PLATFORMS = ("Desktop", "Mobile", "Gamepad")
 MAX_ITEM_LENGTH = 160
 
 VERSION_HEADING = re.compile(r"^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})$")

@@ -6,7 +6,8 @@
 -- Nothing held, as WoW Forever's default bar: A jumps, X interacts, B cancels,
 -- the D-pad holds four spells of its own and Y opens the target menu (the last
 -- two are run by gamepadbar.lua from the press event, so they stay unbound
--- here). L3 is auto-run, R3 keeps the player's.
+-- here). L3 is auto-run, R3 keeps the player's (when that is the camera zoom,
+-- a short press also turns the camera around, gamepadbar.lua).
 -- B and X follow the context (`ctx`, gamepadbar.lua): B is the client's
 -- Escape only while there is a cast, a targeting cursor or a window to
 -- cancel; otherwise it is unbound and gamepadbar.lua clears the target, so it
@@ -248,6 +249,35 @@ function binds.CVars(on)
   end
 end
 
+-- R3 camera distance (user 2026-12-13: stick up = closer, down = farther).
+-- The client's CAMERAZOOM calls CameraZoomOut(1) for up and CameraZoomIn(1)
+-- for down (MuMu 2026-12-13), so the two are swapped while R3 is held.
+-- `zoomed`: this press moved the camera, so gamepadbar.lua does not turn it.
+function binds.Zoom(down)
+  binds.zooming = down or nil
+  if down then binds.zoomed = nil end
+end
+
+do
+  local zoomIn, zoomOut = U.G("CameraZoomIn"), U.G("CameraZoomOut")
+  if type(zoomIn) == "function" and type(zoomOut) == "function" then
+    U.SetG("CameraZoomIn", function(...)
+      if binds.zooming then
+        binds.zoomed = true
+        return zoomOut(...)
+      end
+      return zoomIn(...)
+    end)
+    U.SetG("CameraZoomOut", function(...)
+      if binds.zooming then
+        binds.zoomed = true
+        return zoomIn(...)
+      end
+      return zoomOut(...)
+    end)
+  end
+end
+
 function binds.Apply(hold, ctx)
   if not binds.Save() then return false end
   binds.CVars(true)
@@ -277,6 +307,7 @@ end
 -- Writes back whatever was saved, in this layout or the older one (which kept
 -- its one layer as `layer`).
 function binds.Restore()
+  binds.zooming = nil
   binds.CVars(false)
   local store = binds.Store()
   local original = store.original

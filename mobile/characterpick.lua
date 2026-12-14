@@ -262,6 +262,13 @@ function GP.Active()
   return GP.spec ~= nil
 end
 
+-- Called right after an item was handed to the waiting spell. A refused one
+-- is lifted instead, and its icon then follows the finger (user report,
+-- 2026-12-12, a bow): put it back. A client prompt keeps the cursor as it is.
+function GP.DropRefused()
+  if GP.M.CursorHasItem() and not GP.Asking() then GP.M.CallGlobal("ClearCursor") end
+end
+
 -- From character.lua CH:OnTap while picking: true when it took the tap. A
 -- glowing slot hands its item to the spell; Close gives up; the rest waits.
 function GP.OnTap(action, button)
@@ -271,6 +278,7 @@ function GP.OnTap(action, button)
   elseif action == "slot" and button and button.uuiPick and button.uuiData and
          GP.Waiting() and not GP.M.CursorHasItem() then
     GP.M.CallGlobal("PickupInventoryItem", button.uuiData.id)
+    GP.DropRefused()
   end
   return true
 end

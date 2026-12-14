@@ -119,6 +119,7 @@ function CI.Build(bw)
   panel:Hide()
   bw.Frame(panel, bw.smallUnit)
   CI.panel = panel
+  panel.uuiPadModal = function() CI.CH:HideTooltip() end
 
   local face = bw.Texture(panel, "BORDER", bw.art .. "ItemSlot", CI.icon)
   face:SetPoint("TOPLEFT", panel, "TOPLEFT", CI.pad * k, -CI.pad * k)
@@ -730,12 +731,30 @@ end
 
 -- The window fades and the player taps the HUD slot (barpicker.lua).
 function CI.AddToBar()
-  local M, slot = CI.M, CI.slot
+  CI.SlotToBar(CI.slot)
+end
+
+-- The controller's Y on a worn slot or in its panel (padassign.lua).
+function CI.PadSubject(frame)
+  local slot = frame
+  if CI.slot and CI.panel and CI.M.dialogPad.Under(frame, CI.panel) then slot = CI.slot end
+  if not CI.CH.shown or not CI.CH.Mine() or not CI.Link(slot) then return nil end
+  return function() CI.SlotToBar(slot) end
+end
+
+function CI.SlotToBar(slot)
+  local M = CI.M
   local link = CI.Link(slot)
   if not link or not M.barPicker or M.CursorHasItem() then return end
   local id, texture = slot.uuiData.id, slot.uuiData.texture
   local CH = CI.CH
   CH:HideTooltip()
+  -- The controller's screen lies over every window: this one stays open.
+  if M.padAssign and M.padAssign.Wanted() then
+    M.padAssign.Start({ texture = texture, link = link,
+      onPick = function(action) CI.PlaceOnBar(id, link, action) end })
+    return
+  end
   -- Closed, not faded: the window is a top-level frame that rises over the
   -- picker's banner and takes its taps (Cancel did nothing). It opens again
   -- when the picker ends, picked or cancelled.

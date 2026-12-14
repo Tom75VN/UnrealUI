@@ -907,6 +907,7 @@ function qa.Build()
   qa.Texture(close, "BORDER", "close", 6, 10, 57, 57)
   close:EnableMouse(true)
   close:SetScript("OnClick", qa.Close)
+  if UnrealUIMobile.padClose then UnrealUIMobile.padClose.Add(close) end
 
   -- One empty bar; the gold tab covers the chosen third.
   local bar = CreateFrame("Frame", nil, drawer)
@@ -1189,10 +1190,11 @@ function qa.EditMouse(button)
 end
 
 -- Safety net (user report 2026-12-09: a player lost the button until Reset).
--- A button that stays off the screen, or at an unusable size, or invisible
--- while no pad is the input, goes back to its default place and scale. Seen on
--- 8 ticks in a row (about 2 s), outside Edit Mode and combat, and tried twice
--- at most so a layout that is simply not ready cannot make it loop.
+-- A button that stays off the screen or at an unusable size goes back to its
+-- default place and scale; one that stays invisible while no pad is the input
+-- only gets its alpha back. Seen on 8 ticks in a row (about 2 s), outside Edit
+-- Mode and combat, and tried twice at most so a layout that is simply not ready
+-- cannot make it loop.
 qa.menu.bad, qa.menu.rescues = 0, 0
 
 function qa.MenuLost(button)
@@ -1200,10 +1202,14 @@ function qa.MenuLost(button)
   local sh = (tonumber(UIParent:GetTop()) or 0) * Scale(UIParent)
   if sw <= 0 or sh <= 0 then return false end
   local x, y = ScreenCentre(button)
-  if not x or not y then return true end
-  if x < 0 or y < 0 or x > sw or y > sh then return true end
-  if not qa.MenuWidthOk(button, button:GetWidth()) then return true end
-  return (tonumber(button:GetAlpha()) or 1) < 0.5 and not qa.PadHidden()
+  if not x or not y then return "place" end
+  if x < 0 or y < 0 or x > sw or y > sh then return "place" end
+  if not qa.MenuWidthOk(button, button:GetWidth()) then return "place" end
+  -- A faint button may be an opacity the player saved in the client's layout.
+  if (tonumber(button:GetAlpha()) or 1) < 0.05 and not qa.PadHidden() then
+    return "alpha"
+  end
+  return false
 end
 
 function qa.RescueMenu(button)
@@ -1225,12 +1231,22 @@ function qa.RescueMenu(button)
   st.bad = st.bad + 1
   if st.bad < 8 then return end
   st.bad, st.rescues = 0, st.rescues + 1
+  pcall(button.SetAlpha, button, 1)
+  if lost ~= "place" then return end
   if type(U.SetMoverScale) == "function" then pcall(U.SetMoverScale, qa.menuMoverId, 100) end
   if type(U.ResetMoverPosition) == "function" then pcall(U.ResetMoverPosition, qa.menuMoverId) end
   st.factor = 1
-  pcall(button.SetAlpha, button, 1)
   pcall(qa.SizeMenu, button)
   pcall(qa.PlaceMenu, button)
+end
+
+-- The client's buttons sit in HIGH, the addon windows' own strata
+-- (mobile/bags.lua), where a client button takes the tap through the window
+-- drawn over it (user report 2026-12-14: the bags opened the Quick Menu;
+-- reproduced on MuMu). Under the windows, as the other HUD icons.
+function qa.UnderWindows(button)
+  local ok, strata = pcall(button.GetFrameStrata, button)
+  if ok and strata == "HIGH" then pcall(button.SetFrameStrata, button, "MEDIUM") end
 end
 
 function qa.StyleMenu()
@@ -1245,6 +1261,7 @@ function qa.StyleMenu()
   -- Styled first: the bezel is matched at the native place.
   qa.StyleRound(qa.menu, button, "QuickActionsButton", qa.menuPath)
   qa.PlaceMenu(button)
+  qa.UnderWindows(button)
   if M.hudArc then M.hudArc.Lift(button) end
 end
 
@@ -1327,6 +1344,7 @@ function qa.StylePinned()
           return not qa.running and not qa.toggles[SlotKey(n) or ""]
         end)
       end
+      qa.UnderWindows(button)
       if M.hudArc then M.hudArc.Lift(button) end
       if qa.mover then pcall(qa.mover.Attach, i, button) end
     end

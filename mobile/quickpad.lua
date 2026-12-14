@@ -168,8 +168,10 @@ function qp.Layout()
   local k = qa.k
   if qp.laidOut == k then return end
   qp.laidOut = k
-  qp.select:SetWidth(qp.glyph * k)
-  qp.select:SetHeight(qp.glyph * k)
+  local bar = qp.M.gamepadBar
+  local side = math.max(qp.glyph * k, bar.GlyphSide())
+  qp.select:SetWidth(side)
+  qp.select:SetHeight(side)
   qp.select:ClearAllPoints()
   qp.select:SetPoint("CENTER", qp.focus, "TOPRIGHT", -10 * k, -10 * k)
   local n

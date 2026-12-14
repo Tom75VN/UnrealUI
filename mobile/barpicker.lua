@@ -28,6 +28,9 @@
 -- Also used by the Macros window (macro.lua), which closes itself first (it
 -- hides the HUD) and comes back through onStop.
 --
+-- With a controller in use the choosing is padassign.lua's: the player presses
+-- the shortcut itself (user request 2026-12-13).
+--
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
 if not UnrealUIMobile then return end
@@ -246,6 +249,8 @@ end
 -- run once a slot is tapped, onStop() run when it ends either way. False when
 -- the HUD is not up: nothing to pick.
 function BP.Start(spec)
+  local pad = M.padAssign
+  if pad and pad.Wanted() then return pad.Start(spec) end
   local extra = M.hudExtra
   if type(spec) ~= "table" or not M.bags or not M.bags.k or
      not (extra and extra.HudVisible()) then

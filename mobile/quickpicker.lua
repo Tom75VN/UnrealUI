@@ -45,12 +45,10 @@ picker.listTop, picker.listBottom = 262, 1026
 picker.maxPitch, picker.minPitch = 56, 50
 -- Room inside the clip above and below the rows, for the selected row's bed.
 picker.listPad = 6
--- The slider: track, its touch column, rows' width beside it, thumb minimum.
-picker.barX, picker.barWidth = 392, 6
+-- The slider: track, its touch column, rows' width beside it.
+picker.barX, picker.barWidth = 389, 12
 picker.barHitX, picker.barHitWidth = 380, 34
 picker.scrollRowWidth = 350
-picker.thumbMin = 60
-picker.flat = "Interface\\Buttons\\WHITE8X8"
 picker.iconSize = 46
 picker.openTime, picker.closeTime = 0.26, 0.2
 picker.rows = {}
@@ -370,12 +368,9 @@ function picker.PlaceThumb()
     return
   end
   local track = picker.listBottom - picker.listTop
-  local thumb = math.max(picker.thumbMin, track * track / (track + picker.range))
-  picker.thumbHeight = thumb
-  picker.thumbRect.h = thumb
-  picker.thumbRect.y = picker.listPad + (track - thumb) * picker.offset / picker.range
-  qa.ApplyRect(picker.thumbRect)
   bar:Show()
+  picker.modernBar:Draw("TOPLEFT", picker.barX + picker.barWidth / 2 - picker.barHitX,
+    picker.listPad, track, picker.offset, picker.range, track, track + picker.range)
 end
 
 -- Whether a cursor position is over a region.
@@ -394,7 +389,7 @@ function picker.ScrollToCursor(y)
   local bar = picker.bar
   local top, scale = bar:GetTop(), bar:GetEffectiveScale()
   if not top or not scale or scale <= 0 then return end
-  local thumb = picker.thumbHeight or picker.thumbMin
+  local thumb = picker.modernBar.length or 0
   local span = picker.listBottom - picker.listTop - thumb
   if span <= 0 then return end
   local from = (top * scale - y) / scale / qa.k - picker.listPad - thumb / 2
@@ -471,6 +466,7 @@ function picker.Build()
   qa.Texture(close, "BORDER", "close", 6, 10, 57, 57)
   close:EnableMouse(true)
   close:SetScript("OnClick", picker.Close)
+  if UnrealUIMobile.padClose then UnrealUIMobile.padClose.Add(close) end
   -- The action list, clipped between the divider and the panel's rim.
   local pad = picker.listPad
   local view = picker.listBottom - picker.listTop + 2 * pad
@@ -486,16 +482,11 @@ function picker.Build()
   local bar = CreateFrame("Frame", nil, frame)
   bar:SetFrameLevel(frame:GetFrameLevel() + 5)
   qa.Rect(bar, frame, picker.barHitX, picker.listTop - pad, picker.barHitWidth, view)
-  local x = picker.barX - picker.barHitX
-  local track = qa.Texture(bar, "BORDER", nil, x, pad, picker.barWidth,
-    picker.listBottom - picker.listTop)
-  track:SetTexture(picker.flat)
-  track:SetVertexColor(qa.grey[1], qa.grey[2], qa.grey[3], 0.3)
-  local thumb, thumbRect = qa.Texture(bar, "ARTWORK", nil, x, pad, picker.barWidth,
-    picker.thumbMin)
-  thumb:SetTexture(picker.flat)
-  thumb:SetVertexColor(qa.gold[1], qa.gold[2], qa.gold[3], 1)
-  picker.bar, picker.thumbRect = bar, thumbRect
+  -- No arrows: the column is dragged as a whole.
+  picker.modernBar = UnrealUIMobile.scroll.NewBar({
+    owner = bar, width = picker.barWidth, scale = function() return qa.k end,
+  })
+  picker.bar = bar
   bar:Hide()
   frame:SetScript("OnUpdate", picker.Step)
 end

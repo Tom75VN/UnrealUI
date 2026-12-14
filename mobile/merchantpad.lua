@@ -6,15 +6,18 @@
 -- repair button, the item rows and the footer buttons (- / + / Buy / Sell
 -- Junk); A presses the glowing one (an A glyph sits on its corner); LB / RB
 -- switch to the Merchant / Buyback tab (their glyphs sit on the tabs); B
--- closes the filter list, then the item's panel, then the window.
+-- closes the filter list, then the item's panel, then the window. An open item
+-- panel takes the focus (Buy / Buy Back, Link), as the filter list does.
+--
+-- D-pad Right past the window's last button crosses into the docked Inventory:
+-- windowpad.lua then walks it (or its item panel or "..." menu) and A, so an
+-- item can be sold. Left past its first column, or B, comes back. In the
+-- Inventory LB / RB and their glyphs are its own tabs'.
 --
 -- gamepadbar.lua hands every press to MP.Handle while the window is open;
 -- gamepadbinds.lua unbinds the face buttons, the bumper tap and the layers
 -- then (ctx.menu, as with the Quick Menu), so A never jumps and X never
--- interacts. The client's own pad cursor is not used: it would walk the
--- client's MerchantFrame, which is parked off screen. The docked Inventory
--- (its grid, sort, the item panel's buttons) is not reached by the pad; Sell
--- Junk is. Not seen in game yet.
+-- interacts.
 --
 -- Reuses the geometry helpers of dialogpad.lua (loaded before this file).
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
@@ -27,8 +30,9 @@ local MP = {
   DP = UnrealUIMobile.dialogPad,
   period = 0.1, last = 0,
   -- Reference pixels (bw.k).
-  glyph = 40, tabGlyph = 36, tabInset = 24, margin = 8,
+  tabInset = 8, bagInset = 0, margin = 8,
   flashTime = 0.15,
+  popups = { "StaticPopup1", "StaticPopup2", "StaticPopup3", "StaticPopup4" },
 }
 if not MP.mc or not MP.DP or not MP.M.bags or not MP.M.padGlow then return end
 MP.M.merchantPad = MP
@@ -56,20 +60,224 @@ function MP.Shown()
   return bar ~= nil and bar.active and true or false
 end
 
--- The client's pad cursor walks this window's buttons too and presses the one
--- it is on with A (see dialogpad.lua): while it sits on one of our items that
--- item is the focus, its own glow stays off (PG.Claimed), D-pad and A are its.
+-- The client's pad cursor walks this window and the docked Inventory too and
+-- presses the button it is on with A (see dialogpad.lua). Our focus leads and
+-- the cursor follows it (MP.Sync); its own glow stays off (PG.Claimed).
 
 function MP.Owns(node)
   local mc = MP.mc
-  return mc.frame ~= nil and MP.DP.Under(node, mc.frame)
+  if mc.frame == nil then return false end
+  if MP.DP.Under(node, mc.frame) then return true end
+  -- A row's item panel is a child of the Inventory (MP.Panel).
+  local detail = not MP.side and MP.Active() and MP.Panel()
+  return detail and MP.DP.Under(node, detail.panel) or false
 end
 table.insert(MP.M.padGlow.claims, MP.Owns)
 
+-- The client lists its cursor's windows as "Name;Name;"
+-- (GamepadCursor_GetWindows). The concealed MerchantFrame is left out: the
+-- cursor walked it unseen, and Y there raised a client Lua error in
+-- ContainerFrame.lua (MuMu 2026-12-12).
+function MP.StripNative(names, ...)
+  local frame = names and MP.M.G("MerchantFrame")
+  if not frame or not frame.uuiScreenGuardOff then return names, ... end
+  if names ~= MP.namesIn then
+    local list, found = ";" .. names, 1
+    while found > 0 do list, found = string.gsub(list, ";MerchantFrame;", ";") end
+    MP.namesIn, MP.namesOut = names, string.sub(list, 2)
+  end
+  return MP.namesOut, ...
+end
+
+function MP.HookWindows()
+  local original = MP.M.G("GamepadCursor_GetWindows")
+  if MP.windowsHooked or type(original) ~= "function" then return end
+  MP.windowsHooked = true
+  UnrealUI.SetG("GamepadCursor_GetWindows", function(...)
+    return MP.StripNative(original(...))
+  end)
+end
+MP.HookWindows()
+
+-- Docked Inventory -----------------------------------------------------------
+
+-- A client dialog (selling a favorite item) is up: windowpad.lua's.
+function MP.Popup()
+  local n
+  for n = 1, table.getn(MP.popups) do
+    local popup = MP.M.G(MP.popups[n])
+    if popup and MP.DP.Truthy(popup:IsVisible()) then return true end
+  end
+  return false
+end
+
+-- The presses are windowpad.lua's for now, although the merchant is open.
+function MP.Yield()
+  -- The Inventory was closed under the pad: the presses are ours again.
+  if MP.side and not MP.DP.Truthy(MP.M.bags.frame:IsShown()) then MP.LeaveBags() end
+  return MP.side ~= nil or MP.Popup()
+end
+
+-- What windowpad.lua walks while the pad is in the Inventory: the "..." menu,
+-- a bag item's panel, else the whole bag window; nil on the merchant's side.
+-- The slot focused before a panel opened is focused again when it closes.
+function MP.BagRoot()
+  if not MP.side or not MP.Active() then return nil end
+  local bw, wp = MP.M.bags, MP.M.windowPad
+  local detail, menu = bw.detail, bw.menu
+  local root = bw.frame
+  if menu and menu.open then
+    root = menu.open
+  elseif detail.panel and detail.entry and not detail.Vendor(detail.entry)
+      and MP.DP.Truthy(detail.panel:IsShown()) then
+    root = detail.panel
+  end
+  if root ~= MP.root then
+    if MP.root == bw.frame then MP.slot = wp.focus end
+    wp.focus, wp.scanned = nil, 0
+    if root == bw.frame then wp.focus = MP.slot end
+    MP.root = root
+  end
+  return root
+end
+
+-- Right from the merchant: onto the Inventory element on its left edge, level
+-- with the focus. A vendor panel over the Inventory is closed first.
+function MP.EnterBags()
+  local bw, wp = MP.M.bags, MP.M.windowPad
+  if not wp or not bw.docked or not MP.DP.Truthy(bw.frame:IsShown()) then return end
+  local from = MP.frame and MP.DP.Rect(MP.frame)
+  if not from then return end
+  bw.detail.CloseVendor()
+  MP.side, MP.root, MP.slot = "bags", bw.frame, nil
+  -- Already "active": its own first update must not reset the focus set here.
+  wp.was, wp.focus, wp.scanned = true, nil, 0
+  wp.Windows()
+  wp.Scan()
+  local best, bestScore
+  local n
+  for n = 1, table.getn(wp.items) do
+    local item = wp.items[n]
+    if not wp.IsClose(item.frame) then
+      local score = math.abs(item.rect.y - from.y) * 3 + item.rect.x
+      if not bestScore or score < bestScore then best, bestScore = item.frame, score end
+    end
+  end
+  wp.focus = best
+  local ok, why = pcall(wp.Update)
+  if not ok then MP.Debug("merchant pad: " .. tostring(why)) end
+end
+
+function MP.LeaveBags()
+  local bw, wp = MP.M.bags, MP.M.windowPad
+  local detail = bw.detail
+  bw.CloseMenu()
+  if detail.entry and not detail.Vendor(detail.entry) then detail.Close() end
+  MP.side, MP.root, MP.slot, MP.asked = nil, nil, nil, nil
+  wp.was, wp.focus = false, nil
+  wp.Hide()
+end
+
+-- B in the Inventory: the menu or the item's panel closes, else back to the
+-- merchant.
+function MP.BagBack()
+  local bw = MP.M.bags
+  local detail = bw.detail
+  MP.backAt = GetTime()
+  if bw.menu and bw.menu.open then
+    bw.CloseMenu()
+  elseif detail.entry and not detail.Vendor(detail.entry) then
+    detail.Close()
+  else
+    MP.LeaveBags()
+  end
+end
+
+-- One B press reaches both the pad handlers and the client's Escape.
+function MP.JustBacked()
+  return MP.backAt ~= nil and GetTime() - MP.backAt < 2 * MP.period
+end
+
+-- The client's Escape (its B on the cursor), asked by WP.InnerClose.
+function MP.BagEscape()
+  if MP.JustBacked() then return true end
+  if not MP.Active() or not MP.CursorOn() then return false end
+  if MP.side then
+    MP.BagBack()
+  elseif MP.Panel() then
+    MP.Back()
+  else
+    return false
+  end
+  return true
+end
+
+-- Left of the focus there is nothing level with it: the merchant is next.
+function MP.AtLeftEdge()
+  local wp = MP.M.windowPad
+  local focus = wp.Focus(true)
+  local from = wp.IndexOf(focus)
+  if not from or wp.Is(focus, "Slider") then return false end
+  local to = wp.Next(from, "DL")
+  if not to then return true end
+  local a, b = wp.items[from].rect, wp.items[to].rect
+  if wp.Gap(a.y, a.h, b.y, b.h) == 0 then return false end
+  -- A shorter category next door is still in the Inventory.
+  local _, _, box, inside = wp.Section(focus)
+  return not (inside and wp.Next(from, "DL", nil, box))
+end
+
+-- A finger or the pad has the item panel or the filter list open over the screen.
+function MP.Covered()
+  local mc = MP.mc
+  return (MP.Panel() or (mc.filterPanel and MP.DP.Truthy(mc.filterPanel:IsShown()))) and true or false
+end
+
+-- LT / RT (windowpad.lua WP.Switch): the merchant, or the docked Inventory.
+function MP.Switch(right)
+  if not MP.Active() or MP.Popup() then return end
+  if right then
+    if MP.side or MP.Covered() then return end
+    MP.Focus()
+    MP.EnterBags()
+  elseif MP.side and MP.root == MP.M.bags.frame then
+    MP.LeaveBags()
+  end
+end
+
+-- WP.Handle asks first; true when the press is dealt with here.
+function MP.BagHandle(id)
+  if not MP.side then return false end
+  if id == "B" then
+    MP.BagBack()
+    return true
+  end
+  local inner = MP.root ~= MP.M.bags.frame
+  if id == "LB" or id == "RB" then
+    local bw = MP.M.bags
+    if not inner then MP.M.windowPad.TabStep(bw, bw.frame, id == "LB" and -1 or 1) end
+    return true
+  end
+  if id == "DL" and not inner and MP.AtLeftEdge() then
+    MP.LeaveBags()
+    return true
+  end
+  return false
+end
+
 -- Items --------------------------------------------------------------------
 
+-- The item panel of a merchant row while it is open, else nil. The pad is in it
+-- then: Buy / Buy Back there was out of reach (user report 2026-12-13).
+function MP.Panel()
+  local mc, detail = MP.mc, MP.M.bags.detail
+  if not mc.selected or not detail or not detail.panel then return nil end
+  if not detail.ShowsVendor(mc.tab, mc.selected) then return nil end
+  return MP.DP.Truthy(detail.panel:IsVisible()) and detail or nil
+end
+
 -- The frames the D-pad can reach, top to bottom, left to right: the filter
--- list alone while it is open, else the whole window. Buttons that cannot be
+-- list or the item panel alone while one is open, else the whole window. Buttons that cannot be
 -- pressed now (a dimmed Buy) stay in the list so the focus does not jump.
 function MP.Items()
   local mc, DP = MP.mc, MP.DP
@@ -83,6 +291,10 @@ function MP.Items()
   end
   if mc.filterPanel and DP.Truthy(mc.filterPanel:IsShown()) then
     for n = 1, table.getn(mc.filterRows or {}) do Add(mc.filterRows[n]) end
+  elseif MP.Panel() then
+    local detail = MP.Panel()
+    Add(detail.buy)
+    Add(detail.link)
   else
     Add(mc.merchantTab)
     Add(mc.buybackTab)
@@ -103,10 +315,12 @@ function MP.Items()
   return list
 end
 
--- Where the focus starts: the filter in force, else the selected row, else the
--- first row, else the first item.
+-- Where the focus starts: the panel's Buy, else the filter in force, else the
+-- selected row, else the first row, else the first item.
 function MP.Start(items)
   local mc = MP.mc
+  local detail = MP.Panel()
+  if detail and MP.DP.IndexOf(items, detail.buy) then return detail.buy end
   local n
   for n = 1, table.getn(items) do
     if items[n].frame.filter == mc.filter then return items[n].frame end
@@ -136,15 +350,33 @@ function MP.Focus()
   if not MP.frame or not MP.DP.IndexOf(items, MP.frame) then
     MP.frame = MP.Start(items)
   end
-  -- The client's cursor leads while it is on one of the items.
-  local node = MP.DP.Node(items)
-  if node then
-    MP.frame = node
-    -- Kept until the window closes (see dialogpad.lua): the client's A may
-    -- change the page before our press event arrives.
-    MP.led = true
-  end
   return MP.frame
+end
+
+-- The client's pad cursor is up (it presses its own button with A).
+function MP.CursorOn()
+  local fn = MP.M.G("IsGamepadCursorActive")
+  if type(fn) ~= "function" then return false end
+  local ok, on = pcall(fn)
+  return ok and MP.DP.Truthy(on)
+end
+
+-- The client's cursor onto `frame`, so its A presses what the glow shows and
+-- never a bag slot beside it. Unnamed frames go by the client's generated name.
+function MP.Sync(frame)
+  if MP.M.padGlow.node == frame or not MP.CursorOn() then return end
+  local set = MP.M.G("SetGamepadCursorFrame")
+  local ok, name = pcall(frame.GetName, frame)
+  if type(set) ~= "function" or not ok or type(name) ~= "string" then return end
+  if MP.asked ~= frame then MP.asked, MP.askedAt = frame, GetTime() end
+  pcall(set, name)
+end
+
+-- The cursor is on the focus, or on its way there.
+function MP.Following()
+  if not MP.frame or not MP.CursorOn() then return false end
+  if MP.M.padGlow.node == MP.frame then return true end
+  return MP.asked == MP.frame and GetTime() - MP.askedAt < 2 * MP.period
 end
 
 -- The list scrolls so the focused row is whole in its view.
@@ -203,18 +435,15 @@ function MP.Layout(pad)
   local mc, bar, k = MP.mc, MP.M.gamepadBar, MP.M.bags.k
   if pad.laidOut ~= k then
     pad.laidOut = k
-    pad.glyph:SetWidth(MP.glyph * k)
-    pad.glyph:SetHeight(MP.glyph * k)
+    pad.glyph:SetWidth(bar.GlyphSide())
+    pad.glyph:SetHeight(bar.GlyphSide())
     pad.glyph:ClearAllPoints()
     pad.glyph:SetPoint("CENTER", pad.focus, "TOPRIGHT", -2 * k, 0)
-    pad.lb:SetWidth(MP.tabGlyph * k)
-    pad.lb:SetHeight(MP.tabGlyph * k)
-    pad.lb:ClearAllPoints()
-    pad.lb:SetPoint("CENTER", mc.merchantTab, "LEFT", MP.tabInset * k, 0)
-    pad.rb:SetWidth(MP.tabGlyph * k)
-    pad.rb:SetHeight(MP.tabGlyph * k)
-    pad.rb:ClearAllPoints()
-    pad.rb:SetPoint("CENTER", mc.buybackTab, "RIGHT", -MP.tabInset * k, 0)
+    pad.lb:SetWidth(bar.GlyphSide())
+    pad.lb:SetHeight(bar.GlyphSide())
+    pad.rb:SetWidth(bar.GlyphSide())
+    pad.rb:SetHeight(bar.GlyphSide())
+    pad.left, pad.right = nil, nil
     pad.frame = nil
   end
   if pad.family ~= bar.family then
@@ -225,10 +454,51 @@ function MP.Layout(pad)
   end
 end
 
+-- LB / RB on the end tabs of the panel the pad is in: the merchant's, else the
+-- Inventory's; none while its item panel or menu takes the presses.
+function MP.TabGlyphs(pad)
+  local mc, bw = MP.mc, MP.M.bags
+  local left, right = mc.merchantTab, mc.buybackTab
+  if MP.side then
+    left, right = nil, nil
+    if MP.root == bw.frame then
+      local n
+      for n = 1, table.getn(bw.tabs) do
+        if MP.DP.Truthy(bw.tabs[n]:IsShown()) then
+          left, right = left or bw.tabs[n], bw.tabs[n]
+        end
+      end
+    end
+  end
+  if not left then
+    pad.tabs:Hide()
+    return
+  end
+  if pad.left ~= left or pad.right ~= right then
+    pad.left, pad.right = left, right
+    local k = bw.k
+    local inset = MP.side and MP.bagInset or MP.tabInset
+    pad.lb:ClearAllPoints()
+    pad.lb:SetPoint("CENTER", left, "LEFT", inset * k, 0)
+    pad.rb:ClearAllPoints()
+    pad.rb:SetPoint("CENTER", right, "RIGHT", -inset * k, 0)
+  end
+  -- Over the tab itself, read each time: the docked Inventory's layers rise at
+  -- every reopen (tab 40, then 78, MuMu 2026-12-13) and covered the glyphs.
+  local level = left:GetFrameLevel() + 5
+  if pad.tabs:GetFrameLevel() ~= level then pad.tabs:SetFrameLevel(level) end
+  pad.tabs:Show()
+end
+
 -- The glow and the glyph over `frame`.
 function MP.Show(pad, frame)
   if pad.frame ~= frame then
     pad.frame = frame
+    -- The item panel is a strata above the window the glow belongs to.
+    local detail = MP.Panel()
+    local strata = detail and detail.strata or MP.mc.frame:GetFrameStrata()
+    pad.glow.holder:SetFrameStrata(strata)
+    pad.focus:SetFrameStrata(strata)
     pad.focus:ClearAllPoints()
     pad.focus:SetAllPoints(frame)
   end
@@ -244,7 +514,8 @@ function MP.Update()
   if active ~= (MP.was or false) then
     MP.was = active
     MP.frame = nil
-    MP.led = nil
+    MP.asked = nil
+    MP.side, MP.root, MP.slot = nil, nil, nil
     MP.Unflash(true)
     local bar = MP.Bar()
     if bar then bar.Turn(true) end
@@ -257,14 +528,29 @@ function MP.Update()
   local pad = MP.Build()
   if not pad then return end
   MP.Layout(pad)
+  MP.TabGlyphs(pad)
+  -- In the Inventory or a dialog the glow is windowpad.lua's.
+  if MP.Yield() then
+    pad.focus:Hide()
+    pad.glow:Hide()
+    pad.frame = nil
+    return
+  end
   local frame = MP.Focus()
   if not frame then
     MP.Hide()
     return
   end
-  pad.tabs:Show()
-  MP.Reveal(frame)
+  -- A push of the right stick scrolls freely; the focus stays in view.
+  local wp = MP.M.windowPad
+  if wp and wp.hold then
+    frame = wp.Settle(MP.Items(), frame)
+    MP.frame = frame
+  else
+    MP.Reveal(frame)
+  end
   MP.Show(pad, frame)
+  MP.Sync(frame)
 end
 
 -- Input --------------------------------------------------------------------
@@ -313,7 +599,12 @@ function MP.Move(id)
   elseif not to and id == "DD" then
     to = 1
   end
-  if to then MP.frame = items[to].frame end
+  if to then
+    MP.frame = items[to].frame
+  elseif id == "DR" and not MP.Panel() and not (MP.mc.filterPanel
+      and MP.DP.Truthy(MP.mc.filterPanel:IsShown())) then
+    MP.EnterBags()
+  end
 end
 
 -- B: the filter list first, then the item's panel, then the window.
@@ -323,6 +614,8 @@ function MP.Back()
     mc.CloseFilter()
     MP.frame = nil
   elseif mc.selected and MP.M.bags.detail.ShowsVendor(mc.tab, mc.selected) then
+    -- The same B reaches the client's Escape, which would close the window too.
+    MP.backAt = GetTime()
     MP.M.bags.detail.CloseVendor()
   else
     mc.Close()
@@ -339,13 +632,11 @@ end
 -- Called by gamepadbar.lua for each button while the window is open; true when
 -- the press is the window's (all but Start, which toggles the Quick Menu).
 function MP.Handle(id, down)
-  if id == "START" or not MP.Active() then return false end
+  if id == "START" or not MP.Active() or MP.Yield() then return false end
   if not down then return true end
-  if (id == "A" or id == "DU" or id == "DD" or id == "DL" or id == "DR")
-      and (MP.led or MP.DP.Node(MP.Items())) then
-    -- The client's cursor is on one of our items: it moves and presses.
-    return false
-  end
+  if id == "B" and MP.JustBacked() then return true end
+  -- The client's cursor is on the focus: its A presses it.
+  if id == "A" and MP.Following() then return false end
   if id == "B" then
     MP.Back()
   elseif id == "A" then
@@ -354,9 +645,14 @@ function MP.Handle(id, down)
     MP.Tab("merchant")
   elseif id == "RB" then
     MP.Tab("buyback")
+  elseif id == "LT" or id == "RT" then
+    MP.Switch(id == "RT")
   elseif id == "DU" or id == "DD" or id == "DL" or id == "DR" then
     MP.Move(id)
   end
+  -- An A that opened a panel leaves the client's cursor where it is until the
+  -- next tick, so the same press cannot reach Buy.
+  if id == "A" and MP.Panel() then return true end
   local ok, why = pcall(MP.Update)
   if not ok then MP.Debug("merchant pad: " .. tostring(why)) end
   return true

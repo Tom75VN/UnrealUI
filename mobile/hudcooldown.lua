@@ -1,8 +1,8 @@
 -- unrealUI :: mobile/hudcooldown.lua
 --
 -- Mobile client: radial cooldown wipe on the round HUD spell buttons (user
--- request 2026-12-07: Stealth's cooldown was not seen after leaving it) and
--- on the stance menu.
+-- request 2026-12-07: Stealth's cooldown was not seen after leaving it), the
+-- stance menu and the pet buttons.
 --
 -- The native cooldown Model draws nothing an addon can rely on
 -- (cooldown.model_swipe_not_rendered), and core/style.lua's square wipe would
@@ -54,6 +54,13 @@ cd.stance = {}
 local i
 for i = 1, cd.stanceCount do cd.stance[cd.stancePrefix .. i] = i end
 
+-- Pet buttons (petbar.lua rounds them too); the client's square wipe showed
+-- over them (user screenshot 2026-12-12). Cooldown from the pet's own slot.
+cd.petPrefix = "PetActionButton"
+cd.petCount = 10
+cd.pet = {}
+for i = 1, cd.petCount do cd.pet[cd.petPrefix .. i] = i end
+
 -- The stance menu button (petbar.lua's round toggle, user screenshot
 -- 2026-12-09: Stealth's cooldown missing on it): the form it shows, its round
 -- state (pet.stanceToggleState) and the art frame its icon is drawn on.
@@ -79,13 +86,17 @@ end
 function cd.Read(button, name)
   local ok, start, duration, enable
   local form = cd.stance[name]
+  local petSlot = cd.pet[name]
   if name == cd.ToggleName() then
     local pet = M.petBar
     local _, _, index = pet.StanceToggleIcon()
     form = index
     if not form then return nil end
   end
-  if form then
+  if petSlot then
+    if type(GetPetActionCooldown) ~= "function" then return nil end
+    ok, start, duration, enable = pcall(GetPetActionCooldown, petSlot)
+  elseif form then
     if type(GetShapeshiftFormCooldown) ~= "function" then return nil end
     ok, start, duration, enable = pcall(GetShapeshiftFormCooldown, form)
   else
@@ -206,12 +217,13 @@ function cd.ScanOne(round, name)
 end
 
 -- Every rounded HUD button: ActionButton / BonusActionButton 1-10, the
--- addon's slot 9-10 buttons (hudextra.lua adds them to round.index) and
--- the stance menu.
+-- addon's slot 9-10 buttons (hudextra.lua adds them to round.index), the
+-- stance menu and the pet buttons.
 function cd.Scan(round)
   local name
   for name in pairs(round.index) do cd.ScanOne(round, name) end
   for name in pairs(cd.stance) do cd.ScanOne(round, name) end
+  for name in pairs(cd.pet) do cd.ScanOne(round, name) end
   name = cd.ToggleName()
   if name and Global(name) then cd.ScanOne(round, name) end
 end
@@ -239,7 +251,7 @@ local dirty = true
 
 local events = { "ACTIONBAR_UPDATE_COOLDOWN", "ACTIONBAR_SLOT_CHANGED",
   "ACTIONBAR_PAGE_CHANGED", "UPDATE_BONUS_ACTIONBAR", "PLAYER_ENTERING_WORLD",
-  "UPDATE_SHAPESHIFT_FORMS" }
+  "UPDATE_SHAPESHIFT_FORMS", "PET_BAR_UPDATE", "PET_BAR_UPDATE_COOLDOWN" }
 local _, ev
 for _, ev in ipairs(events) do
   pcall(driver.RegisterEvent, driver, ev)

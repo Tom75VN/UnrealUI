@@ -783,6 +783,9 @@ function SB:BuildScrollbar(owner)
   }
   bar.up = self:IconButton("ScrollUp", owner, "Scroll_Up", "prev")
   bar.down = self:IconButton("ScrollDown", owner, "Scroll_Down", "next")
+  -- The controller never focuses a scrollbar (windowpad.lua).
+  if bar.up then bar.up.uuiPadSkip = true end
+  if bar.down then bar.down.uuiPadSkip = true end
   return bar
 end
 
@@ -1924,6 +1927,14 @@ function SB:DrawAutocast(spell)
 end
 
 function SB:DrawAssign(spell)
+  -- A controller has a section of its own (spellbookpad.lua).
+  if self.PadMode then
+    if self:PadMode() then
+      self:DrawPad(spell)
+      return
+    end
+    self:HidePad()
+  end
   if self.tab == "pet" then
     self:DrawAutocast(spell)
     return
@@ -2091,11 +2102,13 @@ function SB:OnTap(button)
   local action = button and button.uuiAction
   if not action or not self.shown then return end
   local subject = button.uuiSubject
+  if self.PadTap and self:PadTap(action, subject) then return end
   if action == "close" then
     self:Close()
     return
   elseif action == "tab" then
     self.tab = subject
+    self.padPicked = nil
     self.list:Reset()
     if self.searchText ~= "" and self.searchBox then
       Client.ResetMobileJournalSearch(self.searchBox)
@@ -2114,6 +2127,8 @@ function SB:OnTap(button)
   elseif action == "spell" then
     if self.list:TapBlocked() then return end
     self.selected = subject
+    -- With the pad, LB / RB now step this spell's pages (spellbookpad.lua).
+    self.padPicked = self.padShown and subject.index or nil
   elseif action == "page" then
     self.actionPage = subject
   elseif action == "slot" then
@@ -2169,6 +2184,7 @@ end
 function SB:Close()
   if not self.shown then return end
   self.shown = false
+  self.padPicked = nil
   if self.searchBox then Client.ResetMobileJournalSearch(self.searchBox) end
   self.searchText = ""
   Client.HideObject(self.root)
@@ -2234,6 +2250,7 @@ function SB:Tick()
       self.dirty = true
     end
   end
+  if self.PadMode and self:PadMode() ~= (self.padShown or false) then self.dirty = true end
   local now = Client.Now() or 0
   if self.dirty or now - (self.refreshedAt or 0) >= 1 then
     self:Refresh()

@@ -32,7 +32,7 @@ local GM = {
   right = 340,       -- from the screen's right edge
   low = 1075,        -- the panel's bottom stays above the face buttons
   margin = 40,
-  iconSize = 68, glyphSize = 62,
+  iconSize = 68, glyphSize = 101,   -- 101 of 1440: the minimum glyph
   gold = { 1, 0.82, 0.29 },
   white = { 0.94, 0.94, 0.94 },
   grey = { 0.63, 0.63, 0.63 },
@@ -468,8 +468,8 @@ function GM.Fill(actions)
     GM.Write(row.label, row.entry.text .. (row.entry.arrow and "  >" or ""),
       48 * scale, row.entry.enabled and GM.white or GM.grey, W - 286)
     GM.PlaceText(row.label, "LEFT", 134, pitch / 2)
-    GM.Place(row.glyph, W - 138, (pitch - GM.glyphSize * scale) / 2,
-      GM.glyphSize * scale, GM.glyphSize * scale)
+    GM.Place(row.glyph, W - 138, (pitch - GM.glyphSize) / 2,
+      GM.glyphSize, GM.glyphSize)
     row.selected = nil
     GM.ShowSlices(row.bed, false)
     row.glyph:Hide()
@@ -515,8 +515,8 @@ function GM.FillSub(actions, parentRow)
     GM.Write(row.label, row.entry.text, 46 * scale,
       row.entry.enabled and GM.white or GM.grey, W - 250)
     GM.PlaceText(row.label, "LEFT", 112, pitch / 2)
-    GM.Place(row.glyph, W - 126, (pitch - GM.glyphSize * scale) / 2,
-      GM.glyphSize * scale, GM.glyphSize * scale)
+    GM.Place(row.glyph, W - 126, (pitch - GM.glyphSize) / 2,
+      GM.glyphSize, GM.glyphSize)
     row.selected = nil
     GM.ShowSlices(row.bed, false)
     row.glyph:Hide()

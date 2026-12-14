@@ -147,12 +147,12 @@ end
 -- ---------------------------------------------------------------------------
 -- Pages: one scrolled area each, with dialog.lua's page pieces
 -- ---------------------------------------------------------------------------
--- Over `frame`, from its top left corner; `thumbTop` the scroll thumb's track.
-function ml.NewPage(frame, x, top, inner, height, thumbTop)
+-- Over `frame`, from its top left corner; `barTop` where its scrollbar starts.
+function ml.NewPage(frame, x, top, inner, height, barTop)
   local k = bw.k
   local page = dlg.New({})
   page.inner, page.frame = inner, frame
-  page.gridTop, page.viewHeight = thumbTop, height
+  page.gridTop, page.viewHeight = barTop, height
   local scroll = CreateFrame("ScrollFrame", nil, frame)
   page.scroll = scroll
   scroll:SetWidth(inner * k)
@@ -166,11 +166,7 @@ function ml.NewPage(frame, x, top, inner, height, thumbTop)
   page.list = CreateFrame("Frame", nil, child)
   page.list:SetWidth(inner * k)
   page.list:SetHeight(height * k)
-  page.thumb = frame:CreateTexture(nil, "OVERLAY")
-  page.thumb:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-  page.thumb:SetVertexColor(0.75, 0.6, 0.3, 0.7)
-  page.thumb:SetWidth(5 * k)
-  page.thumb:Hide()
+  page.scrollBar = bw.NewScrollBar(frame, page, 80)
   scroll:Hide()
   return page
 end
@@ -189,7 +185,7 @@ function ml.ShowPage(page)
   if ml.page then
     bw.StopScroll(ml.page)
     ml.page.scroll:Hide()
-    ml.page.thumb:Hide()
+    ml.page.scrollBar:Hide()
   end
   ml.page = page
   if page then page.scroll:Show() end
@@ -700,6 +696,7 @@ function ml.NewEdit(key, box, width, height, letters, pad)
   pcall(edit.SetAutoFocus, edit, false)
   pcall(edit.SetMaxLetters, edit, letters)
   pcall(edit.ClearFocus, edit)
+  edit.uuiPadArt = box
   ml.edits[key] = edit
   return edit
 end
@@ -749,11 +746,7 @@ function ml.BuildBody()
   page.list = CreateFrame("Frame", nil, child)
   page.list:SetWidth(page.width * k)
   page.list:SetHeight(page.viewHeight * k)
-  page.thumb = box:CreateTexture(nil, "OVERLAY")
-  page.thumb:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-  page.thumb:SetVertexColor(0.75, 0.6, 0.3, 0.7)
-  page.thumb:SetWidth(8 * k)
-  page.thumb:Hide()
+  page.scrollBar = bw.NewScrollBar(box, page, 60)
   local ok, edit = pcall(CreateFrame, "EditBox", ml.name .. "body", page.list)
   if not ok or not edit then return end
   edit:SetPoint("TOPLEFT", page.list, "TOPLEFT", 0, 0)
@@ -764,6 +757,7 @@ function ml.BuildBody()
   pcall(edit.SetAutoFocus, edit, false)
   pcall(edit.SetMaxLetters, edit, ml.bodyMax)
   pcall(edit.ClearFocus, edit)
+  edit.uuiPadArt = box
   ml.edits.body = edit
 end
 

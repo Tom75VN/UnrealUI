@@ -449,6 +449,8 @@ function MobileJournal:BuildScrollbar(owner, area)
         local step = steps[index]
         local button = Button(area .. "Scroll" .. step, owner)
         if button then
+            -- The controller never focuses a scrollbar (windowpad.lua).
+            button.uuiPadSkip = true
             button.uuiAction = "scroll"
             button.uuiSubject = area .. step
             button.art = art(button, "ARTWORK", "Scroll_" .. step)
@@ -508,6 +510,8 @@ function MobileJournal:Build()
     self.title = Label(root, "GameFontNormalLarge")
     self.count = Label(root, "GameFontHighlight")
     self.close = self:IconButton("Close", root, "Close", "close")
+    -- Its B glyph is questlogpad.lua's.
+    if self.close then self.close.uuiPadOwnGlyph = true end
 
     local left = Client.CreateMobileJournalPanel(NAME .. "List", root, 1)
     local right = Client.CreateMobileJournalPanel(NAME .. "Quest", root, 1)
@@ -606,6 +610,8 @@ function MobileJournal:Build()
     self.tipCatcher = Client.CreateMapDrawerButton(NAME .. "TipCatcher", root, nil, OnTap)
     if self.tipCatcher then
         self.tipCatcher.uuiAction = "tipdismiss"
+        -- The pad has nothing to focus under a reward tooltip; B closes it.
+        self.tipCatcher.uuiPadModal = self.tipCatcher
         Client.RaiseMobileJournalObject(self.tipCatcher, root, 50)
         Cover(self.tipCatcher, root)
         Client.HideObject(self.tipCatcher)
@@ -620,6 +626,7 @@ function MobileJournal:Build()
     if self.menu then
         self.menuFrame = Client.BuildMobileJournalFrame(self.menu, "BORDER", "Content_Tile")
         self.menuPointer = art(self.menu, "ARTWORK", "Menu_Pointer")
+        self.menu.uuiPadModal = self.catcher
         Client.HideObject(self.menu)
     end
     self.menuItems = {}

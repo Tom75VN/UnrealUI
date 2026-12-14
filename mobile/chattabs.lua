@@ -457,8 +457,9 @@ function TB.NewTab(index)
   tab.label = TB.Text(tab, 18, TB.dim, "CENTER")
   tab.label:SetPoint("CENTER", tab, "CENTER", 0, 0)
   tab.dot = tab:CreateTexture(nil, "OVERLAY")
-  tab.dot:SetTexture("Interface\\Buttons\\WHITE8X8")
-  tab.dot:SetVertexColor(TB.gold[1], TB.gold[2], TB.gold[3])
+  -- An amber copy of the active cell of the combo-point atlas, centred on a
+  -- 64x64 canvas (gem 56 wide) in the addon's gold.
+  tab.dot:SetTexture(M.bags.mobileArt .. "chat-unread-gem")
   tab.dot:Hide()
   tab.index = index
   tab:SetScript("OnClick", function()
@@ -485,7 +486,7 @@ function TB.Strip()
 end
 
 -- Tab states: the open one on the selected art with a gold label, the others
--- dim, with a gold dot while they hold unseen messages.
+-- dim, with a gold gem while they hold unseen messages.
 function TB.Paint()
   TB.dirty = nil
   local active, saved = TB.Active()
@@ -500,6 +501,15 @@ function TB.Paint()
       if TB.unread[n] and not open then tab.dot:Show() else tab.dot:Hide() end
     end
   end
+end
+
+-- Keeps a tab over the strip's dark bar: "+" is made before the strip gets its
+-- strata and level, and stayed under the bar, all but invisible.
+function TB.Raise(button)
+  local _, strata = Call(TB.strip, "GetFrameStrata")
+  local _, level = Call(TB.strip, "GetFrameLevel")
+  if strata then button:SetFrameStrata(strata) end
+  button:SetFrameLevel((tonumber(level) or 1) + 1)
 end
 
 -- Places the tabs from (x, y) in the strip, in `room` UIParent units, `r` the
@@ -526,10 +536,11 @@ function TB.LayTabs(saved, k, room, r, x, y)
     TB.SizeSlices(tab.face, tab, height / r)
     tab:ClearAllPoints()
     tab:SetPoint("BOTTOMLEFT", TB.strip, "BOTTOMLEFT", x / r, y / r)
-    tab.dot:SetWidth(8 * k / r)
-    tab.dot:SetHeight(8 * k / r)
+    tab.dot:SetWidth(23 * k / r)
+    tab.dot:SetHeight(23 * k / r)
     tab.dot:ClearAllPoints()
-    tab.dot:SetPoint("TOPRIGHT", tab, "TOPRIGHT", -10 * k / r, -9 * k / r)
+    tab.dot:SetPoint("CENTER", tab, "TOPRIGHT", -6 * k / r, -6 * k / r)
+    TB.Raise(tab)
     tab:Show()
     x = x + width + gap
   end
@@ -540,6 +551,8 @@ function TB.LayTabs(saved, k, room, r, x, y)
     p:SetHeight(height / r)
     TB.SizeSlices(p.face, p, height / r)
     TB.Fit(p.label, "+", math.floor(size * 1.3), plusWidth / r)
+    TB.Color(p.label, TB.gold)
+    TB.Raise(p)
     p:ClearAllPoints()
     p:SetPoint("BOTTOMLEFT", TB.strip, "BOTTOMLEFT", x / r, y / r)
     p:Show()
@@ -685,6 +698,7 @@ function TB.Panel()
   if M.uiArt then M.uiArt.SetClose(face) end
   face:SetAllPoints(close)
   close:SetScript("OnClick", function() TB.CloseFilter() end)
+  if M.padClose then M.padClose.Add(close) end
 
   panel.rows = {}
   local n

@@ -53,6 +53,13 @@ function SC.Over(region, x, y)
     and y >= bottom * scale and y <= top * scale
 end
 
+-- The controller is in use: its cursor warps the pointer from button to button,
+-- which is no finger (it scrolled the settings menu back, MuMu 2026-12-13).
+function SC.PadDriven()
+  local bar = M.gamepadBar
+  return bar and bar.bound and bar.active and true or false
+end
+
 -- Scroller -------------------------------------------------------------------
 --
 -- spec.over(x, y): a touch landing here scrolls. spec.pixels(): screen pixels
@@ -149,7 +156,11 @@ function SC.Scroller:Step()
     return
   end
   if math.abs(x - self.x) > 1 or math.abs(y - self.y) > 1 then
-    self:Follow(x, y, now)
+    if SC.PadDriven() then
+      self.x, self.y, self.movedAt, self.touch = x, y, now, nil
+    else
+      self:Follow(x, y, now)
+    end
   elseif self.touch and now - (self.movedAt or 0) > SC.RELEASE_GAP then
     self:Release(now)
   end
@@ -163,6 +174,166 @@ function SC.Scroller:Step()
   local moved = self:Move(self.spec.get() + self.velocity * dt)
   self.velocity = self.velocity * math.exp(-SC.FRICTION * dt)
   if not moved or math.abs(self.velocity) < SC.GLIDE_STOP then self.velocity = 0 end
+end
+
+-- Scrollbar ------------------------------------------------------------------
+--
+-- The Modern WoW MinimalScrollBar (the quest journal's Scroll_* art and
+-- proportions, mobile/questjournalclient.lua) for the areas that have no bar
+-- of their own. Every list draws it through here. spec:
+--   owner            the parent frame
+--   scale()          UIParent units per unit
+--   width            track width; the rest scales with it (journal: 16)
+--   glide(distance)  an arrow tap; nil: no arrows
+--   step             one arrow tap's distance
+
+SC.Bar = {}
+
+function SC.NewBar(spec)
+  local Client = M.questJournal.Client
+  local art = Client.AddMobileJournalArt
+  local frame = CreateFrame("Frame", nil, spec.owner)
+  frame:SetFrameLevel(spec.owner:GetFrameLevel() + 5)
+  local bar = { spec = spec, frame = frame,
+    trackTop = art(frame, "BORDER", "Scroll_TrackTop"),
+    track = art(frame, "BORDER", "Scroll_TrackMiddle"),
+    trackBottom = art(frame, "BORDER", "Scroll_TrackBottom"),
+    thumbTop = art(frame, "ARTWORK", "Scroll_ThumbTop"),
+    thumb = art(frame, "ARTWORK", "Scroll_ThumbMiddle"),
+    thumbBottom = art(frame, "OVERLAY", "Scroll_ThumbBottom") }
+  local name, fn
+  for name, fn in pairs(SC.Bar) do bar[name] = fn end
+  if spec.glide then
+    bar.up = bar:Arrow("Scroll_Up", -1)
+    bar.down = bar:Arrow("Scroll_Down", 1)
+  end
+  frame:Hide()
+  return bar
+end
+
+function SC.Bar:Arrow(piece, step)
+  local button = CreateFrame("Button", nil, self.frame)
+  button:SetFrameLevel(self.frame:GetFrameLevel() + 1)
+  button:EnableMouse(true)
+  -- The controller never focuses a scrollbar (windowpad.lua).
+  button.uuiPadSkip = true
+  button.art = M.questJournal.Client.AddMobileJournalArt(button, "ARTWORK", piece)
+  button.art:SetPoint("CENTER", button, "CENTER", 0, 0)
+  local spec = self.spec
+  button:SetScript("OnClick", function() spec.glide(step * spec.step) end)
+  return button
+end
+
+-- A piece `top` units down the bar, on its centre line.
+function SC.Bar:Put(object, top, width, height)
+  local k = self.k
+  object:ClearAllPoints()
+  object:SetPoint("TOP", self.frame, "TOP", 0, -top * k)
+  object:SetWidth(width * k)
+  object:SetHeight(height * k)
+end
+
+-- Track and arrows, only when the height or the scale changed.
+function SC.Bar:Lay(height)
+  local J = M.questJournal.Client.MOBILE_JOURNAL
+  local u = self.spec.width / J.SCROLL_WIDTH
+  local k = self.k
+  self.u, self.height = u, height
+  self.frame:SetWidth(self.spec.width * k)
+  self.frame:SetHeight(height * k)
+
+  local arrow = J.SCROLL_ARROW_HEIGHT * u
+  local inset = arrow + J.SCROLL_ARROW_GAP * u
+  -- A view too short for both arrows and a thumb keeps the thumb.
+  local arrows = self.up and height - inset * 2 >= J.SCROLL_THUMB_MIN * u
+  if not arrows then inset = 0 end
+  local n
+  for n = 1, 2 do
+    local button = n == 1 and self.up or (n == 2 and self.down)
+    if button then
+      if arrows then
+        local hit = J.SCROLL_ARROW_HIT * u
+        self:Put(button, (n == 1 and 0 or height - arrow) + (arrow - hit) / 2, hit, hit)
+        button.art:SetWidth(J.SCROLL_ARROW_WIDTH * u * k)
+        button.art:SetHeight(arrow * k)
+        button:Show()
+      else
+        button:Hide()
+      end
+    end
+  end
+
+  local length = height - inset * 2
+  local cap = math.min(J.SCROLL_CAP * u, length / 2)
+  self.trackStart, self.trackLength = inset, length
+  self:Put(self.trackTop, inset, self.spec.width, cap)
+  self:Put(self.track, inset + cap, self.spec.width, length - cap * 2)
+  self:Put(self.trackBottom, inset + length - cap, self.spec.width, cap)
+  self.thumbAt = nil
+end
+
+-- A dimmed arrow cannot move the list. Vertex alpha: Texture:SetAlpha darkens.
+function SC.Bar:Dim(button, live)
+  if not button or button.live == live then return end
+  button.live = live
+  local J = M.questJournal.Client.MOBILE_JOURNAL
+  button.art:SetVertexColor(1, 1, 1, live and 1 or J.SCROLL_ARROW_DIM)
+end
+
+-- The bar over `height` units, its top centre `x`, `y` units in from the
+-- owner's `point` (y downwards). `offset` of `range`; `view` of `content`
+-- sizes the thumb. Hidden when nothing scrolls.
+function SC.Bar:Draw(point, x, y, height, offset, range, view, content)
+  if not range or range <= 0.5 or not content or content <= 0 or height <= 0 then
+    self:Hide()
+    return
+  end
+  local k = self.spec.scale()
+  if point ~= self.point or x ~= self.x or y ~= self.y or k ~= self.k then
+    if k ~= self.k then self.height = nil end
+    self.point, self.x, self.y, self.k = point, x, y, k
+    self.frame:ClearAllPoints()
+    self.frame:SetPoint("TOP", self.spec.owner, point, x * k, -y * k)
+  end
+  if height ~= self.height then self:Lay(height) end
+
+  local J = M.questJournal.Client.MOBILE_JOURNAL
+  local u = self.u
+  local least = J.SCROLL_THUMB_MIN * u
+  local length = math.min(math.max(self.trackLength * view / content, least), self.trackLength)
+  local at = self.trackStart + (self.trackLength - length) * math.min(offset, range) / range
+  if at ~= self.thumbAt or length ~= self.length then
+    self.thumbAt, self.length = at, length
+    -- A track shorter than the least thumb shrinks its caps with it.
+    local f = u * math.min(1, length / least)
+    local top, bottom = J.SCROLL_THUMB_TOP * f, J.SCROLL_THUMB_BOTTOM * f
+    self:Put(self.thumbTop, at, self.spec.width, top)
+    -- The body runs under the bottom cap's faded rows.
+    self:Put(self.thumb, at + top, self.spec.width,
+             length - top - bottom + J.SCROLL_THUMB_FADE * f)
+    self:Put(self.thumbBottom, at + length - bottom, self.spec.width, bottom)
+  end
+  self:Dim(self.up, offset > 0.5)
+  self:Dim(self.down, offset < range - 0.5)
+  self.frame:Show()
+end
+
+function SC.Bar:Hide()
+  self.frame:Hide()
+end
+
+-- The owner's strata and level, for a panel raised over another window.
+function SC.Bar:Level(strata, level)
+  pcall(self.frame.SetFrameStrata, self.frame, strata)
+  self.frame:SetFrameLevel(level)
+  local n
+  for n = 1, 2 do
+    local button = n == 1 and self.up or (n == 2 and self.down)
+    if button then
+      pcall(button.SetFrameStrata, button, strata)
+      button:SetFrameLevel(level + 1)
+    end
+  end
 end
 
 -- Clipped rows ---------------------------------------------------------------

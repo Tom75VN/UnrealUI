@@ -165,8 +165,20 @@ function charges.Rect(frame, parent)
   return left * ratio, bottom * ratio, width * ratio, height * ratio
 end
 
-function charges.Place(index, count, parent)
+-- The hand an enchant icon stands for. The client stamps the inventory slot on
+-- the button and the order is not fixed (stock 1.12 puts the off hand first);
+-- a button with no slot is read in that stock order.
+function charges.Slot(index, button, hasOff)
+  local ok, id = pcall(button.GetID, button)
+  id = ok and tonumber(id) or nil
+  if id == 16 or id == 17 then return id end
+  return (index == 1 and hasOff) and 17 or 16
+end
+
+function charges.Place(index, parent, mainCount, offCount, hasOff)
   local button = U.G(charges.BUTTONS[index])
+  local count = mainCount
+  if button and charges.Slot(index, button, hasOff) == 17 then count = offCount end
   local shown = false
   if count and count >= 1 and button then
     local ok, value = pcall(button.IsShown, button)
@@ -230,8 +242,11 @@ function U.UpdatePoisonCharges(parent, shown)
     charges.Hide(2)
     return
   end
-  charges.Place(1, main and tonumber(mainCharges) or nil, parent)
-  charges.Place(2, off and tonumber(offCharges) or nil, parent)
+  local mainCount = main and tonumber(mainCharges) or nil
+  local offCount = off and tonumber(offCharges) or nil
+  local hasOff = off and off ~= 0
+  charges.Place(1, parent, mainCount, offCount, hasOff)
+  charges.Place(2, parent, mainCount, offCount, hasOff)
 end
 
 if not U.mobile then return end

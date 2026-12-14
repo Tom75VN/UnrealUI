@@ -5,6 +5,10 @@ if not UnrealUIMobile then return end
 local M = UnrealUIMobile
 local strings = {
   enUS = {
+    TAXI_TITLE = "Flight to",
+    TAXI_FARE = "Fare",
+    TAXI_FLY = "Fly",
+    TAXI_CANCEL = "Cancel",
     QUICK_MENU = "Quick Menu",
     ACTIONS = "Actions",
     GAME_MENU = "Game",
@@ -104,6 +108,10 @@ local strings = {
     HUD_BAR_CHOOSE = "Choose Spell (%d)",
   },
   frFR = {
+    TAXI_TITLE = "Vol vers",
+    TAXI_FARE = "Prix",
+    TAXI_FLY = "Voler",
+    TAXI_CANCEL = "Annuler",
     QUICK_MENU = "Menu rapide",
     ACTIONS = "Actions",
     GAME_MENU = "Jeu",
@@ -203,6 +211,10 @@ local strings = {
     HUD_BAR_CHOOSE = "Choisir sort (%d)",
   },
   ruRU = {
+    TAXI_TITLE = "Полёт в",
+    TAXI_FARE = "Цена",
+    TAXI_FLY = "Лететь",
+    TAXI_CANCEL = "Отмена",
     QUICK_MENU = "Быстрое меню",
     ACTIONS = "Действия",
     GAME_MENU = "Игра",
@@ -302,6 +314,10 @@ local strings = {
     HUD_BAR_CHOOSE = "Выбрать (%d)",
   },
   zhCN = {
+    TAXI_TITLE = "飞往",
+    TAXI_FARE = "费用",
+    TAXI_FLY = "起飞",
+    TAXI_CANCEL = "取消",
     QUICK_MENU = "快捷菜单",
     ACTIONS = "动作",
     GAME_MENU = "游戏",

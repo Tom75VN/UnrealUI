@@ -4,8 +4,10 @@
 -- controller (user request 2026-12-06). While the pad bar is bound
 -- (gamepadbar.lua) the D-pad moves the pad focus glow (padglow.lua) between
 -- the page's rows, reward tiles and footer buttons, A presses the glowing one
--- (an A glyph sits on it), B closes the window (as Goodbye / the X). The page
--- scrolls to keep the focused row whole.
+-- (an A glyph sits on it), B closes the window (as Goodbye / the X; a B glyph
+-- sits on Goodbye). The page scrolls to keep the focused row whole. A page
+-- holding only its two footer buttons has no glow (user request 2026-12-14):
+-- A presses the first, B the second, each with its glyph.
 --
 -- gamepadbar.lua hands every press to DP.Handle while a dialogue is open;
 -- gamepadbinds.lua unbinds the face buttons, the bumper tap and the layers
@@ -22,7 +24,8 @@ local DP = {
   D = UnrealUIMobile.dialog,
   period = 0.1, last = 0,
   -- Reference pixels (bw.k).
-  glyph = 40, rowInset = 32, margin = 8,
+  rowInset = 32, margin = 8,
+  backInset = 28,
   flashTime = 0.15,
 }
 if not DP.D or not DP.M.bags or not DP.M.padGlow then return end
@@ -279,8 +282,8 @@ function DP.Show(dialog, frame)
     pad.frame, pad.k = frame, k
     pad.focus:ClearAllPoints()
     pad.focus:SetAllPoints(frame)
-    pad.glyph:SetWidth(DP.glyph * k)
-    pad.glyph:SetHeight(DP.glyph * k)
+    pad.glyph:SetWidth(bar.GlyphSide())
+    pad.glyph:SetHeight(bar.GlyphSide())
     pad.glyph:ClearAllPoints()
     -- A row is wide: the glyph sits inside its right end. A tile (it has a
     -- count) and a button take it on the corner.
@@ -299,6 +302,54 @@ function DP.Show(dialog, frame)
   pad.focus:Show()
 end
 
+-- The two footer buttons when they are all the page can press, else nil.
+function DP.Pair(dialog)
+  local yes, no = dialog.buttons and dialog.buttons[1], dialog.buttons and dialog.buttons[2]
+  if not yes or not no then return nil end
+  local items = DP.Items(dialog)
+  if table.getn(items) ~= 2 or not DP.IndexOf(items, yes)
+      or not DP.IndexOf(items, no) then
+    return nil
+  end
+  return yes, no
+end
+
+-- The B glyph inside the left end of the footer button that leaves (spec.back),
+-- or with `yes` and `no` (DP.Pair) the A and B glyphs inside theirs; made on
+-- first use.
+function DP.Hint(dialog, shown, yes, no)
+  local bw, bar = DP.M.bags, DP.M.gamepadBar
+  local n
+  for n = 1, table.getn(dialog.buttons or {}) do
+    local button = dialog.buttons[n]
+    local id = "B"
+    if button == yes then id = "A" end
+    local want = shown and (yes ~= nil or button.back) and bar and bar.Glyph and true or false
+    local glyph = button.padHint
+    if want and not glyph then
+      glyph = button:CreateTexture(nil, "OVERLAY")
+      button.padHint = glyph
+    end
+    if want then
+      if button.padHintK ~= bw.k then
+        button.padHintK = bw.k
+        glyph:SetWidth(bar.GlyphSide())
+        glyph:SetHeight(bar.GlyphSide())
+        glyph:ClearAllPoints()
+        glyph:SetPoint("CENTER", button, "LEFT", DP.backInset * bw.k, 0)
+      end
+      if button.padHintFamily ~= bar.family or button.padHintId ~= id then
+        button.padHintFamily, button.padHintId = bar.family, id
+        bar.Glyph(glyph, id)
+      end
+    end
+    if glyph and button.padHintShown ~= want then
+      button.padHintShown = want
+      if want then glyph:Show() else glyph:Hide() end
+    end
+  end
+end
+
 -- Every 0.1 s: the glow follows the focus while the pad is used.
 function DP.Update()
   local active = DP.Active()
@@ -312,19 +363,39 @@ function DP.Update()
   for n = 1, table.getn(DP.D.all) do
     if DP.D.all[n] ~= active then
       DP.Hide(DP.D.all[n])
+      DP.Hint(DP.D.all[n], false)
       DP.D.all[n].padLed = nil
       DP.Release(DP.D.all[n])
     end
   end
   DP.Unflash()
-  if active then DP.Quiet(active) end
+  DP.pin = nil
+  local yes, no
+  if active then
+    DP.Quiet(active)
+    yes, no = DP.Pair(active)
+    DP.Hint(active, DP.Shown(), yes, no)
+  end
+  if yes then
+    DP.Hide(active)
+    -- The client's cursor stays on the A button: its A presses what it is on.
+    if DP.Shown() then DP.pin = yes end
+    return
+  end
   if not active or not DP.Build(active) then return end
   local frame = DP.Focus(active)
   if not frame or not DP.Shown() then
     DP.Hide(active)
     return
   end
-  DP.Reveal(active, frame)
+  -- A push of the right stick scrolls freely; the focus stays in view.
+  local wp = DP.M.windowPad
+  if wp and wp.hold then
+    frame = wp.Settle(DP.Items(active), frame)
+    active.padFrame = frame
+  else
+    DP.Reveal(active, frame)
+  end
   DP.Show(active, frame)
 end
 
@@ -419,6 +490,11 @@ function DP.Handle(id, down)
     -- The client's cursor is on one of our items: it moves and presses.
     return false
   end
+  local yes, no = DP.Pair(dialog)
+  if yes then
+    if id == "A" then DP.Press(yes) elseif id == "B" then DP.Press(no) end
+    return true
+  end
   if id == "B" then
     dialog:Close()
   elseif id == "A" then
@@ -432,6 +508,9 @@ end
 
 DP.driver = CreateFrame("Frame", nil, UIParent)
 DP.driver:SetScript("OnUpdate", function()
+  -- Every frame while pinned, so a press finds the cursor there.
+  local wp = DP.M.windowPad
+  if DP.pin and wp then pcall(wp.PinTo, DP.pin) end
   local now = GetTime()
   if now - DP.last < DP.period then return end
   DP.last = now

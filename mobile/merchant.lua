@@ -417,17 +417,7 @@ function mc.ScrollTo(offset)
   mc.offset = math.max(0, math.min(range, offset))
   mc.list:ClearAllPoints()
   mc.list:SetPoint("TOPLEFT", mc.child, "TOPLEFT", 0, mc.offset * bw.k)
-  if range > 0 then
-    local track = mc.viewHeight
-    local height = math.max(40, track * track / mc.content)
-    mc.thumb:SetHeight(height * bw.k)
-    mc.thumb:ClearAllPoints()
-    mc.thumb:SetPoint("TOPRIGHT", mc.frame, "TOPRIGHT", -9 * bw.k,
-                      -(mc.listTop + (track - height) * mc.offset / range) * bw.k)
-    mc.thumb:Show()
-  else
-    mc.thumb:Hide()
-  end
+  bw.DrawScrollBar(mc, mc.listTop, range)
 end
 
 -- ---------------------------------------------------------------------------
@@ -667,6 +657,7 @@ function mc.BuildSearch(width)
   bw.EditFont(edit, size)
   pcall(edit.SetAutoFocus, edit, false)
   pcall(edit.ClearFocus, edit)
+  edit.uuiPadArt = bed
   mc.edit = edit
 end
 
@@ -852,10 +843,7 @@ function mc.Build()
   mc.list = CreateFrame("Frame", nil, child)
   mc.list:SetWidth(inner * k)
   mc.list:SetHeight(mc.viewHeight * k)
-  mc.thumb = frame:CreateTexture(nil, "OVERLAY")
-  mc.thumb:SetTexture("Interface\\BUTTONS\\WHITE8X8")
-  mc.thumb:SetVertexColor(0.75, 0.6, 0.3, 0.7)
-  mc.thumb:SetWidth(5 * k)
+  mc.scrollBar = bw.NewScrollBar(frame, mc, mc.rowHeight)
   mc.note = bw.Text(frame, mc.font.tool, bw.dim, "CENTER")
   mc.note:SetPoint("CENTER", scroll, "CENTER", 0, 0)
   mc.note:SetWidth((inner - 40) * k)

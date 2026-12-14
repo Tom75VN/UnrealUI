@@ -338,6 +338,10 @@ function MC.HoldEditor()
   MC.Hold("MacroFrameScrollFrame", MC.editor, "HIGH", level, pad, pad, width, height)
   MC.Hold("MacroFrameText", nil, "HIGH", level + 1, 0, 0, width)
   MC.Hold("MacroFrameTextButton", MC.editor, "HIGH", level, pad, pad, width, height)
+  -- The pad glow wraps the drawn field, not the inset client widgets.
+  local text, button = MC.G("MacroFrameText"), MC.G("MacroFrameTextButton")
+  if text then text.uuiPadArt = MC.editor end
+  if button then button.uuiPadArt = MC.editor end
   -- A focused box takes its own taps; the button over it only gives focus.
   local scroll = MC.G("MacroFrameScrollFrame")
   if scroll then pcall(scroll.UpdateScrollChildRect, scroll) end
@@ -350,6 +354,7 @@ function MC.HoldName()
   local height = MC.S(MC.SPEC.FIELD_HEIGHT - 8)
   MC.Hold("MacroPopupEditBox", MC.field, "FULLSCREEN_DIALOG", MC.field:GetFrameLevel() + 4,
     MC.S(14), MC.S(4), MC.S(MC.SPEC.FIELD_WIDTH - 28), height)
+  box.uuiPadArt = MC.field
   local regions = { box:GetRegions() }
   local n
   for n = 1, table.getn(regions) do
@@ -429,9 +434,27 @@ function MC.TapToBar()
   if not index or not M.barPicker then return end
   MC.Save()
   local name, texture = MC.Info(index)
+  -- The controller's screen lies over this one and needs no HUD.
+  if M.padAssign and M.padAssign.Wanted() then
+    local pick = { index = index, name = name }
+    M.padAssign.Start({ texture = texture, name = name, what = { macro = name },
+      onPick = function(action) MC.Place(pick, action) end })
+    return
+  end
   MC.pick = { index = index, name = name, texture = texture, at = GetTime() }
   MC.Close()
   MC.waiter:Show()
+end
+
+-- The controller's Y (padassign.lua): the macro in focus, else the chosen one.
+function MC.PadSubject(frame)
+  if not MC.page or not M.dialogPad.Under(frame, MC.page.root) then return nil end
+  local picked = frame.uuiSlot and frame.uuiFilled
+  if not picked and not MC.Selected() then return nil end
+  return function()
+    if picked then MC.TapSlot(frame) end
+    MC.TapToBar()
+  end
 end
 
 function MC.Place(pick, action)
@@ -788,6 +811,8 @@ function MC.BuildBar(owner)
       MC.icons:Glide(way * MC.icons.view * 0.9)
     end)
     button.art = art(button, "ARTWORK", piece)
+    -- The controller never focuses a scrollbar (windowpad.lua).
+    button.uuiPadSkip = true
     bar[key] = button
   end
   return bar
@@ -797,6 +822,8 @@ function MC.BuildPicker(popup)
   local page = MC.Page("Picker", popup, "FULLSCREEN_DIALOG", function() MC.TapCancel() end)
   local root = page.root
   MC.pop = page
+  -- On the client's popup: its name box is held over our page, not under it.
+  popup.uuiPadModal = function() MC.TapCancel() end
   MC.nameLabel = Client.AddMobileJournalLabel(root, "GameFontNormal")
   MC.field = Client.CreateMobileJournalPanel(MC.NAME .. "Field", root, 1)
   MC.fieldSlices = Client.BuildMobileJournalSlices(MC.field, "BORDER", "Field")

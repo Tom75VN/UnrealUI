@@ -318,7 +318,7 @@ end
 
 function q.Buttons(dialog)
   local function Leave() dialog:Close() end
-  local bye = { text = M.L("QUESTWIN_GOODBYE"), run = Leave }
+  local bye = { text = M.L("QUESTWIN_GOODBYE"), run = Leave, back = true }
   if q.page == "detail" then
     dialog:Buttons({
       { text = M.L("QUESTWIN_ACCEPT"), off = q.sent,

@@ -437,6 +437,7 @@ function pp.BuildHeader(frame)
   pp.subtitle = pp.Label(frame)
   pp.close = pp.Button(frame, function() pp.Close() end)
   if pp.close then
+    if M.padClose then M.padClose.Add(pp.close) end
     Client.RaiseMobileJournalObject(pp.close, frame, 4)
     pp.close.art = pp.Texture(pp.close, "ARTWORK")
     if pp.close.art then M.uiArt.SetClose(pp.close.art) end -- mobile/uiart.lua

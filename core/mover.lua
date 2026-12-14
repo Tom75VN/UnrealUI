@@ -684,7 +684,9 @@ local scaling = { MIN = 50, MAX = 200, STEP = 5, byFrame = {}, preview = nil,
 
 function scaling.Percent(entry, value)
   value = tonumber(value)
-  if not value then
+  if not value and entry.scaleStore then
+    value = tonumber(entry.scaleStore.get())
+  elseif not value then
     local stored = MoverConfig().scales
     value = type(stored) == "table" and tonumber(stored[entry.id]) or nil
   end
@@ -697,8 +699,9 @@ function scaling.Percent(entry, value)
     return size / base * 100
   end
   value = math.floor(value / scaling.STEP + 0.5) * scaling.STEP
-  if value < scaling.MIN then value = scaling.MIN end
-  if value > scaling.MAX then value = scaling.MAX end
+  local low, high = entry.scaleMin or scaling.MIN, entry.scaleMax or scaling.MAX
+  if value < low then value = low end
+  if value > high then value = high end
   return value
 end
 
@@ -781,8 +784,10 @@ function U.MoverScalable(id)
   return entry and entry.scalable and true or false
 end
 
-function U.MoverScaleRange()
-  return scaling.MIN, scaling.MAX, scaling.STEP
+function U.MoverScaleRange(id)
+  local entry = type(id) == "string" and movers[id] or nil
+  return entry and entry.scaleMin or scaling.MIN,
+    entry and entry.scaleMax or scaling.MAX, scaling.STEP
 end
 
 -- For a mover set by size: its width at 100%, then the size range. nil for one
@@ -820,8 +825,12 @@ function U.SetMoverScale(id, percent)
   scaling.preview = nil
 
   percent = scaling.Percent(entry, percent)
-  local scales = MoverConfig().scales
-  if percent == 100 then scales[id] = nil else scales[id] = percent end
+  if entry.scaleStore then
+    entry.scaleStore.set(percent)
+  else
+    local scales = MoverConfig().scales
+    if percent == 100 then scales[id] = nil else scales[id] = percent end
+  end
   scaling.Apply(entry)
   scaling.Place(entry, ref, true)
   return percent
@@ -2825,6 +2834,9 @@ end
 -- two separate lets the drawer distinguish "the user hid this anchor" from
 -- "this feature/bar currently has no anchor to show".
 IsEntryVisible = function(entry)
+  -- U.UnlockMover: that anchor alone. A soloOnly anchor shows in no other case.
+  if advanced.solo then return entry.id == advanced.solo end
+  if entry.soloOnly then return false end
   if not advanced.UserEnabled(entry) then return false end
   return IsEntryAvailable(entry)
 end
@@ -3596,6 +3608,14 @@ function U.SetMoverGroupEnabled(key, value)
   return advanced.ApplyGroup(group, value and true or false)
 end
 
+-- False while the drawer switch for this mover's element is off. A module
+-- whose timer shows the frame must ask first: timed updaters run after the
+-- per-frame hide above, so a re-show is drawn for a frame and blinks.
+function U.MoverContentEnabled(id)
+  local entry = movers[id]
+  return not entry or advanced.UserEnabled(entry)
+end
+
 -- fn(enabled) whenever that element's switch is written from anywhere.
 function U.OnMoverGroupChanged(key, fn)
   if type(key) ~= "string" or type(fn) ~= "function" then return false end
@@ -4234,6 +4254,8 @@ function U.RegisterMover(id, frame, options)
     -- "BOTTOM" for a window that changes height with its content: it is then
     -- always held by its bottom edge and grows upwards. See NormaliseAnchorEdge.
     anchorEdge = options.anchorEdge,
+    -- Offered by U.UnlockMover only, never in the whole edit mode.
+    soloOnly = options.soloOnly,
     dragging = false,
     -- Measured drag activity; reported by U.MoverReport.
     enters = 0,
@@ -4259,6 +4281,9 @@ function U.RegisterMover(id, frame, options)
     entry.scalable = true
     entry.onScale = options.onScale
     entry.sizeBase = options.sizeBase
+    -- A size the owner keeps itself ({ get, set }, percent) and its range.
+    entry.scaleStore = options.scaleStore
+    entry.scaleMin, entry.scaleMax = options.scaleMin, options.scaleMax
     entry.baseScale = scaling.FrameScale(frame) or 1
     scaling.byFrame[frame] = entry
     -- Also at 100%: a child of a scaled anchor divides that scale out.
@@ -4327,6 +4352,18 @@ function U.UnlockUI()
 
   U.Print(U.L("MOVER_ENTERED"))
 end
+
+-- Edit mode for one anchor: the others stay locked and unmarked. closed() runs
+-- once it is locked again. false when edit mode is already open.
+function U.UnlockMover(id, closed)
+  if unlocked or type(id) ~= "string" or not movers[id] then return false end
+  advanced.solo, advanced.soloClosed = id, closed
+  U.UnlockUI()
+  U.SelectMover(id)
+  return true
+end
+
+function U.SoloMover() return advanced.solo end
 
 -- Diagnostic driver, every frame while the tracer is armed.
 --
@@ -4441,6 +4478,10 @@ function U.LockUI()
   SnapshotMovers("lock", failures)
 
   U.Print(U.L("MOVER_SAVED"))
+
+  local closed = advanced.soloClosed
+  advanced.solo, advanced.soloClosed = nil, nil
+  if type(closed) == "function" then pcall(closed) end
 end
 
 function U.ToggleUI()
@@ -4470,6 +4511,7 @@ function U.ResetPositions()
   local i, restored = nil, 0
   for i = 1, table.getn(moverOrder) do
     local entry = movers[moverOrder[i]]
+    if entry.scaleStore then entry.scaleStore.set(100) end
     if entry.scalable then scaling.Apply(entry) end
     if ApplyStoredPosition(entry) then restored = restored + 1 end
   end

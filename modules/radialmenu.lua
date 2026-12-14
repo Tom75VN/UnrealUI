@@ -164,6 +164,8 @@ function RM.Defs()
     questitems = R.QuestItemsEntry(),
     -- OPie's Hearthstones and Travel ring: travel items and teleport spells.
     travel = R.TravelEntry(),
+    -- A page that zooms the minimap, as Forever's Tracking menu does.
+    minimapzoom = R.MinimapZoomEntry(),
   }
 end
 

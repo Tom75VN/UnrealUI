@@ -523,7 +523,7 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
     local bars = M.hudBar
     if addBar and bars then
       local full = bars.AllAdded()
-      local most = bars.count - bars.firstAdded + 1
+      local most = bars.Most()
       addBar.text = full and string.format(M.L("HUD_ADD_BUTTON_MAX"), most, most)
         or M.L("HUD_ADD_BAR")
       addBar.SetEnabled(not full)
