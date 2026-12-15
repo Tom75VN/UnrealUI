@@ -217,9 +217,17 @@ bar.friendlyRing = { 223, 287, 75, 139 }   -- gamepad-targeting-overlay
 bar.fixed = { A = "hud-jump", X = "gossip-interact",
   B = "gamepad-b", LS = "qa-autorun", RS = "qa-look-back" }
 
+-- The main actions as shown where a page carries them in place of slots (the
+-- shortcut screen draws the taken buttons greyed with these).
+bar.takenIcons = { A = "hud-jump", X = "gossip-interact", Y = "pad-y-inspect",
+  B = "gamepad-b" }
+
 -- Help line: with nothing held, with LB alone, and none on a held page.
 bar.help = {
+  -- `also`: a second button held with the first (two glyphs, as the page
+  -- numbers). With a pet out, nothing else tells that LB + LT is its bar.
   none = { { "LB", key = "GAMEPAD_ALLY_PARTY" },
+    { "LB", also = "LT", key = "GAMEPAD_PET_BAR", pet = true },
     { "BACK", key = "GAMEPAD_BAGS_MAP" }, { "RB", key = "GAMEPAD_ENEMY" },
     { "RS" }, { "START", key = "GAMEPAD_MENU_RADIAL" } },
   page = {},
@@ -452,6 +460,32 @@ function bar.View(key)
   return view
 end
 
+-- The hold that carries the main actions (A jump, X interact, Y target menu, B
+-- cancel): "" or a held page ("Main actions page" setting), and its view.
+function bar.BasicHold()
+  return bar.M.gamepadBinds.Basic()
+end
+
+function bar.BasicView()
+  return bar.holdPage[bar.M.gamepadBinds.Basic()] or 0
+end
+
+-- "Main actions page" setting: nil / "" = nothing held. The bindings follow at
+-- once (a group of their own, gamepadbinds.lua Sync); the icons on the next
+-- refresh.
+function bar.MainPage()
+  local hold = bar.M.gamepadBinds.Basic()
+  return hold ~= "" and hold or nil
+end
+
+function bar.SetMainPage(value)
+  bar.M.gamepadBinds.SetBasic(value)
+  -- The next refresh paints it (the other views follow one button a frame,
+  -- bar.Warm), and the bindings are written once the settings window is shut.
+  bar.dirty = true
+  if bar.M.padAssign and bar.M.padAssign.Forget then bar.M.padAssign.Forget() end
+end
+
 -- The view of what is drawn now.
 function bar.ViewKey()
   if bar.Friendly() then return -1 end
@@ -462,11 +496,15 @@ end
 -- Action slot of button `index` in view `key`, or nil for a basic action.
 -- Page 1 follows the stance bar (hudextra.lua).
 function bar.ViewSlot(key, index)
-  if key == 0 then return bar.M.gamepadBinds.dpad[bar.layout[index].id] end
+  local binds = bar.M.gamepadBinds
+  if key == 0 then return binds.MainSlot(bar.layout[index].id) end
   -- The pet bar has no action slots: the client's BONUSACTIONBUTTON bindings
   -- fire its actions (CastPetAction is protected, modules/petbar.lua).
   if key == bar.petView then return nil end
   if key < 1 then return nil end
+  -- The page that carries the main actions: its A / X / Y / B are those, not
+  -- slots (its old slots keep their spells, hidden and unused).
+  if key == bar.BasicView() and binds.Moved(bar.layout[index].id) then return nil end
   -- Same slots as the HUD page `key` (hudextra.lua PageSlot: 10 per page).
   if bar.M.hudExtra then return bar.M.hudExtra.PageSlot(key, index) end
   if key == 1 then return index end
@@ -543,7 +581,10 @@ function bar.Paint(key, index)
     if type(texture) == "string" then path = texture end
   elseif key == bar.petView then
     path = bar.PetIcon(index)
-  elseif key == 0 then
+  elseif key < bar.petView then
+    -- No slot: a main action (key 0 without a main actions page; else only
+    -- the A / X / Y / B of the page that carries them), or L3 / R3 with
+    -- nothing held.
     local id = bar.layout[index].id
     if id == "X" and bar.ctx.attack then
       path = bar.AttackIcon()
@@ -570,7 +611,9 @@ function bar.Paint(key, index)
     if not bar.PetUsable() or (info and not info.allowed) then r, g, b = 0.4, 0.4, 0.4 end
   end
   if idle then r, g, b = 0.45, 0.45, 0.45 end
-  if key == 0 and index == bar.xIndex and bar.flashOn then r, g, b = 1, 0.35, 0.35 end
+  if not slot and key == bar.BasicView() and index == bar.xIndex and bar.flashOn then
+    r, g, b = 1, 0.35, 0.35
+  end
   -- Greyed (its art or an even dim tint): bar.Off, no press look.
   set.off = (off or (r < 1 and r == g and g == b)) and true or false
   bar.Tint(set, r, g, b)
@@ -623,7 +666,8 @@ function bar.AttackFlash(now)
   end
   if on == (bar.flashOn or false) then return end
   bar.flashOn = on
-  if bar.viewKey == 0 then bar.Paint(0, bar.xIndex) end
+  local key = bar.BasicView()
+  if bar.viewKey == key then bar.Paint(key, bar.xIndex) end
 end
 
 -- One button of one hidden view per frame while the bar is up, so a page is
@@ -859,7 +903,7 @@ function bar.Refresh(index)
   if not friendly then slot, path, outOfRange = bar.Paint(key, index) end
   -- Nothing held, X always has an icon, some see-through: a plain face, or the
   -- empty slot's engraved letter shows through.
-  local plain = key == 0 and index == bar.xIndex or nil
+  local plain = not slot and key == bar.BasicView() and index == bar.xIndex or nil
   if plain ~= button.uuiPlain then
     button.uuiPlain = plain
     bar.Dress(button)
@@ -886,7 +930,9 @@ function bar.Refresh(index)
     end
   end
   -- Forever checks X while the melee auto attack runs.
-  if key == 0 and index == bar.xIndex then current = bar.melee and true or false end
+  if not slot and key == bar.BasicView() and index == bar.xIndex then
+    current = bar.melee and true or false
+  end
   -- Pet bar: the stance in force and the spells on autocast are checked.
   local petCooldown
   if key == bar.petView and path then
@@ -1352,7 +1398,7 @@ function bar.ReadContext()
   local ctx = bar.ctx
   if not bar.bound then
     ctx.esc, ctx.attack, ctx.menu, ctx.pet, ctx.auto = false, false, false, false, false
-    ctx.cancel = false
+    ctx.cancel, ctx.escMain = false, false
     return
   end
   -- The pet bar (LB + LT): its layer and the LB help line follow the pet.
@@ -1363,10 +1409,14 @@ function bar.ReadContext()
   end
   local now = GetTime()
   local _, targeting = Api("SpellIsTargeting")
-  local why = (now < bar.castUntil and "cast") or (now < bar.channelUntil and "channel")
-    or (Truthy(targeting) and "targeting") or (bar.Cursor() and "cursor")
+  -- escMain: the reasons that leave out a cast or channel. A spell on the main
+  -- B (main actions on a page) is never replaced by Escape then.
+  local other = (Truthy(targeting) and "targeting") or (bar.Cursor() and "cursor")
     or bar.WindowOpen()
+  local why = (now < bar.castUntil and "cast") or (now < bar.channelUntil and "channel")
+    or other
   ctx.esc = why and true or false
+  ctx.escMain = other and true or false
   bar.escWhy = why
   -- The Quick Menu is open: its buttons are the pad's (quickpad.lua).
   -- An NPC dialogue is the same (dialogpad.lua), and the unit menu
@@ -1388,8 +1438,9 @@ function bar.ReadContext()
   local attack = bar.CanAttack()
   if attack ~= ctx.attack then
     ctx.attack = attack
-    -- X's icon: repainted in every view-0 container.
-    if bar.views[0] then bar.Paint(0, bar.xIndex) end
+    -- X's icon: repainted in the container that carries it.
+    local key = bar.BasicView()
+    if bar.views[key] then bar.Paint(key, bar.xIndex) end
   end
 end
 
@@ -1422,7 +1473,10 @@ function bar.DiagB(stage)
 end
 
 function bar.Basic(id)
-  local _, command = bar.M.gamepadBinds.Read(nil, id)
+  -- LT and LT + RT carry their main actions on the client's LT layer.
+  local apply = bar.applied
+  local layer = (apply == "LT" or apply == "LT+RT") and "LT" or nil
+  local _, command = bar.M.gamepadBinds.Read(layer, id)
   if command then return end
   if id == "B" then
     Api("ClearTarget")
@@ -1450,7 +1504,15 @@ function bar.PressSlot(id)
   local apply = bar.applied
   if apply == "" then
     if bar.lb then return nil end
-    return binds.dpad[id]
+    -- The D-pad, and A / X / Y / B once the main actions are on a page. B is
+    -- Escape's while it is bound (a window, a pad cursor, a spell being aimed):
+    -- that press never also fires the slot.
+    local slot = binds.MainSlot(id)
+    if slot and id == "B" and binds.main.B == slot then
+      local _, command = binds.Read(nil, "B")
+      if command then return nil end
+    end
+    return slot
   end
   if not binds.byPress[apply] then return nil end
   if bar.lb and binds.friendly[id] then return nil end
@@ -1686,10 +1748,13 @@ function bar.Press(id, down)
       bar.ToggleAutocast(id)
     elseif slot then
       Api("UseAction", slot)
-    elseif id == "Y" and bar.applied == "" then
-      -- LB + Y: the raid marker, else the target menu (both on release).
-      if bar.lb then bar.marking = true else bar.inspect = true end
-    elseif (id == "B" or id == "X") and bar.applied == "" and not bar.lb then
+    elseif id == "Y" and bar.lb and bar.applied == "" then
+      -- LB + Y: the raid marker (on release; the friendly bar is the main page's).
+      bar.marking = true
+    elseif id == "Y" and not bar.lb and bar.applied == bar.BasicHold() then
+      -- Y alone: the target menu on release. Where the main actions are.
+      bar.inspect = true
+    elseif (id == "B" or id == "X") and bar.applied == bar.BasicHold() and not bar.lb then
       bar.Basic(id)
     elseif id == "RS" and bar.applied == "" and not bar.lb then
       bar.FlipDown()
@@ -1925,7 +1990,7 @@ function bar.FitHelp(list, side)
     for n = 1, table.getn(list) do
       if list[n].side == side then
         total = total + bar.GlyphSide(list[n].box) + 4 + list[n].textWidth
-          + (total > 0 and gap or 0)
+          + (list[n].extra or 0) + (total > 0 and gap or 0)
       end
     end
     return total
@@ -2017,8 +2082,8 @@ function bar.LayHelp(held, box)
       text = bar.CommandText(bar.HelpCommand(item))
     end
     if text then
-      table.insert(shown, { id = item[1], text = text })
-      signature = signature .. item[1] .. text
+      table.insert(shown, { id = item[1], also = item.also, text = text })
+      signature = signature .. item[1] .. (item.also or "") .. text
     end
   end
   if signature == box.signature then return end
@@ -2037,6 +2102,19 @@ function bar.LayHelp(held, box)
     end
     entry.label, entry.split = shown[n].text, false
     entry.textWidth = TextWidth(entry.text)
+    -- Two buttons: "+" and the second glyph sit between the first and the text.
+    entry.also, entry.extra = shown[n].also, nil
+    if entry.also then
+      if not entry.glyph2 then
+        entry.glyph2 = entry.box:CreateTexture(nil, "ARTWORK")
+        entry.plus = bar.Font(entry.box, 13)
+        entry.plus:SetText("+")
+      end
+      entry.glyph2:SetWidth(bar.GlyphSide(box))
+      entry.glyph2:SetHeight(bar.GlyphSide(box))
+      bar.Glyph(entry.glyph2, entry.also)
+      entry.extra = bar.GlyphSide(box) + 4 + TextWidth(entry.plus) + 4
+    end
     entry.side = bar.leftHand[shown[n].id] and "LEFT" or "RIGHT"
     used[n] = entry
   end
@@ -2051,22 +2129,40 @@ function bar.LayHelp(held, box)
       entry.glyph:ClearAllPoints()
       entry.glyph:SetPoint("LEFT", bar.frame, entry.side, x[entry.side], y)
       entry.text:ClearAllPoints()
+      -- The text hangs from the last glyph.
+      local last = entry.glyph
+      if entry.also then
+        entry.plus:ClearAllPoints()
+        entry.plus:SetPoint("LEFT", entry.glyph, "RIGHT", 4, 0)
+        entry.glyph2:ClearAllPoints()
+        entry.glyph2:SetPoint("LEFT", entry.plus, "RIGHT", 4, 0)
+        entry.glyph2:Show()
+        entry.plus:Show()
+        last = entry.glyph2
+      elseif entry.glyph2 then
+        entry.glyph2:Hide()
+        entry.plus:Hide()
+      end
       if entry.split then
-        entry.text:SetPoint("LEFT", entry.glyph, "RIGHT", 4, 8)
+        entry.text:SetPoint("LEFT", last, "RIGHT", 4, 8)
         entry.second:ClearAllPoints()
-        entry.second:SetPoint("LEFT", entry.glyph, "RIGHT", 4, -8)
+        entry.second:SetPoint("LEFT", last, "RIGHT", 4, -8)
         entry.second:Show()
       else
-        entry.text:SetPoint("LEFT", entry.glyph, "RIGHT", 4, 0)
+        entry.text:SetPoint("LEFT", last, "RIGHT", 4, 0)
       end
       entry.glyph:Show()
       entry.text:Show()
       x[entry.side] = x[entry.side] + bar.GlyphSide(box) + 4 + entry.textWidth
-        + gap[entry.side]
+        + (entry.extra or 0) + gap[entry.side]
     else
       entry.glyph:Hide()
       entry.text:Hide()
       if entry.second then entry.second:Hide() end
+      if entry.glyph2 then
+        entry.glyph2:Hide()
+        entry.plus:Hide()
+      end
     end
   end
 end

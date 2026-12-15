@@ -436,7 +436,7 @@ function qa.HookMenu(button)
     hold.upAt = nil
     hold.frame:Hide()
     local radial = M.radial
-    if not radial or radial.IsOpen() then return end
+    if not radial or not radial.MenuHoldEnabled() or radial.IsOpen() then return end
     qa.Close()
     radial.Open()
   end)

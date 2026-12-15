@@ -4,8 +4,10 @@
 -- only while the pet is below Happy, alive, out of combat and not eating, and
 -- the bags hold food it eats. A tap feeds it one item: plain food first, then
 -- cooking materials, then food with a player buff; never a favorite; the
--- smallest stack first. Nothing is cast without the tap. Edit Mode moves and
--- scales it.
+-- smallest stack first. Nothing is cast without the tap, unless the option
+-- "Feed the pet automatically" is on: then the button is hidden, the pet is
+-- fed while unhappy until happy, and a hungry pet with no food in the bags
+-- gets a warning at the top of the screen. Edit Mode moves and scales it.
 --
 -- GetPetHappiness and the pet's "eating" buff are not runtime-verified for a
 -- Hunter pet here; a used item also hides the button for the buff's 20 s.
@@ -24,6 +26,8 @@ local F = {
   period = 0.5,
   eating = 20,                    -- Feed Pet Effect's duration
   waited = 3,                     -- seconds for a fed item to leave the bag
+  autoGap = 5,                    -- seconds between two automatic feeds
+  warnGap = 60,                   -- seconds between two no-food warnings
   refused = {},
   dirty = true,
   fallback = "Interface\\Icons\\Ability_Hunter_BeastTraining",
@@ -147,6 +151,7 @@ end
 -- The food the button offers, or nil when it should not show.
 function F.Offer()
   F.Settle()
+  F.starving = false
   if F.busy and GetTime() < F.busy then return nil end
   if not F.Hungry() or F.Eating() then return nil end
   -- A new pet or level may eat what the last refused.
@@ -160,7 +165,55 @@ function F.Offer()
     F.eaten, F.dirty = eaten, false
     F.food = F.Pick(eaten)
   end
+  -- Hungry, nothing eating, and no food it eats in the bags.
+  F.starving = F.food == nil
   return F.food
+end
+
+-- ---------------------------------------------------------------------------
+-- Automatic feeding (option, off by default, both clients; user request
+-- 2026-12-15)
+-- ---------------------------------------------------------------------------
+function F.AutoEnabled()
+  return U.ModuleConfig("petfeed", { autoFeed = false }).autoFeed == true
+end
+
+function F.SetAutoEnabled(value)
+  U.ModuleConfig("petfeed", { autoFeed = false }).autoFeed = value and true or false
+  F.autoAt, F.warnAt, F.autoFeeding = nil, nil, false
+end
+
+-- A line at the top of the screen, as the client's own warnings.
+function F.Warn()
+  local frame = U.G("UIErrorsFrame")
+  if frame then
+    pcall(frame.AddMessage, frame, U.L("PET_FEED_NO_FOOD"), 1, 0.82, 0, 1)
+  end
+end
+
+-- Feeds the pet by itself while the option is on; a pet that is hungry with
+-- no food to give gets a warning, repeated every F.warnGap seconds.
+function F.AutoStep(food)
+  local now = GetTime()
+  -- Food is saved: feeding starts when the pet is unhappy (it would run away
+  -- at last), goes on until it is happy, then stops until unhappy again.
+  local happiness = tonumber((Read("GetPetHappiness")))
+  if happiness == 1 then
+    F.autoFeeding = true
+  elseif not happiness or happiness >= 3 then
+    F.autoFeeding = false
+  end
+  if food then
+    if not F.autoFeeding then return end
+    if F.autoAt and now < F.autoAt then return end
+    if Truthy(Read("UnitIsDeadOrGhost", "player")) then return end
+    F.autoAt = now + F.autoGap
+    F.Feed()
+  elseif F.starving then
+    if F.warnAt and now < F.warnAt then return end
+    F.warnAt = now + F.warnGap
+    F.Warn()
+  end
 end
 
 function F.Feed()
@@ -335,7 +388,10 @@ function F.Refresh()
   if not F.Register() then return end
   local editing = U.IsUnlocked and U.IsUnlocked() and true or false
   local food = F.Offer()
-  if editing or (food and F.HudVisible()) then
+  -- Automatic: no tap needed, so the button only shows in Edit Mode.
+  local auto = F.AutoEnabled()
+  if auto and not editing then F.AutoStep(food) end
+  if editing or (food and not auto and F.HudVisible()) then
     local b = F.Build()
     F.Draw(b, food and food.icon or F.fallback)
     if not b:IsShown() then b:Show() end

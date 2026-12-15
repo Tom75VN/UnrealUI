@@ -1715,6 +1715,7 @@ function pw.ReadStatLines(tip, kind, index)
   for i = 2, count do
     local left, leftColor = pw.ScanRegion(pw.SCANNER_NAME .. "TextLeft" .. i)
     local right, rightColor = pw.ScanRegion(pw.SCANNER_NAME .. "TextRight" .. i)
+    right = U.GearTypeText(right)
     if left or right then
       table.insert(lines, { left = left, leftColor = leftColor,
                             right = right, rightColor = rightColor })

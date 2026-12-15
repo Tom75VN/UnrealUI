@@ -791,7 +791,10 @@ end
 
 -- The stance buttons are kept off the HUD ("Show stance bar" off, outside
 -- Edit Mode); true also dims the menu button in Edit Mode.
+-- With a controller the gamepad bar replaces the arc: no stance bar either.
 function pet.StanceOff()
+  local pad = M.gamepadBar
+  if pad and pad.active then return true end
   local mv = M.stanceMove
   return mv and mv.Enabled and not mv.Enabled() or false
 end
@@ -802,7 +805,35 @@ function pet.StanceHidden()
   return not (U and U.IsUnlocked and U.IsUnlocked())
 end
 
+-- With a controller the pad bar replaces the arc (user request 2026-12-15):
+-- the pet row, its menu button and the stance toggle go off screen, as an empty
+-- slot does. The pad bar shows the pet itself (gamepadbar.lua pet strip, and
+-- the LB + LT layer). Edit Mode keeps them so their movers still work. Moved
+-- in combat too, as the other touch buttons are (movesHud).
+function pet.PadHidden()
+  local pad = M.gamepadBar
+  if not (pad and pad.active) then return false end
+  local U = UnrealUI
+  if U and U.IsUnlocked and U.IsUnlocked() then return false end
+  return not Locked() or pad.movesHud and true or false
+end
+
+function pet.HideForPad()
+  local b, i
+  for b = 1, table.getn(pet.bars) do
+    for i = 1, pet.count do
+      pet.Zero(Global(pet.bars[b].prefix .. i))
+    end
+  end
+  pet.Zero(pet.FindToggle())
+  pet.Zero(Global(pet.stanceToggleName))
+end
+
 function pet.Layout()
+  if pet.PadHidden() then
+    pet.HideForPad()
+    return
+  end
   local stick = M.moveStick
   if Locked() or not stick or not stick.Geometry then return end
   local sx, sy, sw, outer = stick.Geometry()
@@ -841,6 +872,11 @@ function pet.Layout()
     end
   end
   local toggle = pet.FindToggle()
+  -- Back from the pad bar: the toggle was made invisible and parked.
+  if toggle and pet.zeroed[toggle] then
+    pet.zeroed[toggle] = nil
+    Call(toggle, "SetAlpha", 1)
+  end
   if toggle and table.getn(placed) > 0 then
     local _, shown = Call(toggle, "IsShown")
     if shown then table.insert(placed, toggle) end

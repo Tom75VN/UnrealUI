@@ -585,6 +585,14 @@ local function HoverItemPrice(source, link, name, texture, quality, count)
   if not tooltip then return nil end
 
   local lookup = "native link"
+  -- The filled tooltip knows its own item (documented GameTooltip:GetItem),
+  -- which needs no match by name and icon. Its name must be the reward's.
+  if not LinkID(link) and tooltip.GetItem then
+    local ok, shownName, shownLink = pcall(tooltip.GetItem, tooltip)
+    if ok and shownName == name and LinkID(shownLink) then
+      link, lookup = shownLink, "tooltip item"
+    end
+  end
   if not LinkID(link) then
     link = QuestLinkByInfo(name, texture, quality)
     lookup = "priced-item name fallback"

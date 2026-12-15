@@ -488,7 +488,9 @@ function CH.ReadSlot(slotName)
     quality = CH.inspect.Quality(CH.unit, id)
   end
   local count
-  if slotName == "AmmoSlot" and texture then
+  -- Ammo, and a thrown weapon in the ranged slot (own character only: the
+  -- count API reads the player, never the inspected unit).
+  if texture and (slotName == "AmmoSlot" or (slotName == "RangedSlot" and CH.Mine())) then
     local _, value = CH.Call("GetInventoryItemCount", "player", id)
     count = tonumber(value)
   end

@@ -238,12 +238,30 @@ function SD.InterfaceItems()
       if type(SD.U.ApplySwingBar) == "function" then SD.U.ApplySwingBar() end
     end,
   })
+  if SD.M.hudCooldown then
+    table.insert(items, {
+      kind = "toggle", key = "hudCooldownText",
+      title = SD.L("SET_COOLDOWN_TEXT"), desc = SD.L("SET_COOLDOWN_TEXT_HINT"),
+      get = function() return SD.M.hudCooldown.TextEnabled() end,
+      set = function(value) SD.M.hudCooldown.SetTextEnabled(value) end,
+    })
+  end
   if SD.M.hudLatency then
     table.insert(items, {
       kind = "toggle", key = "hudLatency",
       title = SD.L("SET_LATENCY"), desc = SD.L("SET_LATENCY_HINT"),
       get = function() return SD.M.hudLatency.Enabled() end,
       set = function(value) SD.M.hudLatency.SetEnabled(value) end,
+    })
+  end
+  -- Hunters only (core/petfeed.lua).
+  local feed = SD.U.petFeed
+  if feed and SD.U.petFood and SD.U.petFood.IsHunter() then
+    table.insert(items, {
+      kind = "toggle", key = "autoFeedPet",
+      title = SD.L("SET_AUTO_FEED"), desc = SD.L("SET_AUTO_FEED_HINT"),
+      get = function() return feed.AutoEnabled() end,
+      set = function(value) feed.SetAutoEnabled(value) end,
     })
   end
   table.insert(items, {
@@ -278,6 +296,23 @@ function SD.InterfaceItems()
       },
       get = function() return SD.M.gamepadBar.GlyphStyle() or "auto" end,
       set = function(value) SD.M.gamepadBar.SetGlyphStyle(value) end,
+    })
+    -- Where jump, interact, the target menu and cancel live (gamepadbinds.lua
+    -- binds.Basic). The buttons are glyphs, never named in text.
+    table.insert(items, {
+      kind = "choice", style = "segments", key = "padMain",
+      title = SD.L("SET_PAD_MAIN"), desc = SD.L("SET_PAD_MAIN_HINT"),
+      options = {
+        { value = "main", text = SD.L("SET_PAD_MAIN_NONE") },
+        { value = "LT", glyphs = { "LT" } },
+        { value = "RT", glyphs = { "RT" } },
+        { value = "RB", glyphs = { "RB" } },
+        { value = "LT+RT", glyphs = { "LT", "RT" } },
+      },
+      get = function() return SD.M.gamepadBar.MainPage() or "main" end,
+      set = function(value)
+        SD.M.gamepadBar.SetMainPage(value ~= "main" and value or nil)
+      end,
     })
   end
   if SD.M.cameraStick then
@@ -343,15 +378,18 @@ function SD.InterfaceItems()
   local radial = SD.U.Radial
   if radial and radial.hud then
     table.insert(items, { kind = "section", text = SD.L("RADIAL_SET_TAB") })
-    table.insert(items, { -- quickactions.lua, qa.HookMenu
-      kind = "info", title = SD.L("RADIAL_SET_HOLD"), desc = SD.L("RADIAL_SET_HOLD_HINT"),
-    })
-    table.insert(items, {
+    local hud = {
       kind = "toggle", key = "radialHud",
       title = SD.L("RADIAL_SET_HUD"), desc = SD.L("RADIAL_SET_HUD_HINT"),
-      get = function() return radial.hud.Enabled() end,
-      set = function(value) radial.hud.SetEnabled(value) end,
+      get = radial.hud.Enabled, set = radial.hud.SetEnabled,
+    }
+    table.insert(items, {
+      kind = "toggle", key = "radialMenuHold", blockedBy = hud,
+      title = SD.L("RADIAL_SET_HOLD"), desc = SD.L("RADIAL_SET_HOLD_HINT"),
+      get = radial.MenuHoldEnabled,
+      set = function(value) radial.SetOption("menuHold", value) end,
     })
+    table.insert(items, hud)
     table.insert(items, {
       kind = "toggle", key = "radialQuestHud",
       title = SD.L("RADIAL_SET_QUEST_HUD"), desc = SD.L("RADIAL_SET_QUEST_HUD_HINT"),

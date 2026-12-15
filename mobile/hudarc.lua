@@ -505,6 +505,15 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
   })
   collapse.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop - 72)
   table.insert(widgets, collapse)
+  local timer = U.CreateCheckbox(frame, {
+    name = prefix .. "CooldownText",
+    text = M.L("HUD_COOLDOWN_TEXT"),
+    hint = M.L("HUD_COOLDOWN_TEXT_HINT"), card = true,
+    value = M.hudCooldown.TextEnabled(),
+    onChange = function(value) M.hudCooldown.SetTextEnabled(value) end,
+  })
+  timer.SetPoint("TOPLEFT", frame, "TOPLEFT", pad, contentTop - 96)
+  table.insert(widgets, timer)
   -- Last: the editor adds Size / Scale and Reset position under it.
   local heading = U.CreateSettingsLabel(frame, {})
   if heading then
@@ -535,6 +544,7 @@ function arc.BuildPanel(frame, contentTop, slotPanel)
     bar.SetValue(arc.Bar())
     bar.SetEnabled(arc.Free())
     collapse.SetValue(arc.Collapsible())
+    timer.SetValue(M.hudCooldown.TextEnabled())
     -- The slot the panel is open for.
     if slotPanel and type(id) == "string" then
       arc.panelSlot = tonumber(string.sub(id, string.len(arc.slotId) + 1))

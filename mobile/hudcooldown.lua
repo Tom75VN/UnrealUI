@@ -143,6 +143,7 @@ function cd.Layout(button, st, round, icon)
     tex:SetDrawLayer(inset and "ARTWORK" or "BORDER")
   end
   local side = inset and size - 2 * inset or size * round.iconShare
+  st.side = side   -- the countdown number follows it (cd.PlaceText)
   tex:ClearAllPoints()
   tex:SetWidth(side)
   tex:SetHeight(side)
@@ -150,7 +151,94 @@ function cd.Layout(button, st, round, icon)
   return true
 end
 
+-- Countdown number on the button (user request 2026-12-15), on by default
+-- ("Show cooldown timer" in the settings and on the HUD panels of Edit Mode).
+-- It replaces the slot 9-10 / extra buttons' own number (hudextra.lua
+-- extra.Cooldown), so every button reads the same. The 1.5 s global cooldown
+-- shows its wipe only. Text as desktop's action bars (U.FormatTimeShort), but
+-- always white (user request 2026-12-15).
+cd.textMin = 1.5          -- s: a cooldown this short or shorter has no number
+cd.textShare = 0.38       -- font size / icon side (the wipe's, cd.Layout)
+cd.textMinSize = 11
+cd.textOn = true
+
+function cd.TextConfig()
+  local U = UnrealUI
+  if not U or not U.db or type(U.ModuleConfig) ~= "function" then return nil end
+  return U.ModuleConfig("mobileCooldownText", { enabled = true })
+end
+
+function cd.TextEnabled()
+  local config = cd.TextConfig()
+  if not config then return true end
+  return config.enabled ~= false
+end
+
+function cd.HideText(st)
+  st.textKey = nil
+  if st.label then st.label:SetText("") end
+end
+
+function cd.SetTextEnabled(on)
+  local config = cd.TextConfig()
+  if not config then return end
+  config.enabled = on and true or false
+  cd.textOn = on and true or false
+  if not on then
+    local _, st
+    for _, st in pairs(cd.state) do cd.HideText(st) end
+  end
+end
+
+-- GameFontHighlight is the template seen working here (hudextra.lua Font).
+function cd.Label(button, st)
+  local label = (st.host or button):CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  Call(label, "SetJustifyH", "CENTER")
+  Call(label, "SetJustifyV", "MIDDLE")
+  label:SetTextColor(1, 1, 1, 1)   -- always white, at every time left
+  st.label = label
+  return label
+end
+
+-- The number sits in a box the size of the icon (the wipe's), centred on the
+-- button, justified middle both ways: it stays on the icon's centre whatever
+-- the slot size, and the font follows the size. Set again only on a change.
+function cd.PlaceText(button, st, label)
+  local side = st.side or (st.size and st.size * 0.85) or 58
+  if side == st.textSide and st.fontSize then return end
+  local size = math.max(cd.textMinSize, math.floor(side * cd.textShare))
+  local ok, path = Call(label, "GetFont")
+  if not (ok and path) then return end
+  Call(label, "SetFont", path, size, "OUTLINE")
+  st.fontSize, st.textSide = size, side
+  label:ClearAllPoints()
+  label:SetPoint("CENTER", button, "CENTER", 0, 0)
+  label:SetWidth(side)
+  label:SetHeight(side)
+end
+
+function cd.DrawText(button, st, remaining)
+  if not cd.textOn or st.duration <= cd.textMin then
+    if st.textKey then cd.HideText(st) end
+    return
+  end
+  local key
+  if remaining <= 5 then key = -math.floor(remaining * 10) - 1
+  else key = math.floor(remaining + 0.5) end
+  local U = UnrealUI
+  if not U or type(U.FormatTimeShort) ~= "function" then return end
+  local label = st.label
+  if key == st.textKey and label and (st.side or 0) == (st.textSide or 0) then return end
+  label = label or cd.Label(button, st)
+  cd.PlaceText(button, st, label)
+  if key == st.textKey then return end
+  local text = U.FormatTimeShort(remaining)
+  label:SetText(text)
+  st.textKey = key
+end
+
 function cd.Hide(st)
+  if st.textKey then cd.HideText(st) end
   if not st.drawn then return end
   st.drawn = false
   st.tex:Hide()
@@ -221,6 +309,7 @@ end
 -- stance menu and the pet buttons.
 function cd.Scan(round)
   local name
+  cd.textOn = cd.TextEnabled()
   for name in pairs(round.index) do cd.ScanOne(round, name) end
   for name in pairs(cd.stance) do cd.ScanOne(round, name) end
   for name in pairs(cd.pet) do cd.ScanOne(round, name) end
@@ -239,6 +328,7 @@ function cd.Tick(round)
         cd.Hide(st)
       else
         cd.Draw(st.button, st, round, progress)
+        cd.DrawText(st.button, st, st.start + st.duration - now)
       end
     end
   end

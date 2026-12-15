@@ -123,7 +123,7 @@ function cp.ReadTip(tip, slot)
     if text then
       local line = { text = text, color = { left:GetTextColor() } }
       local right = M.G(cp.scanner .. "TextRight" .. i)
-      line.right = M.TooltipRegionText(right)
+      line.right = M.GearTypeText(M.TooltipRegionText(right))
       if line.right then line.rightColor = { right:GetTextColor() } end
       table.insert(lines, line)
     end

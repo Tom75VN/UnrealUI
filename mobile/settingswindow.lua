@@ -282,6 +282,7 @@ end
 -- Staged values ---------------------------------------------------------------------
 
 function S:Value(item)
+  if item.blockedBy and not self:Enabled(item) then return false end
   local staged = item.key and self.pending[item.key]
   if staged then return staged.value end
   local ok, value = pcall(item.get)
@@ -306,6 +307,7 @@ end
 -- Whether a row takes taps: `needs` follows another row's staged value.
 function S:Enabled(item)
   if item.enabled == false then return false end
+  if item.blockedBy and self:Value(item.blockedBy) then return false end
   if item.needs then return self:Value(item.needs) and true or false end
   return true
 end
@@ -346,7 +348,7 @@ function S:Apply()
   local key, staged
   for key, staged in pairs(self.pending) do
     local item = byKey[key]
-    if item and key ~= "profile" then
+    if item and key ~= "profile" and (not item.blockedBy or self:Enabled(item)) then
       if pcall(item.set, staged.value) and item.reload then self.reloadNeeded = true end
     end
   end
@@ -1482,8 +1484,53 @@ function S:DrawStepper(row, item, value, height)
     right - spec.STEP_BUTTON - spec.STEP_VALUE / 2, -height / 2 + 1)
 end
 
+-- Pad button glyphs on a segment (`option.glyphs`, "+" between two): textures
+-- made the first time, never smaller than bar.GlyphSide, a button never named
+-- in text. `ids` nil hides them. Returns whether glyphs are shown.
+function S:ChoiceGlyphs(choice, ids, each, color)
+  local bar = M.gamepadBar
+  local list = choice.glyphTex
+  local count = ids and bar and table.getn(ids) or 0
+  if count == 0 and not list then return false end
+  if not list then
+    list = {}
+    choice.glyphTex = list
+  end
+  local px = S.S(S.SPEC.GLYPH)
+  if bar then px = math.max(px, bar.GlyphSide(choice)) end
+  local side, gap = px / (S.s or 1), 28
+  local start = (each - count * side - (count - 1) * gap) / 2
+  local n
+  for n = 1, math.max(count, table.getn(list)) do
+    local tex = list[n]
+    if n <= count then
+      if not tex then
+        tex = S.Texture(choice, "OVERLAY")
+        list[n] = tex
+      end
+      if tex then
+        tex:SetWidth(px)
+        tex:SetHeight(px)
+        bar.Glyph(tex, ids[n])
+        S.Pin(tex, "LEFT", choice, "LEFT", start + (n - 1) * (side + gap), 0)
+        S.Show(tex, true)
+      end
+    elseif tex then
+      S.Show(tex, false)
+    end
+  end
+  if count > 1 then
+    local width = S.Fit(choice.label, "+", S.SPEC.SEGMENT_SIZE, gap, color)
+    S.Pin(choice.label, "LEFT", choice, "LEFT", start + side + (gap - width) / 2, 2)
+  else
+    S.Fit(choice.label, "", S.SPEC.SEGMENT_SIZE, gap, color)
+  end
+  return count > 0
+end
+
 -- Segments (one line, icon + label) or cards (label + a line under it).
--- A segment with `swatch` = { r, g, b } shows that colour as its icon.
+-- A segment with `swatch` = { r, g, b } shows that colour as its icon, one
+-- with `glyphs` = { "LT", "RT" } the pad buttons.
 function S:DrawChoices(row, item, value, top)
   local spec = S.SPEC
   local options = top and item.options or {}
@@ -1529,6 +1576,7 @@ function S:DrawChoices(row, item, value, top)
         end
       end
       if cards then
+        self:ChoiceGlyphs(choice, nil, each, textColor)
         S.Fit(choice.label, option.text or "", spec.CARD_SIZE, each - 28, textColor)
         S.Pin(choice.label, "CENTER", choice, "CENTER", 0, option.sub and 18 or 2)
         S.Show(choice.sub, option.sub ~= nil)
@@ -1538,16 +1586,18 @@ function S:DrawChoices(row, item, value, top)
         end
       else
         S.Show(choice.sub, false)
-        local textWidth = S.Fit(choice.label, option.text or "", spec.SEGMENT_SIZE,
-          each - 28 - iconWidth, textColor)
-        local start = (each - textWidth - iconWidth) / 2
-        if swatch then
-          S.At(choice.icon, start, (height - spec.SWATCH) / 2, spec.SWATCH, spec.SWATCH, choice)
-        elseif iconWidth > 0 then
-          S.At(choice.icon, start, (height - spec.SEGMENT_ICON * 0.75) / 2,
-            spec.SEGMENT_ICON, spec.SEGMENT_ICON * 0.75, choice)
+        if not self:ChoiceGlyphs(choice, option.glyphs, each, textColor) then
+          local textWidth = S.Fit(choice.label, option.text or "", spec.SEGMENT_SIZE,
+            each - 28 - iconWidth, textColor)
+          local start = (each - textWidth - iconWidth) / 2
+          if swatch then
+            S.At(choice.icon, start, (height - spec.SWATCH) / 2, spec.SWATCH, spec.SWATCH, choice)
+          elseif iconWidth > 0 then
+            S.At(choice.icon, start, (height - spec.SEGMENT_ICON * 0.75) / 2,
+              spec.SEGMENT_ICON, spec.SEGMENT_ICON * 0.75, choice)
+          end
+          S.Pin(choice.label, "LEFT", choice, "LEFT", start + iconWidth, 2)
         end
-        S.Pin(choice.label, "LEFT", choice, "LEFT", start + iconWidth, 2)
       end
       self.Client.ShowObject(choice)
     end

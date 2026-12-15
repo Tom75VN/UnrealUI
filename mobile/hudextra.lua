@@ -242,7 +242,12 @@ end
 
 function extra.Cooldown(button)
   local text = ""
-  local _, start, duration, enable = CallGlobal("GetActionCooldown", button.uuiSlot)
+  local _, start, duration, enable
+  -- hudcooldown.lua draws the number on every HUD button, these included
+  -- (and lets the user turn it off); this one only without it.
+  if not M.hudCooldown then
+    _, start, duration, enable = CallGlobal("GetActionCooldown", button.uuiSlot)
+  end
   start, duration = tonumber(start), tonumber(duration)
   -- The 1.5 s global cooldown is not shown.
   if start and duration and duration > 1.5 and enable ~= 0 then

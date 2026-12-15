@@ -37,6 +37,8 @@ pages.extra = { 5, 6 }
 pages.extraNames = { [5] = "ActionBarPageButton5", [6] = "ActionBarPageButton6" }
 pages.extraKeys = { [5] = "show5", [6] = "show6" }
 pages.period = 0.25
+-- How long page 2 has to stay visible before own page 1 shows.
+pages.showDelay = 0.25
 pages.backdropPeriod = 2
 pages.state = {}
 
@@ -485,6 +487,15 @@ driver:SetScript("OnUpdate", function()
     and not (M.gamepadBar and M.gamepadBar.active) and not pages.Off()
   if pages.first then
     local want = open and pages.Latched() and true or false
+    -- A window that hides the HUD can see it come back for single frames;
+    -- page 1 sits outside the client's HUD and blinked with each of them.
+    -- Hidden at once, shown only after a steady stretch.
+    if not want then
+      pages.openSince = nil
+    else
+      pages.openSince = pages.openSince or now
+      want = now - pages.openSince >= pages.showDelay
+    end
     if want ~= pages.firstShown or reassert then
       pages.firstShown = want
       if want then pages.first:Show() else pages.first:Hide() end

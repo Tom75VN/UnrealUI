@@ -490,8 +490,8 @@ function Client.RewardItem(logIndex, kind, index)
   for i = 1, counted and tonumber(count) or 0 do
     local text = UnrealUIMobile.TooltipRegionText(ResolveObject("GameTooltipTextLeft" .. i))
     if text then
-      table.insert(lines, { text = text, right = UnrealUIMobile.TooltipRegionText(
-        ResolveObject("GameTooltipTextRight" .. i)) })
+      table.insert(lines, { text = text, right = UnrealUIMobile.GearTypeText(
+        UnrealUIMobile.TooltipRegionText(ResolveObject("GameTooltipTextRight" .. i))) })
     end
   end
   return link, tooltip, lines

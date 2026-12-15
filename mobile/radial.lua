@@ -615,6 +615,15 @@ function M.radialPad.Owns(node)
 end
 M.radial = R
 
+function R.MenuHoldEnabled()
+  local config = R.Config()
+  if not config then return false end
+  if config.menuHold == nil then
+    config.menuHold = not config.hud and config.mobileEnabled ~= false
+  end
+  return config.menuHold and not config.hud
+end
+
 -- Place and size (Customize, "Move & size") -----------------------------------
 --
 -- The wheel dims the screen and takes its touches, so edit mode gets a picture

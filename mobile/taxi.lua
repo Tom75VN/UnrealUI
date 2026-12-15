@@ -41,16 +41,16 @@ taxi.tiles = {}
 taxi.coords = {}
 
 -- left / top / width / height: the continent map's world rectangle in yards
--- (left is the largest y, top the largest x). The flight art is square:
--- world y = y0 - u * size and world x = x0 + (1 - v) * size.
--- Kalimdor's y0, x0 and size were fitted in game on five flight points, each
--- within 4 yards. The Eastern Kingdoms' are solved on first use from `nodes`
--- (flight masters' world x, y) and the player's own place on the map.
+-- (left is the largest y, top the largest x). On the flight art:
+-- world y = y0 - u * sx and world x = x0 + (1 - v) * sy.
+-- Kalimdor's were fitted in game on five flight points, each within 4 yards.
+-- The Eastern Kingdoms' are solved on first use from `nodes` (flight masters'
+-- world x, y) and the player's own place on the map.
 taxi.maps = {
   TAXIMAP1 = {
     name = "Kalimdor", continent = 1,
     left = 17066.6, top = 12799.9, width = 36799.8, height = 24533.2,
-    y0 = 10956, x0 = -11880, size = 24337,
+    y0 = 10956, x0 = -11880, sx = 24337, sy = 24337,
   },
   TAXIMAP0 = {
     name = "Azeroth", continent = 2,
@@ -140,13 +140,13 @@ function taxi.PlayerWorld(map)
   return map.top - v * map.height, map.left - u * map.width
 end
 
--- How many of the other flight points land on a known flight master at `size`,
--- and their summed miss.
-local function Score(map, others, x, y, size)
+-- How many of the other flight points land on a known flight master with the
+-- art `sx` by `sy` yards, and their summed miss.
+local function Score(map, others, x, y, sx, sy)
   local count, miss = 0, 0
   local i, k
   for i = 1, table.getn(others), 2 do
-    local px, py = x + others[i + 1] * size, y - others[i] * size
+    local px, py = x + others[i + 1] * sy, y - others[i] * sx
     local best
     for k = 1, table.getn(map.nodes), 2 do
       local dx, dy = map.nodes[k] - px, map.nodes[k + 1] - py
@@ -158,10 +158,11 @@ local function Score(map, others, x, y, size)
   return count, miss
 end
 
--- y0, x0 and size of a map that has no fitted ones: the current flight point
--- is where the player stands, and the right size puts the others on flight
--- masters. Returns nil when none does, when most of them miss, or when a lone
--- destination fits two sizes.
+-- y0, x0, sx and sy of a map that has no fitted ones: the current flight point
+-- is where the player stands, and the right sizes put the others on flight
+-- masters. The sizes are solved apart: the Eastern Kingdoms' art need not span
+-- as many yards across as down. Returns nil when no sizes do, when most points
+-- miss, or when too few of them tell two answers apart.
 function taxi.Solve(map)
   local ok, count = M.CallGlobal("NumTaxiNodes")
   local currentX, currentY, i, k
@@ -185,30 +186,31 @@ function taxi.Solve(map)
   for i = 1, table.getn(points), 2 do
     points[i], points[i + 1] = points[i] - currentX, points[i + 1] - currentY
   end
-  local size, hits, least, twice
+  local sx, sy, hits, least, twice
   for i = 1, table.getn(points), 2 do
     local u, v = points[i], points[i + 1]
-    local length = math.sqrt(u * u + v * v)
-    for k = 1, table.getn(map.nodes), 2 do
-      local north, east = map.nodes[k] - x, y - map.nodes[k + 1]
-      local reach = math.sqrt(north * north + east * east)
-      -- Same direction within 1.5 degrees.
-      if length > 0.001 and reach > 200
-         and (u * east + v * north) / (length * reach) > 0.99966 then
-        local try = reach / length
-        if try > 17000 and try < 40000 then
-          local n, miss = Score(map, points, x, y, try)
-          if size and n == hits and math.abs(try - size) > size * 0.02 then twice = true end
-          if not size or n > hits or (n == hits and miss < least) then
-            if size and n > hits then twice = nil end
-            size, hits, least = try, n, miss
+    -- A point nearly level or plumb with the current one gives one size only.
+    if math.abs(u) > 0.02 and math.abs(v) > 0.02 then
+      for k = 1, table.getn(map.nodes), 2 do
+        local north, east = map.nodes[k] - x, y - map.nodes[k + 1]
+        local across, down = east / u, north / v
+        if across > 10000 and across < 60000 and down > 10000 and down < 60000
+           and across > down * 0.7 and across < down * 1.5 then
+          local n, miss = Score(map, points, x, y, across, down)
+          if sx and n == hits and (math.abs(across - sx) > sx * 0.02
+                                   or math.abs(down - sy) > sy * 0.02) then
+            twice = true
+          end
+          if not sx or n > hits or (n == hits and miss < least) then
+            if sx and n > hits then twice = nil end
+            sx, sy, hits, least = across, down, n, miss
           end
         end
       end
     end
   end
-  if not size or hits * 4 <= table.getn(points) or (hits < 2 and twice) then return nil end
-  return y + currentX * size, x - currentY * size, size, hits
+  if not sx or hits * 4 <= table.getn(points) or (hits < 3 and twice) then return nil end
+  return y + currentX * sx, x - currentY * sy, sx, sy, hits
 end
 
 -- ---------------------------------------------------------------------------
@@ -224,24 +226,44 @@ local function HideTiles()
   if native then native:SetAlpha(1) end
 end
 
--- y0, x0, size for `map`; a solved one is kept once two points agree.
+-- y0, x0, sx, sy for `map`; a solved one is kept once three points agree.
 local function Fit(map)
-  if map.y0 then return map.y0, map.x0, map.size end
-  local y0, x0, size, hits = taxi.Solve(map)
-  if y0 and hits >= 2 then map.y0, map.x0, map.size = y0, x0, size end
-  return y0, x0, size
+  if map.y0 then return map.y0, map.x0, map.sx, map.sy end
+  local y0, x0, sx, sy, hits = taxi.Solve(map)
+  if y0 and hits >= 3 then map.y0, map.x0, map.sx, map.sy = y0, x0, sx, sy end
+  return y0, x0, sx, sy
+end
+
+-- TEMPORARY: what the flight map was laid from, to check the fit in game.
+function taxi.Diag(path, map, c, width, height)
+  if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
+  local d = { path = path, pack = taxi.PackUsable(), width = width, height = height,
+              c = { c[1], c[2], c[4], c[5] }, nodes = {} }
+  local ok, count = M.CallGlobal("NumTaxiNodes")
+  local i
+  for i = 1, ok and tonumber(count) or 0 do
+    local u, v = Node(i)
+    local _, kind = M.CallGlobal("TaxiNodeGetType", i)
+    table.insert(d.nodes, tostring(u) .. " " .. tostring(v) .. " " .. tostring(kind))
+  end
+  if map then
+    d.map = map.name
+    d.x, d.y = taxi.PlayerWorld(map)
+    d.y0, d.x0, d.sx, d.sy = Fit(map)
+  end
+  UnrealUIDiagDB.taxi = d
 end
 
 function taxi.LayMap(native, map, c)
-  local y0, x0, size
-  if map then y0, x0, size = Fit(map) end
+  local y0, x0, sx, sy
+  if map then y0, x0, sx, sy = Fit(map) end
   local width, height = native:GetWidth(), native:GetHeight()
   if not y0 or not width or width <= 0 then return HideTiles() end
   -- The view's edges as fractions of the continent map.
-  local left = (map.left - (y0 - c[1] * size)) / map.width
-  local right = (map.left - (y0 - c[5] * size)) / map.width
-  local top = (map.top - (x0 + (1 - c[2]) * size)) / map.height
-  local bottom = (map.top - (x0 + (1 - c[4]) * size)) / map.height
+  local left = (map.left - (y0 - c[1] * sx)) / map.width
+  local right = (map.left - (y0 - c[5] * sx)) / map.width
+  local top = (map.top - (x0 + (1 - c[2]) * sy)) / map.height
+  local bottom = (map.top - (x0 + (1 - c[4]) * sy)) / map.height
   if right - left <= 0 or bottom - top <= 0 then return HideTiles() end
   native:SetAlpha(0)
   local mw, mh, side = taxi.mapWidth, taxi.mapHeight, taxi.tile
@@ -302,6 +324,7 @@ function taxi.UpdateMap()
     end
   end
   taxi.LayMap(native, map, c)
+  pcall(taxi.Diag, path, map, c, width, height)
 end
 
 -- ---------------------------------------------------------------------------

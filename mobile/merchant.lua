@@ -12,6 +12,7 @@
 -- interaction, and M.MerchantOpen, which the bag reads to sell, asks it.
 -- It is also moved off screen (mc.Conceal). Closing here calls
 -- CloseMerchant; MERCHANT_CLOSED closes this window.
+-- The alpha does not reach the client's text, only its position does.
 --
 -- BuyMerchantItem always sends a count of 1 here (client documentation), so a
 -- quantity of N buys the vendor's lot N times, one per tick. Buyback indexes
@@ -36,6 +37,7 @@ mc.listTop, mc.listBottom = 208, 146
 mc.rowHeight, mc.rowPitch, mc.columnGap = 84, 92, 10
 mc.icon = 70
 mc.maxQuantity = 99
+mc.park = 4000
 mc.buyInterval = 0.2
 mc.tipSeconds = 2
 mc.font = { name = 28, sub = 17, tab = 21, tool = 20, row = 19, price = 18,
@@ -152,7 +154,8 @@ end
 -- ---------------------------------------------------------------------------
 -- The client's merchant window, kept shown, invisible and off screen: at alpha
 -- 0 alone its item buttons still took the taps meant for the rows above them
--- (focus MerchantItem4ItemButton, Android 2026-12-04).
+-- (focus MerchantItem4ItemButton, Android 2026-12-04), and its names and prices
+-- came back on screen while selling (user screenshot 2026-12-15).
 -- ---------------------------------------------------------------------------
 function mc.ReadPoints(frame)
   local points = {}
@@ -165,14 +168,18 @@ function mc.ReadPoints(frame)
   return points
 end
 
--- Asked again each tick: the client may lay its window out after MERCHANT_SHOW.
+-- Asked every frame: the client may lay its window out again. Unclamped, or it
+-- stays on screen; the anchor is read back, as dialog.lua's P:Park.
 function mc.MoveAway()
   local frame = M.G("MerchantFrame")
   if not frame or not mc.nativePoints then return end
-  local ok, left = pcall(frame.GetLeft, frame)
-  if ok and tonumber(left) and left >= (tonumber(UIParent:GetWidth()) or 0) then return end
+  local ok, point, _, _, x, y = pcall(frame.GetPoint, frame, 1)
+  if ok and point == "TOPLEFT" and x == -mc.park and y == mc.park then return end
+  if type(frame.SetClampedToScreen) == "function" then
+    pcall(frame.SetClampedToScreen, frame, false)
+  end
   pcall(frame.ClearAllPoints, frame)
-  pcall(frame.SetPoint, frame, "TOPLEFT", UIParent, "TOPRIGHT", 1000, 0)
+  pcall(frame.SetPoint, frame, "TOPLEFT", UIParent, "TOPLEFT", -mc.park, mc.park)
 end
 
 function mc.RestorePoints(frame)
@@ -187,9 +194,38 @@ function mc.RestorePoints(frame)
   end
 end
 
+-- Each text of the client's window gets its own alpha: the window's alpha and
+-- its parking both failed to keep the names and prices off screen while selling
+-- (user screenshot 2026-12-15, after the parking fix). Redone on each refresh,
+-- as the client builds its rows again.
+local function EachChild(widget, method, alpha, depth)
+  local get = widget[method]
+  if type(get) ~= "function" then return end
+  local list = { pcall(get, widget) }
+  local i
+  for i = 2, table.getn(list) do
+    local item = list[i]
+    if type(item) == "table" and type(item.GetObjectType) == "function" then
+      if method == "GetRegions" then
+        local ok, kind = pcall(item.GetObjectType, item)
+        if ok and kind == "FontString" then pcall(item.SetAlpha, item, alpha) end
+      elseif depth < 6 then
+        EachChild(item, "GetRegions", alpha, depth + 1)
+        EachChild(item, "GetChildren", alpha, depth + 1)
+      end
+    end
+  end
+end
+
+function mc.NativeText(frame, alpha)
+  EachChild(frame, "GetRegions", alpha, 0)
+  EachChild(frame, "GetChildren", alpha, 0)
+end
+
 function mc.Conceal(concealed)
   local frame = M.G("MerchantFrame")
   if not frame or type(frame.SetAlpha) ~= "function" then return end
+  mc.NativeText(frame, concealed and 0 or 1)
   if concealed then
     if not mc.nativeAlpha then
       local ok, alpha = pcall(frame.GetAlpha, frame)
@@ -197,13 +233,23 @@ function mc.Conceal(concealed)
     end
     pcall(frame.SetAlpha, frame, 0)
     frame.uuiScreenGuardOff = true -- core/screenguard.lua leaves it off screen
-    if not mc.nativePoints then mc.nativePoints = mc.ReadPoints(frame) end
+    if not mc.nativePoints then
+      mc.nativePoints = mc.ReadPoints(frame)
+      if type(frame.IsClampedToScreen) == "function" then
+        local ok, clamped = pcall(frame.IsClampedToScreen, frame)
+        mc.nativeClamped = ok and clamped and clamped ~= 0 and true or false
+      end
+    end
     mc.MoveAway()
   else
     frame.uuiScreenGuardOff = nil
     if mc.nativeAlpha then
       pcall(frame.SetAlpha, frame, mc.nativeAlpha)
       mc.nativeAlpha = nil
+    end
+    if mc.nativeClamped ~= nil then
+      pcall(frame.SetClampedToScreen, frame, mc.nativeClamped)
+      mc.nativeClamped = nil
     end
     mc.RestorePoints(frame)
   end
@@ -383,7 +429,18 @@ function mc.PaintChrome()
 
   local buyback = mc.tab == "buyback"
   mc.quantity = math.max(1, math.min(mc.quantity, mc.MaxQuantity()))
-  mc.amount:SetText(tostring(mc.quantity))
+  -- Left alone while the player types, or each refresh would undo the digits.
+  if not mc.AmountFocused() then
+    local shown = tostring(mc.quantity)
+    if mc.amountShown ~= shown or mc.amount:GetText() ~= shown then
+      mc.amountShown = shown
+      mc.amount:SetText(shown)
+    end
+  end
+  if mc.amount.EnableMouse and mc.amountMouse ~= not buyback then
+    mc.amountMouse = not buyback
+    pcall(mc.amount.EnableMouse, mc.amount, mc.amountMouse)
+  end
   local entry = mc.selected and mc.Entry(mc.selected)
   local busy = mc.buying and true or false
   mc.minus.SetOn(not buyback and entry and not busy and mc.quantity > 1)
@@ -400,6 +457,8 @@ end
 function mc.Refresh()
   if not mc.frame or not mc.frame:IsShown() then return end
   mc.dirty = false
+  local native = M.G("MerchantFrame")
+  if native and mc.nativePoints then mc.NativeText(native, 0) end
   mc.Layout()
   mc.PaintChrome()
   if not mc.selected then
@@ -427,6 +486,7 @@ function mc.SetTab(tab)
   mc.HideTip()
   mc.CloseFilter()
   mc.StopBuying()
+  mc.ReleaseAmount()
   mc.tab = tab
   mc.selected = nil
   mc.quantity = 1
@@ -437,6 +497,7 @@ end
 function mc.Select(index)
   mc.HideTip()
   mc.CloseFilter()
+  mc.ReleaseAmount()
   -- A tap on the selected row whose panel was closed reopens it.
   if mc.selected == index and bw.detail.ShowsVendor(mc.tab, index) then
     mc.selected = nil
@@ -450,6 +511,7 @@ function mc.Select(index)
 end
 
 function mc.Step(delta)
+  mc.ReleaseAmount()
   mc.quantity = math.max(1, math.min(mc.MaxQuantity(), mc.quantity + delta))
   mc.PaintChrome()
 end
@@ -460,6 +522,8 @@ function mc.StopBuying()
 end
 
 function mc.Buy()
+  mc.PollAmount()
+  mc.ReleaseAmount()
   local entry = mc.selected and mc.Entry(mc.selected)
   if not entry then return end
   if entry.price > mc.Money() then
@@ -737,6 +801,70 @@ function mc.BuildHeader()
   mc.repair:Hide()
 end
 
+-- The quantity box is typeable; a plain label if the client refuses an EditBox.
+function mc.BuildAmount(box)
+  local k = bw.k
+  local size = bw.FontSize(mc.font.tool + 2)
+  local ok, edit = pcall(CreateFrame, "EditBox", mc.name .. "Amount", box)
+  if not ok or not edit then
+    local label = bw.Text(box, mc.font.tool + 2, bw.light, "CENTER")
+    label:SetPoint("CENTER", box, "CENTER", 0, 0)
+    return label
+  end
+  edit:SetPoint("CENTER", box, "CENTER", 0, 0)
+  edit:SetWidth(60 * k)
+  edit:SetHeight(size * 1.6)
+  bw.EditFont(edit, size)
+  pcall(edit.SetJustifyH, edit, "CENTER")
+  pcall(edit.SetMaxLetters, edit, string.len(tostring(mc.maxQuantity)))
+  pcall(edit.SetAutoFocus, edit, false)
+  pcall(edit.ClearFocus, edit)
+  return edit
+end
+
+function mc.AmountFocused()
+  local edit = mc.amount
+  if not edit or not edit.HasFocus then return false end
+  local ok, focus = pcall(edit.HasFocus, edit)
+  return ok and focus and true or false
+end
+
+-- Ends typing so the box shows the real quantity again.
+function mc.ReleaseAmount()
+  mc.amountFocus = nil
+  if mc.amount and mc.amount.ClearFocus then pcall(mc.amount.ClearFocus, mc.amount) end
+end
+
+-- Follows the digits typed into the quantity box (polled with the search box).
+function mc.PollAmount()
+  local edit = mc.amount
+  if not edit or not edit.GetText then return end
+  if mc.buying or mc.tab == "buyback" then
+    if mc.amountFocus then mc.ReleaseAmount() end
+    return
+  end
+  if not mc.AmountFocused() then
+    -- Typing ended: show the clamped quantity (also when the box was left empty).
+    if mc.amountFocus then
+      mc.amountFocus = nil
+      mc.PaintChrome()
+    end
+    return
+  end
+  mc.amountFocus = true
+  local ok, text = pcall(edit.GetText, edit)
+  if not ok or type(text) ~= "string" then return end
+  local digits = string.gsub(text, "%D", "")
+  local n = tonumber(digits)
+  if n then n = math.max(1, math.min(n, mc.MaxQuantity())) end
+  local shown = n and tostring(n) or ""
+  if shown ~= text then pcall(edit.SetText, edit, shown) end
+  if n and n ~= mc.quantity then
+    mc.quantity = n
+    mc.PaintChrome()
+  end
+end
+
 function mc.BuildFooter()
   local frame, k = mc.frame, bw.k
   local inner = mc.width - bw.side * 2
@@ -752,8 +880,7 @@ function mc.BuildFooter()
   box:SetPoint("LEFT", mc.minus, "RIGHT", 6 * k, 0)
   local boxArt = bw.Texture(box, "BACKGROUND", bw.art .. "BoxFrame")
   boxArt:SetAllPoints(box)
-  mc.amount = bw.Text(box, mc.font.tool + 2, bw.light, "CENTER")
-  mc.amount:SetPoint("CENTER", box, "CENTER", 0, 0)
+  mc.amount = mc.BuildAmount(box)
   mc.plus = mc.Button(step, 50, "", nil, function() mc.Step(1) end, mc.font.step)
   mc.plus:SetPoint("LEFT", box, "RIGHT", 6 * k, 0)
   mc.plus.SetText("+")
@@ -859,11 +986,12 @@ function mc.Build()
   local nextTick = 0
   frame:SetScript("OnUpdate", function()
     bw.Drag(mc)
+    mc.MoveAway()
     local now = GetTime()
     if now < nextTick then return end
     nextTick = now + 0.1
-    mc.MoveAway()
     mc.PollSearch()
+    mc.PollAmount()
     if mc.dirty then mc.Refresh() end
   end)
   frame:SetScript("OnHide", function()
@@ -872,6 +1000,7 @@ function mc.Build()
     mc.CloseFilter()
     bw.StopScroll(mc)
     if mc.edit then pcall(mc.edit.ClearFocus, mc.edit) end
+    mc.ReleaseAmount()
     if not mc.quiet and M.MerchantOpen() then M.CallGlobal("CloseMerchant") end
     mc.Conceal(false)
   end)

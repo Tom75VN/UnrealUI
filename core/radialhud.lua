@@ -32,6 +32,7 @@ function H.SetEnabled(on)
   local config = R.Config()
   if not config then return end
   config.hud = on and true or false
+  if U.mobile and on then config.menuHold = false end
   H.Refresh()
 end
 

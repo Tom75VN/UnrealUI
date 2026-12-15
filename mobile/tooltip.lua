@@ -250,6 +250,7 @@ function TT.Hook(name)
   TT.styled[name] = entry
   pcall(frame.HookScript, frame, "OnShow", function()
     if name == "GameTooltip" then pcall(TT.EndFade, frame) end
+    UnrealUIMobile.TranslateGearType(name)
     pcall(TT.Paint, frame, entry, true)
   end)
   if type(frame.IsShown) == "function" and frame:IsShown() then pcall(TT.Paint, frame, entry, true) end
@@ -268,6 +269,7 @@ function TT.Step(elapsed)
     local entry = TT.styled[name]
     local frame = entry and getglobal(name)
     if frame and type(frame.IsShown) == "function" and frame:IsShown() then
+      UnrealUIMobile.TranslateGearType(name)
       pcall(TT.Paint, frame, entry, false)
     end
   end

@@ -1750,8 +1750,8 @@ end
 -- another raid addon or the client's own raid UI can be used instead: with it
 -- off nothing is built at login, and turning it off later hides the frames,
 -- stops both update tickers and leaves every event handler with no cell to
--- touch. UnrealUI never suppresses any native raid frame, so nothing has to be
--- given back. Events cannot be unregistered through U.RegisterEvent, which is
+-- touch. The client's raid frames are switched off through their own option
+-- while these are on, and given back when they go off (SyncClientRaid). Events cannot be unregistered through U.RegisterEvent, which is
 -- why the handlers below are registered once and check rf.running.
 -- ---------------------------------------------------------------------------
 local function RegisterEventsOnce()
@@ -1836,10 +1836,38 @@ local function Stop()
   if rf.party.root then rf.party.root:Hide() end
 end
 
+-- The client's own raid frames (FrameXMLMobile/MobileRaidFrames.lua) would
+-- draw beside these. Their off switch is the saved UI variable
+-- MOBILE_SHOW_RAID_FRAMES ("1"/"0", Options > Interface > Advanced > Raid &
+-- Party), applied by MobileRaidFrames_Update() (client developer, 2026-12-15;
+-- not runtime-verified yet). With these frames on, the client's are switched
+-- off; with them off, the client's come back only if UnrealUI switched them
+-- off (clientRaidHidden). A client without that API is left alone: the
+-- native frame is never hidden directly.
+local function SyncClientRaid()
+  local update = Fn("MobileRaidFrames_Update")
+  if not update then return end
+  local cfg = Config()
+  local current = U.G("MOBILE_SHOW_RAID_FRAMES")
+  local clientOff = current == "0" or current == 0
+  if Enabled() then
+    if clientOff then return end
+    U.SetG("MOBILE_SHOW_RAID_FRAMES", "0")
+    cfg.clientRaidHidden = true
+    pcall(update)
+  elseif cfg.clientRaidHidden then
+    cfg.clientRaidHidden = nil
+    if not clientOff then return end
+    U.SetG("MOBILE_SHOW_RAID_FRAMES", "1")
+    pcall(update)
+  end
+end
+
 -- Follows the Enable setting, under every theme, and the Party Frames
 -- raid-style option, which needs the same ticker without the raid itself.
 local function ApplyEnabled()
   if not rf.ready then return end
+  SyncClientRaid()
   if Enabled() or PartyStyle() then Start() else Stop() end
 end
 

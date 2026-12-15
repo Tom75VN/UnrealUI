@@ -13,6 +13,9 @@
 -- cancel; otherwise it is unbound and gamepadbar.lua clears the target, so it
 -- never opens the Game Menu. X is unbound on an attackable target and
 -- gamepadbar.lua starts the attack; otherwise it is the client's interact.
+-- "Main actions page" (binds.Basic): one of the held pages may carry those four
+-- instead; A / X / Y / B with nothing held are then action slots 53-56, fired
+-- from the press. See .claude/reference/gamepad-buttons.md.
 -- Four spell pages are held: LT, RT, RB and LT + RT, each A, D-pad, X, Y, B
 -- plus L3 / R3 as action buttons 1-10 of the held page.
 --
@@ -87,6 +90,37 @@ end
 -- Action slots of the D-pad with nothing held: action page 5, which no held
 -- page uses.
 binds.dpad = { DL = 49, DU = 50, DR = 51, DD = 52 }
+-- "Main actions page": the held page (LT, RT, RB, LT + RT) that takes the main
+-- actions (A jump, X interact / attack, Y target menu, B cancel) off the
+-- nothing-held buttons, which then hold spells of their own in these four
+-- slots. Not 61-64: those are the touch HUD's extra buttons (hudpins.lua).
+-- 53-56 lie in the touch HUD's optional page 6, as the D-pad's 49-52 lie in 5-6.
+binds.main = { A = 53, X = 54, Y = 55, B = 56 }
+binds.pageOk = { LT = true, RT = true, RB = true, ["LT+RT"] = true }
+
+-- The hold that carries the main actions: "" (nothing held, the default), or
+-- one of binds.pageOk. Kept beside `glyphs` / `off`.
+function binds.Basic()
+  local value = binds.Store().mainPage
+  if binds.pageOk[value] then return value end
+  return ""
+end
+
+function binds.SetBasic(value)
+  if not binds.pageOk[value] then value = nil end
+  binds.Store().mainPage = value
+end
+
+-- Action slot of a button with nothing held, or nil: the D-pad's, and A / X /
+-- Y / B's while the main actions are on a page.
+function binds.MainSlot(id)
+  return binds.dpad[id] or (binds.Basic() ~= "" and binds.main[id]) or nil
+end
+
+-- A / X / Y / B of the basic page are the main actions, not slots.
+function binds.Moved(id)
+  return binds.main[id] ~= nil
+end
 
 function binds.Store()
   if type(UnrealUIGamepadDB) ~= "table" then UnrealUIGamepadDB = {} end
@@ -186,7 +220,26 @@ end
 -- appeared with a hitch, 2026-12-05).
 binds.byPress = { RT = true, RB = true }
 
+-- The LT layer in "main actions" form: A, X, Y and B are the basic actions,
+-- the other slots stay the page's. It is the layer of the hold that carries
+-- them: LT, or LT + RT (which share the client's LT layer and differ only by
+-- the client page). Every other hold keeps the layer of the page LT alone has.
+function binds.LayerBasic(hold, basic)
+  if hold == "LT+RT" then return basic == "LT+RT" end
+  return basic == "LT"
+end
+
+-- A, X, Y, B as the basic actions into `into` (a layer or the base).
+-- B is the client's Escape only while there is something to cancel (`esc`).
+function binds.FillBasic(into, ctx, esc)
+  into.A = "Jump"
+  into.X = not (ctx and ctx.attack) and "INTERACT" or nil
+  into.Y = nil
+  into.B = (not ctx or esc) and "TOGGLEGAMEMENU" or nil
+end
+
 -- `ctx` (gamepadbar.lua, may be nil): esc = something for Escape to cancel,
+-- escMain = the same without a cast or channel (the main B is a spell then),
 -- attack = an attackable target, sit = LB and RB held.
 function binds.Wanted(hold, ctx)
   -- Quick Menu open: every base and layer button unbound; gamepadbar.lua
@@ -195,18 +248,35 @@ function binds.Wanted(hold, ctx)
     return {}, { LT = {}, LB = {}, ["LB+LT"] = {} }
   end
   local original = binds.Store().original
+  local basic = binds.Basic()
   local rewrite = binds.byPress[hold]
   local base, lt, pet = {}, {}, {}
   local n
   for n = 1, table.getn(binds.slots) do
     lt[binds.slots[n]] = "ACTIONBUTTON" .. n
-    pet[binds.slots[n]] = (ctx and ctx.pet and "BONUSACTIONBUTTON" or "ACTIONBUTTON") .. n
   end
-  if not rewrite then
-    base.A = "Jump"
-    base.X = not (ctx and ctx.attack) and "INTERACT" or nil
-    base.B = (not ctx or ctx.esc) and "TOGGLEGAMEMENU" or nil
+  if binds.LayerBasic(hold, basic) then
+    binds.FillBasic(lt, ctx, ctx and ctx.esc)
+  end
+  for n = 1, table.getn(binds.slots) do
+    local id = binds.slots[n]
+    -- Without a pet LB + LT repeats the LT layer, whatever it holds.
+    pet[id] = (ctx and ctx.pet) and ("BONUSACTIONBUTTON" .. n) or lt[id]
+  end
+  if rewrite then
+    -- RT / RB: slot buttons unbound, the bar fires them. On the page that
+    -- carries the main actions A, X and B are those instead; L3 / R3 stay
+    -- slots.
+    if hold == basic then binds.FillBasic(base, ctx, ctx and ctx.esc) end
+  else
     base.LS, base.RS = "TOGGLEAUTORUN", original.base.RS or nil
+    if basic == "" then
+      binds.FillBasic(base, ctx, ctx and ctx.esc)
+    else
+      -- A, X and Y are slots fired from the press. B is Escape only for what
+      -- is not a cast or channel: it must not replace the spell then.
+      base.B = (not ctx or ctx.escMain) and "TOGGLEGAMEMENU" or nil
+    end
   end
   base.LBTAP = "TARGETNEARESTFRIEND"
   -- LT + RT: the LT layer covers every slot, whatever the base holds.
@@ -330,16 +400,31 @@ end
 -- refused write once a second.
 -- Holds that want the same bindings share one state, so moving between them
 -- (an LT tap targets) writes and reads nothing.
-binds.group = { [""] = "", LT = "", RT = "R", RB = "R", ["LT+RT"] = "LT+RT" }
+-- "": nothing held and LT (the base is the same, the LT layer is written for
+-- both). "LT+RT" has its own: with the main actions on LT or LT + RT the two
+-- differ in their LT layer. RT and RB share "R" (A X B L3 R3 unbound), except
+-- the one that carries the main actions, which is a group of its own.
+function binds.Group(hold, basic)
+  if hold == "RT" or hold == "RB" then
+    if hold == basic then return hold end
+    return "R"
+  end
+  if hold == "LT+RT" then return "LT+RT" end
+  return ""
+end
 
--- Only the context buttons changed (same hold group): B, X, LB's A and the
--- pet bar layer.
+-- Only the context buttons changed (same hold group): B, X, the LT layer's own
+-- B and X when it carries the main actions, LB's A and the pet bar layer.
 function binds.ApplyContext(hold, ctx)
   local base, layers = binds.Wanted(hold, ctx)
   local done = true
   if base then
     if not binds.Write(nil, "B", base.B) then done = false end
     if not binds.Write(nil, "X", base.X) then done = false end
+  end
+  if binds.LayerBasic(hold, binds.Basic()) then
+    if not binds.Write("LT", "B", layers.LT.B) then done = false end
+    if not binds.Write("LT", "X", layers.LT.X) then done = false end
   end
   if not binds.Write("LB", "A", layers.LB.A) then done = false end
   -- The pet bar layer: written only when it was saved, failures ignored.
@@ -353,24 +438,36 @@ function binds.ApplyContext(hold, ctx)
   return done
 end
 
--- The state key of the context: B and X matter only where the base holds
--- them (group ""), as does the pet bar layer (LB + LT), sitting only with RB
--- held (group "R").
-function binds.ContextKey(group, ctx)
+-- The state key of the context: what B and X (base or LT layer) and the pet
+-- bar layer (LB + LT) follow in this hold's group, sitting only with RB held.
+function binds.ContextKey(hold, ctx)
   if not ctx then return "" end
-  if group == "" then
-    return (ctx.esc and "e" or "") .. (ctx.attack and "a" or "")
-      .. (ctx.pet and "p" or "")
+  local basic = binds.Basic()
+  local key = ""
+  if hold == "" or hold == "LT" then
+    if basic == "" then
+      key = (ctx.esc and "e" or "") .. (ctx.attack and "a" or "")
+    else
+      -- The main B follows escMain; LT's own layer the full context.
+      key = ctx.escMain and "m" or ""
+      if basic == "LT" then
+        key = key .. (ctx.esc and "e" or "") .. (ctx.attack and "a" or "")
+      end
+    end
+    return key .. (ctx.pet and "p" or "")
   end
-  if group == "R" and ctx.sit then return "s" end
-  return ""
+  if hold == basic then key = (ctx.esc and "e" or "") .. (ctx.attack and "a" or "") end
+  if hold == "RB" and ctx.sit then key = key .. "s" end
+  return key
 end
 
 function binds.Sync(bound, hold, ctx)
-  local group = binds.group[hold] or hold
+  local basic = binds.Basic()
+  -- The main actions page is part of the group: changing it rewrites all.
+  local group = binds.Group(hold, basic) .. "@" .. basic
   -- The Quick Menu is a group of its own: entering or leaving it rewrites all.
   if ctx and ctx.menu then group = "menu" elseif ctx and ctx.auto then group = "auto" end
-  local want = bound and ("on" .. group .. ":" .. binds.ContextKey(group, ctx)) or "off"
+  local want = bound and ("on" .. group .. ":" .. binds.ContextKey(hold, ctx)) or "off"
   if want == binds.done then return end
   local now = GetTime()
   if want == binds.tried and now < binds.nextTry then return end

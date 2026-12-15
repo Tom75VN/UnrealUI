@@ -36,7 +36,7 @@ if not UnrealUI then return end
 local U = UnrealUI
 
 U.name      = "unrealUI"
-U.version   = "0.17.0"
+U.version   = "0.17.1"
 U.modules   = {}       -- name -> module table
 U.moduleOrder = {}     -- load/enable order, registration order
 U.ready     = false    -- set once PLAYER_LOGIN work has run

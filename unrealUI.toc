@@ -2,7 +2,7 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.17.0
+## Version: 0.17.1
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
@@ -73,6 +73,8 @@ core\style.lua
 core\easing.lua
 core\statusbarfx.lua
 core\itemcompare.lua
+# Weapon and armor type names on a translated client; both clients.
+core\geartype.lua
 core\gearadvisor.lua
 core\itemslot.lua
 core\itemsortdata.lua

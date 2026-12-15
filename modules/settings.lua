@@ -2410,6 +2410,32 @@ local function BuildGeneralPage(parent)
   table.insert(widgets, tooltipFadeHold)
   SetShown(tooltipFadeHold, tooltipConfig.followCursor)
 
+  -- Hunters only (core/petfeed.lua); the same saved value as the mobile row.
+  local petFeed = U.petFeed
+  local autoFeed
+  if petFeed and U.petFood and U.petFood.IsHunter() then
+    autoFeed = U.CreateCheckbox(parent, {
+      name = "UnrealUISettingsAutoFeedPet",
+      text = U.L("SETTINGS_AUTO_FEED_PET"),
+      value = petFeed.AutoEnabled(),
+      onChange = function(value) petFeed.SetAutoEnabled(value) end,
+    })
+    autoFeed.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -486 - shift)
+    table.insert(widgets, autoFeed)
+
+    local autoFeedHint = U.CreateSettingsLabel(parent, {
+      size = M.fontSize.small,
+      color = M.color.textDim,
+      inherits = "GameFontNormalSmall",
+      justify = "LEFT",
+    })
+    if autoFeedHint then
+      U.AnchorSettingsDescription(autoFeedHint, autoFeed.box)
+      autoFeedHint:SetText(U.L("SETTINGS_AUTO_FEED_PET_HINT"))
+      table.insert(widgets, autoFeedHint)
+    end
+  end
+
   local function Refresh()
     themes.SetValue(U.GetThemeStyle(), false)
     font.SetValue(U.GetFontChoice("default"), false)
@@ -2427,6 +2453,7 @@ local function BuildGeneralPage(parent)
     tooltipCursor.SetValue(tooltipConfig.followCursor)
     tooltipFadeHold.SetValue(tooltipConfig.fadeHold)
     SetShown(tooltipFadeHold, tooltipConfig.followCursor)
+    if autoFeed then autoFeed.SetValue(petFeed.AutoEnabled()) end
   end
 
   return widgets, Refresh

@@ -86,6 +86,22 @@ function PA.Action(page, index)
   return PA.bar.ViewSlot(page, index)
 end
 
+-- The page carries the main actions in place of that button's slot (setting
+-- "Main actions page"): drawn greyed, assignable to nothing, its presses and
+-- taps ignored. Never on the page of nothing held (there they are slots, or
+-- not shown at all without the setting).
+function PA.Taken(page, index)
+  local bar = PA.bar
+  return page > 0 and page == bar.BasicView()
+    and bar.M.gamepadBinds.Moved(bar.layout[index].id) and true or false
+end
+
+-- Whether B and X are free on the open page: no slot, no main action. Only the
+-- D-pad's page without the setting (B goes back, X takes the change back).
+function PA.Plain(open)
+  return open == 0 and PA.bar.BasicView() == 0
+end
+
 function PA.IndexOf(id)
   local layout = PA.bar.layout
   local n
@@ -285,17 +301,20 @@ function PA.Cross(frame, c, page, onTap)
   return cross
 end
 
--- The D-pad's four alone stand in the middle; a whole page is centred on the
--- bar's two ends.
+-- The D-pad's four alone stand in the middle; a whole page, and the D-pad's
+-- with A X Y B (main actions on a page), is centred on the bar's two ends.
+-- Which slots show depends on the page and the setting, so both are the key.
 function PA.Arrange(cross)
   local bar, c = PA.bar, cross.c
-  local shift = cross.page == 0 and 75 or (bar.reach.left - bar.reach.right) / 2
-  if cross.shift == shift then return end
-  cross.shift = shift
+  local basic = bar.BasicView()
+  local alone = cross.page == 0 and basic == 0
+  local shift = alone and 75 or (bar.reach.left - bar.reach.right) / 2
+  if cross.shift == shift and cross.shown == cross.page and cross.basic == basic then return end
+  cross.shift, cross.shown, cross.basic = shift, cross.page, basic
   local n
   for n = 1, table.getn(cross.slots) do
     local slot = cross.slots[n]
-    local shown = PA.Action(cross.page, n) ~= nil
+    local shown = PA.Action(cross.page, n) ~= nil or PA.Taken(cross.page, n)
     slot:ClearAllPoints()
     slot:SetPoint("CENTER", cross.rims, "CENTER", (slot.spec.x + shift) * c, slot.spec.y * c)
     if shown then
@@ -319,7 +338,24 @@ function PA.PaintCross(cross, what, mark)
   for n = 1, table.getn(cross.slots) do
     local slot = cross.slots[n]
     local action = PA.Action(cross.page, n)
-    if action then
+    local taken = not action and PA.Taken(cross.page, n)
+    if taken ~= (slot.uuiTaken or false) then
+      -- A main action: dim, and no mouse (nothing to assign there).
+      slot.uuiTaken = taken
+      slot:SetAlpha(taken and PA.faded or 1)
+      slot.rim:SetAlpha(taken and PA.faded or 1)
+      slot.glyph:SetAlpha(taken and 0.55 or 1)
+    end
+    if taken then
+      bar.SetIcon(slot.icon, bar.TEXTURES .. bar.takenIcons[slot.spec.id])
+      if slot.state ~= "border" then
+        slot.state = "border"
+        local size = slot.spec.size * cross.c
+        PA.Sized(slot.rim, size)
+        bar.SlotArt(slot.rim, (slot.spec.round and bar.slotArt.round or bar.slotArt.square).border)
+      end
+      PA.Family(slot, family)
+    elseif action then
       bar.SetIcon(slot.icon, PA.Texture(action))
       local state = (mark == n or (what and PA.Same(PA.Read(action), what)))
         and "selected" or "border"
@@ -329,18 +365,23 @@ function PA.PaintCross(cross, what, mark)
         PA.Sized(slot.rim, state == "selected" and size * 80 / 64 or size)
         bar.SlotArt(slot.rim, (slot.spec.round and bar.slotArt.round or bar.slotArt.square)[state])
       end
-      if slot.family ~= family then
-        slot.family = family
-        bar.Glyph(slot.glyph, slot.spec.id)
-        if slot.spec.stick then
-          bar.SlotArt(slot.empty, bar.blank)
-        elseif slot.spec.round then
-          bar.SlotArt(slot.empty, bar.emptyFace[family][slot.spec.id])
-        else
-          bar.SlotArt(slot.empty, bar.emptyDpad[slot.spec.id])
-        end
-      end
+      PA.Family(slot, family)
     end
+  end
+end
+
+-- The slot's button glyph and empty art of the pad family drawn now.
+function PA.Family(slot, family)
+  if slot.family == family then return end
+  local bar = PA.bar
+  slot.family = family
+  bar.Glyph(slot.glyph, slot.spec.id)
+  if slot.spec.stick then
+    bar.SlotArt(slot.empty, bar.blank)
+  elseif slot.spec.round then
+    bar.SlotArt(slot.empty, bar.emptyFace[family][slot.spec.id])
+  else
+    bar.SlotArt(slot.empty, bar.emptyDpad[slot.spec.id])
   end
 end
 
@@ -497,14 +538,30 @@ function PA.Card(page)
   end)
   card.note = bw.Text(card, PA.noteSize, bw.dim, "CENTER")
   if page == 0 then
-    card.note:SetPoint("LEFT", card, "LEFT", 28 * k, 0)
-    bw.FitText(card.note, PA.M.L("PAD_ASSIGN_ALONE"), 200 * k)
+    PA.LayNote(card)
   else
     card.hold = PA.Combo(card, PA.holdGlyph * k, 22)
     card.hold.frame:SetPoint("TOP", card, "TOP", 0, -4 * k)
     card.note:SetPoint("BOTTOM", card, "BOTTOM", 0, 16 * k)
   end
   return card
+end
+
+-- "Nothing held": left of the D-pad's four, or above the eight slots once the
+-- main actions are on a page.
+function PA.LayNote(card)
+  local mode = PA.bar.BasicView() == 0
+  if card.alone == mode then return end
+  card.alone = mode
+  local k = PA.k
+  card.note:ClearAllPoints()
+  if mode then
+    card.note:SetPoint("LEFT", card, "LEFT", 28 * k, 0)
+    PA.M.bags.FitText(card.note, PA.M.L("PAD_ASSIGN_ALONE"), 200 * k)
+  else
+    card.note:SetPoint("TOP", card, "TOP", 0, -6 * k)
+    PA.M.bags.FitText(card.note, PA.M.L("PAD_ASSIGN_ALONE"), 400 * k)
+  end
 end
 
 function PA.Guard(fn, a, b)
@@ -541,8 +598,8 @@ function PA.Paint()
     PA.M.bags.FitText(PA.cards[1].note, stance and PA.M.L("PAD_ASSIGN_STANCE") or "", 150 * PA.k)
   end
   local open = PA.open
-  -- Whether the open page has slots on B and X.
-  local taken = open and open > 0
+  -- Whether the open page has a slot or a main action on B and X.
+  local taken = open ~= nil and not PA.Plain(open)
   PA.cancel.SetText(PA.M.L(open and "PAD_ASSIGN_BACK"
     or PA.spec.clear and "MAILBOX_CLOSE" or "COMMON_CANCEL"))
   PA.bar.Glyph(PA.cancel.icon, taken and "LB" or "B")
@@ -624,6 +681,7 @@ function PA.Start(spec)
   PA.down, PA.done, PA.open, PA.leaving = {}, nil, nil, nil
   PA.page, PA.lit = false, false
   PA.Forget()
+  PA.LayNote(PA.cards[0])
   PA.title:ClearAllPoints()
   PA.name:ClearAllPoints()
   if spec.clear then
@@ -819,7 +877,8 @@ function PA.Press(id)
     return
   end
   local open = PA.open
-  if open and index and PA.Action(open, index) then
+  if open and index and (PA.Action(open, index) or PA.Taken(open, index)) then
+    -- A main action's button picks nothing (PA.Pick), and is no back or undo.
     PA.Pick(open, index)
   elseif id == "X" then
     PA.Undo()

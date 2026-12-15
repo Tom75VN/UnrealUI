@@ -618,7 +618,7 @@ function CR.ReadTip(tip, method, index)
     local left = M.G(CR.NAME .. "ScanTextLeft" .. i)
     local right = M.G(CR.NAME .. "ScanTextRight" .. i)
     local text = M.TooltipRegionText(left)
-    local other = M.TooltipRegionText(right)
+    local other = M.GearTypeText(M.TooltipRegionText(right))
     if text or other then
       local line = { text = text or "", color = left and CR.RegionColor(left) }
       if other then line.right, line.rightColor = other, CR.RegionColor(right) end

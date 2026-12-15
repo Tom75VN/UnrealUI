@@ -4,6 +4,49 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-15
+
+### Added
+
+- Hunter pet: "Feed the pet automatically" option (off) feeds an unhappy pet until happy and warns when food runs out.
+
+#### Mobile
+
+- Action bar: cooldown timer on spell buttons. "Show cooldown timer" option (on), also in Edit mode.
+- Radial menu: "Hold the Quick Menu button" switch (on). "Show a HUD icon" turns it off.
+
+#### Gamepad
+
+- Action bar: "Main actions page" moves jump, interact, target menu and cancel to LT, RT, RB or LT+RT, freeing A, X, Y and B for your spells (Main).
+- Pet: with a pet out, the button hints show that LB + LT opens its bar.
+
+### Changed
+
+#### Mobile
+
+- Merchant: tap the quantity and type the number to buy, instead of pressing + many times.
+
+#### Gamepad
+
+- Action bar: the pet and stance buttons are hidden, as the gamepad bar replaces them.
+
+### Fixed
+
+- Item tooltips: weapon and armor types stayed in English in translated games.
+- Quest rewards: some reward tooltips showed no sell price.
+
+#### Desktop
+
+- Raid frames: the game's own raid frames also showed, duplicating them.
+
+#### Mobile
+
+- Flight map: unrealMap's HD map was missing on the Eastern Kingdoms.
+- Merchant: stray item names and prices appeared on the left while selling.
+- Quest window: reward details showed no vendor price.
+- Character: the quantity of thrown weapons was not shown on the ranged slot.
+- Action bar: the page "1" button blinked while the HUD was hidden.
+
 ## [0.17.0] - 2026-12-14
 
 ### Added

@@ -619,6 +619,8 @@ function B.BuildPanel(n, frame, contentTop)
     function(value) arc.SetPages(value) end)
   local collapse = Check("Collapse", M.L("HUD_COLLAPSE"), M.L("HUD_COLLAPSE_HINT"),
     arc.Collapsible(), function(value) arc.SetCollapsible(value) end)
+  local timer = Check("CooldownText", M.L("HUD_COOLDOWN_TEXT"), M.L("HUD_COOLDOWN_TEXT_HINT"),
+    M.hudCooldown.TextEnabled(), function(value) M.hudCooldown.SetTextEnabled(value) end)
   -- The bar's own settings under a heading of their own, as "Action bars".
   local function Heading(text)
     local label = U.CreateSettingsLabel(frame, {})
@@ -692,6 +694,7 @@ function B.BuildPanel(n, frame, contentTop)
     if styled.SetEnabled then styled.SetEnabled(arc.Bar()) end
     pages.SetValue(not arc.PagesOff())
     collapse.SetValue(arc.Collapsible())
+    timer.SetValue(M.hudCooldown.TextEnabled())
     for key in pairs(flags) do
       local flag = flags[key]
       flag.widget.SetValue((B.Flag(n, key) and true or false) ~= (flag.inverse and true or false))

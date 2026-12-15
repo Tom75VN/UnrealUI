@@ -1161,6 +1161,7 @@ local function RefreshCompareTooltip(index, force)
     compareStyledFor[index] = nil
     return
   end
+  U.TranslateGearType(name)
 
   -- SetInventoryItem uses the item name on line 1; native compare setters add
   -- CURRENTLY_EQUIPPED first and put the item name on line 2. Track both so a
@@ -2467,6 +2468,8 @@ local function RefreshTooltip(force)
   end
 
   placement.Apply(tooltip)
+  -- Before styling and measuring: the client names the gear type in English.
+  U.TranslateGearType("GameTooltip")
 
   local nameLabel, tooltipName = LineText(1)
 
@@ -2723,6 +2726,8 @@ function TT.OnEnable()
 
   U.RegisterUpdate("tooltip.player-style", 0.10, function()
     RefreshTooltip(false)
+    -- A clicked chat link; this module does not style it.
+    U.TranslateGearType("ItemRefTooltip")
     local compareIndex
     for compareIndex = 1, 2 do
       RefreshCompareTooltip(compareIndex, false)

@@ -369,7 +369,7 @@ function AH.ReadTip(tip, method, pair)
   for i = 1, math.min(ok and Number(count) or 0, 30) do
     local left = M.G(NAME .. "ScanTextLeft" .. i)
     local right = M.G(NAME .. "ScanTextRight" .. i)
-    local text, other = M.TooltipRegionText(left), M.TooltipRegionText(right)
+    local text, other = M.TooltipRegionText(left), M.GearTypeText(M.TooltipRegionText(right))
     if text or other then
       local line = { text = text or "", color = left and AH.RegionColor(left) }
       if other then line.right, line.rightColor = other, AH.RegionColor(right) end

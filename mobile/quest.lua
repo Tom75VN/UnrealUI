@@ -123,6 +123,9 @@ end
 -- ---------------------------------------------------------------------------
 function q.ReadTip(tip, kind, index)
   if not pcall(tip.SetQuestItem, tip, kind, index) then return nil end
+  -- The filled tooltip's own link, for when GetQuestItemLink gives none.
+  local okItem, _, link = pcall(function() return tip:GetItem() end)
+  q.tipLink = okItem and type(link) == "string" and link or nil
   local ok, count = pcall(tip.NumLines, tip)
   count = ok and tonumber(count) or 0
   local lines = {}
@@ -133,7 +136,7 @@ function q.ReadTip(tip, kind, index)
     if text then
       local color = { left:GetTextColor() }
       if dt.IsEffect(text) then color = dt.green end
-      local right = M.TooltipRegionText(M.G(q.scanner .. "TextRight" .. i))
+      local right = M.GearTypeText(M.TooltipRegionText(M.G(q.scanner .. "TextRight" .. i)))
       local joined = right and (text .. "  -  " .. right) or text
       table.insert(lines, { text = joined, left = text, right = right, color = color })
     end
@@ -160,6 +163,7 @@ function q.ShowInfo(kind, index)
     q.infoLines = {}
   end
   if q.tip == nil then q.tip = M.CreateScannerTooltip(q.scanner) or false end
+  q.tipLink = nil
   local lines = q.tip and M.ScanWithTooltip(q.tip, q.ReadTip, kind, index)
   if type(lines) ~= "table" or table.getn(lines) == 0 then
     local ok, name = M.CallGlobal("GetQuestItemInfo", kind, index)
@@ -188,6 +192,28 @@ function q.ShowInfo(kind, index)
     end
   end
   for i = used + 1, table.getn(q.infoLines) do q.infoLines[i]:Hide() end
+
+  -- The vendor price of the stack, as the bag details show it.
+  local sell = M.ItemSellPrice(okLink and link or q.tipLink)
+  if sell and not q.sellMoney then
+    q.sellLabel = bw.Text(q.info, q.infoSize, bw.dim)
+    q.sellMoney = bw.Money(q.info, q.infoSize)
+  end
+  if sell then
+    local okInfo, _, _, number = M.CallGlobal("GetQuestItemInfo", kind, index)
+    local stack = math.max(1, okInfo and tonumber(number) or 1)
+    local middle = -(y + pitch / 2) * k
+    q.sellLabel:ClearAllPoints()
+    q.sellLabel:SetPoint("LEFT", q.info, "TOPLEFT", 20 * k, middle)
+    q.sellLabel:SetText(M.L("BAGS_DETAIL_VENDOR"))
+    q.sellLabel:Show()
+    q.sellMoney.Set(sell * stack, "LEFT", q.info, "TOPLEFT",
+                    20 * k + bw.TextWidth(q.sellLabel) + 12 * k, middle, true)
+    y = y + pitch
+  elseif q.sellMoney then
+    q.sellLabel:Hide()
+    q.sellMoney.Hide()
+  end
   q.info:SetHeight((y + 22) * k)
   q.info:Show()
   q.inspect = kind .. index

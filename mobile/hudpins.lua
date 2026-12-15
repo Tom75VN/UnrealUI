@@ -178,6 +178,8 @@ function P.BuildPanel(frame)
       function(value) arc.SetPages(value) end, true },
     { "Collapse", "HUD_COLLAPSE", function() return arc.Collapsible() end,
       function(value) arc.SetCollapsible(value) end },
+    { "CooldownText", "HUD_COOLDOWN_TEXT", function() return M.hudCooldown.TextEnabled() end,
+      function(value) M.hudCooldown.SetTextEnabled(value) end },
   }
   for i = 1, table.getn(specs) do
     local spec = specs[i]
