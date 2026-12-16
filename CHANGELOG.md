@@ -4,6 +4,46 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-16
+
+### Added
+
+- Action bars: "Auto-fill skills and ranks" option adds new abilities and higher ranks (on).
+- Chat: each tab now types into its own channel: Raid, then Party, then Guild.
+- Chat: history is kept across reloads and relogs, with a setting to turn it off or clear it.
+- Game Settings: Warfront has its own category, like Unreal Quest and Unreal Map.
+- Nameplates: "Name alignment" option to put the name left, center or right (left).
+
+#### Mobile
+
+- Character: "Gear Sets" button to save and swap outfits, with arrows on each slot to change one piece from your bags.
+- Emotes: "Customize HUD" button to put emotes on screen, moved by holding their icon.
+- Edit mode: move the world tooltip with its own anchor.
+- Quick Menu: "Emotes" button in the Game Menu tab opens the Emotes window.
+
+### Changed
+
+- Minimap: the grouped icons menu opens when you hover the button, no click needed.
+
+#### Desktop
+
+- World map: the "Zoom" hint sits at the left of the header, no longer over the buttons.
+
+### Fixed
+
+- Edit mode: the cast bar's width and height went back to default after a reload.
+- Minimap: the grouped icons button reacted poorly to the mouse and stayed highlighted after a drag.
+- Edit mode: arrow key bindings could stay off after a crash while moving a frame.
+
+#### Desktop
+
+- Loot: the window could open darkened, with no item or close button clickable.
+
+#### Mobile
+
+- Aspect bar: an aspect could show the wrong icon again after a reload.
+- Chat: a technical "unrealUI gamepad connected=false" line appeared at login.
+
 ## [0.17.1] - 2026-12-15
 
 ### Added

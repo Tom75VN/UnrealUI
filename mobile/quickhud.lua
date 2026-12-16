@@ -11,6 +11,10 @@
 -- ring, sized as qa.StyleRound at the Quick Menu button's size. By default they line up left of
 -- the Quick Menu button; holding one moves it (quickmove.lua). They show only
 -- while the Quick Menu button does, and glow while their window is open.
+--
+-- Emotes pinned from the Emotes window (emotes.lua, "Customize HUD"; user
+-- request 2026-12-16) follow them in the same line: the emote's picture rounded
+-- as a spell's, a tap performs it.
 
 if not UnrealUIMobile then return end
 
@@ -27,6 +31,7 @@ hud.discPath = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\hud-menu-d
 hud.iconShare = 0.9   -- icon cell side / disc diameter
 hud.pitch = 82        -- reference pixels between default centres (qa.menuScreen)
 hud.buttons = {}
+hud.emotes, hud.emoteList = {}, {} -- by token; in creation order
 
 local function Global(name)
   if getglobal then return getglobal(name) end
@@ -46,6 +51,37 @@ local function Saved()
   if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
   if type(UnrealUIMobileDB.hudMenu) ~= "table" then UnrealUIMobileDB.hudMenu = {} end
   return UnrealUIMobileDB.hudMenu
+end
+
+-- Per character: emote tokens in the order pinned.
+local function SavedEmotes()
+  if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
+  if type(UnrealUIMobileDB.hudEmotes) ~= "table" then UnrealUIMobileDB.hudEmotes = {} end
+  return UnrealUIMobileDB.hudEmotes
+end
+
+local function EmoteIndex(token)
+  local saved = SavedEmotes()
+  local n
+  for n = 1, table.getn(saved) do
+    if saved[n] == token then return n end
+  end
+  return nil
+end
+
+function hud.IsEmoteOn(token)
+  return EmoteIndex(token) ~= nil
+end
+
+function hud.ToggleEmote(token)
+  local index = EmoteIndex(token)
+  if index then
+    table.remove(SavedEmotes(), index)
+    if qa.mover then qa.mover.Forget("emote:" .. token) end
+  else
+    table.insert(SavedEmotes(), token)
+  end
+  hud.Update()
 end
 
 -- The mover's key; the slots use numbers.
@@ -104,6 +140,45 @@ function hud.Create(entry)
   return st
 end
 
+-- The picture is cut round in strips (roundbuttons.lua, which also keeps them
+-- on the ring through rescales); `plain`: no action slot to tint it by.
+function hud.CreateEmote(token)
+  local b = CreateFrame("Button", "UnrealUIMobileHudEmote" .. token, UIParent)
+  local st = { button = b, token = token, key = "emote:" .. token, strips = {}, inDisc = {},
+    disc = round.stripDisc, view = round.ringView, plain = true }
+  b:SetFrameStrata("MEDIUM")
+  b:EnableMouse(true)
+  local n
+  for n = 1, round.strips do
+    st.strips[n] = b:CreateTexture(nil, "BACKGROUND")
+  end
+  st.ring = b:CreateTexture(nil, "ARTWORK")
+  st.ring:SetTexture(round.ringPath)
+  st.ring:SetPoint("CENTER", b, "CENTER", 0, 0)
+  b:SetScript("OnClick", function()
+    if qa.mover then
+      if qa.mover.Swallow(st.key) then return end
+      qa.mover.Release(st.key)
+    end
+    if type(DoEmote) == "function" then pcall(DoEmote, token) end
+  end)
+  hud.emotes[token] = st
+  table.insert(hud.emoteList, st)
+  pcall(round.burst.Install, b:GetName())
+  return st
+end
+
+-- Asked again until the client has the emote's own picture.
+function hud.SetEmoteIcon(st)
+  if st.real or not M.emotes then return end
+  local path, real = M.emotes.Icon(st.token)
+  st.real = real
+  if st.path == path then return end
+  st.path = path
+  local n
+  for n = 1, round.strips do st.strips[n]:SetTexture(path) end
+end
+
 -- The Quick Menu button's own size in UIParent units: its Edit Mode scale is
 -- its alone.
 function hud.Size()
@@ -131,6 +206,15 @@ function hud.Layout(st, size)
   st.icon:SetHeight(disc * hud.iconShare)
   st.halo:SetWidth(disc / qa.haloShare)
   st.halo:SetHeight(disc / qa.haloShare)
+end
+
+function hud.LayoutEmote(st, size)
+  if st.width ~= size then
+    st.width = size
+    st.button:SetWidth(size)
+    st.button:SetHeight(size)
+  end
+  round.Layout(st.button, st)
 end
 
 -- `index` places left of the Quick Menu button, as qa.PlaceMenu.
@@ -173,16 +257,27 @@ function hud.ClearOnce()
   end
   if type(UnrealUIMobileDB) == "table" then
     UnrealUIMobileDB.hudMenu = nil
+    UnrealUIMobileDB.hudEmotes = nil
     UnrealUIMobileDB.quickMove = nil -- places of the buttons taken off
   end
   U.SetMobileQuickHudCleared()
+end
+
+-- Where the player moved it, else its default place; then shown.
+function hud.Show(b, key, index)
+  if M.hudArc then M.hudArc.Lift(b) end
+  local mv = qa.mover
+  if mv then pcall(mv.Attach, key, b, true) end
+  if not (mv and (mv.Moved(key) or mv.index == key)) then
+    hud.PlaceDefault(b, index)
+  end
+  b:Show()
 end
 
 function hud.Update()
   local menu = Global("QuickActionsButton")
   -- Off with a controller (user request 2026-12-06).
   local visible = menu and menu:IsVisible() and not qa.PadHidden() and true or false
-  local mv = qa.mover
   local size = hud.Size()
   local index = 0
   local n
@@ -194,19 +289,28 @@ function hud.Update()
       index = index + 1
       if not st then st = hud.Create(entry) end
       hud.Layout(st, size)
-      local b = st.button
-      if M.hudArc then M.hudArc.Lift(b) end
-      local key = hud.Key(entry)
-      if mv then pcall(mv.Attach, key, b, true) end
-      if not (mv and (mv.Moved(key) or mv.index == key)) then
-        hud.PlaceDefault(b, index)
-      end
       local window = entry.window and Global(entry.window)
       if window and window:IsShown() then st.halo:Show() else st.halo:Hide() end
-      b:Show()
+      hud.Show(st.button, hud.Key(entry), index)
     elseif st then
       st.button:Hide()
     end
+  end
+  local saved = SavedEmotes()
+  for n = 1, table.getn(hud.emoteList) do hud.emoteList[n].wanted = nil end
+  if visible then
+    for n = 1, table.getn(saved) do
+      local st = hud.emotes[saved[n]] or hud.CreateEmote(saved[n])
+      st.wanted = true
+      index = index + 1
+      hud.SetEmoteIcon(st)
+      hud.LayoutEmote(st, size)
+      hud.Show(st.button, st.key, index)
+    end
+  end
+  for n = 1, table.getn(hud.emoteList) do
+    local st = hud.emoteList[n]
+    if not st.wanted then st.button:Hide() end
   end
 end
 

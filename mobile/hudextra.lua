@@ -96,6 +96,16 @@ function extra.PageSlot(page, i)
   return (page - 1) * extra.perPage + i
 end
 
+-- Where core/autorank.lua puts a new ability: pages 1-4, page 1 as shown.
+-- Pages 5-6 stay the player's (the pad bar's D-pad sits there).
+function UnrealUI.AutoRankSlots()
+  local slots, page, i = {}, nil, nil
+  for page = 1, 4 do
+    for i = 1, extra.perPage do table.insert(slots, extra.PageSlot(page, i)) end
+  end
+  return slots
+end
+
 -- Edit Mode's "Clear slot" (hudarc.lua, hudpins.lua, hudbar.lua panels): shown
 -- while the selected button's action slot holds something.
 function extra.Filled(action)

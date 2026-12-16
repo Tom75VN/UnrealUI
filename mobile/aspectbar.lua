@@ -77,7 +77,8 @@ function A.IconFor(name, spellIcon)
   local lower = string.lower(name)
   local config = A.Config()
   local learned = config and type(config.icons) == "table" and config.icons[lower]
-  return learned or A.override[lower] or spellIcon
+  if type(learned) == "string" then return (string.gsub(learned, "|", "\\")) end
+  return A.override[lower] or spellIcon
 end
 
 function A.Enabled()
@@ -344,7 +345,8 @@ function A.Learn(key, texture, index)
       local config = A.Config()
       if config then
         if type(config.icons) ~= "table" then config.icons = {} end
-        config.icons[name] = texture
+        -- "|" for "\": core/config.lua drops a saved string with a backslash.
+        config.icons[name] = (string.gsub(texture, "\\", "|"))
       end
       A.Request()
     end

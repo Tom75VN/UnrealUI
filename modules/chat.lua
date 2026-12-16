@@ -775,6 +775,53 @@ local function BuildSettingsPage(parent)
     table.insert(widgets, shadowHint)
   end
 
+  local history = U.chatHistory
+  local keep
+  if history then
+    keep = U.CreateCheckbox(parent, {
+      name = "UnrealUISettingsChatHistory",
+      text = U.L("SETTINGS_CHAT_HISTORY"),
+      value = history.Enabled(),
+      onChange = function(value) history.SetEnabled(value and true or false) end,
+    })
+    keep.SetPoint("TOPLEFT", shadow.box, "BOTTOMLEFT", 0,
+                  -(U.SettingsDescriptionDrop(shadowHint) + 16))
+    table.insert(widgets, keep)
+
+    local keepHint = U.CreateSettingsLabel(parent, {
+      size = M.fontSize.small,
+      color = M.color.textDim,
+      inherits = "GameFontNormalSmall",
+      justify = "LEFT",
+      width = U.SETTINGS_PAGE_WIDTH,
+    })
+    if keepHint then
+      U.AnchorSettingsDescription(keepHint, keep.box)
+      keepHint:SetText(U.L("SETTINGS_CHAT_HISTORY_HINT"))
+      table.insert(widgets, keepHint)
+    end
+
+    local clear = U.CreateButton(parent, {
+      name = "UnrealUISettingsChatHistoryClear",
+      text = U.L("SETTINGS_CHAT_HISTORY_CLEAR"),
+      width = 180,
+      onClick = function()
+        U.ShowConfirm({
+          owner = "settings.chat-history-clear",
+          centered = true,
+          text = U.L("SETTINGS_CHAT_HISTORY_CLEAR_ASK"),
+          detail = U.L("COMMON_CANNOT_BE_UNDONE"),
+          acceptText = U.L("SETTINGS_CHAT_HISTORY_CLEAR"),
+          cancelText = U.L("COMMON_CLOSE"),
+          onAccept = U.ClearChatHistory,
+        })
+      end,
+    })
+    clear:SetPoint("TOPLEFT", keep.box, "BOTTOMLEFT", 0,
+                   -(U.SettingsDescriptionDrop(keepHint) + 10))
+    table.insert(widgets, clear)
+  end
+
   local function Refresh()
     background.SetValue(config.backgroundEnabled)
     backgroundAlpha.SetValue(config.backgroundAlpha)
@@ -782,6 +829,7 @@ local function BuildSettingsPage(parent)
     backgroundAlpha.SetEnabled(config.backgroundEnabled)
     backgroundHoverAlpha.SetEnabled(config.backgroundEnabled)
     shadow.SetValue(config.noTextShadow)
+    if keep then keep.SetValue(history.Enabled()) end
   end
   return widgets, Refresh
 end
@@ -874,6 +922,8 @@ function Chat:OnEnable()
   end
 
   HookInputColor()
+  -- Mobile reads its own tabs (mobile/chattabs.lua).
+  if U.chatChannel and not U.mobile then U.chatChannel.HookDesktop() end
 
   CreateGrip()
   U.ApplyChatAppearance()

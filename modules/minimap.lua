@@ -732,6 +732,14 @@ end
 -- Re-points the input over the visible button, so the next press lands on it.
 function rim.AttachInput(button, input)
   pcall(input.ClearAllPoints, input)
+  local pad = input.hitPad
+  if pad and pad ~= 0 then
+    -- Wider than the button: the artwork drawn around it also takes the mouse.
+    local grow = pad * rim.Ratio(input, button)
+    pcall(input.SetPoint, input, "TOPLEFT", button, "TOPLEFT", -grow, grow)
+    pcall(input.SetPoint, input, "BOTTOMRIGHT", button, "BOTTOMRIGHT", grow, -grow)
+    return
+  end
   pcall(input.SetAllPoints, input, button)
 end
 
@@ -745,6 +753,7 @@ function rim.DetachInput(button, input)
     return false
   end
   local ratio = rim.Ratio(input, button)  -- button units -> UIParent units
+  width = width + 2 * (input.hitPad or 0)
   pcall(input.ClearAllPoints, input)
   input:SetWidth(width * ratio)
   input:SetHeight(width * ratio)
@@ -899,16 +908,47 @@ end
 -- its own state, so the two icons never share a drag.
 --
 -- opts: name, updateId, getAngle(), setAngle(degrees), onClick(),
--- onHover(on), onPress(on), onDragStart(); all optional but the first three.
+-- onHover(on), onPress(on), onDragStart(), hitPad (button units the input
+-- extends past the button); all optional but the first three.
 function rim.MakeDraggable(button, opts)
   local state = { dragging = false, gesture = nil, angle = nil }
   local input = CreateFrame("Button", opts.name, UIParent)
+  input.hitPad = opts.hitPad
   rim.AttachInput(button, input)
   pcall(input.EnableMouse, input, true)
   pcall(input.RegisterForDrag, input, "LeftButton")
+  -- A UIParent child at the default strata sits under the Minimap and its
+  -- border art, which keep their mouse: part of the icon never got hover or
+  -- click. Raised as the grouped settings button's input is (rim.SetGrouped).
+  pcall(input.SetFrameStrata, input, "DIALOG")
+  local minimap = U.G("Minimap")
+  local levelOk, level = false, nil
+  if minimap then levelOk, level = pcall(minimap.GetFrameLevel, minimap) end
+  pcall(input.SetFrameLevel, input, (levelOk and type(level) == "number" and level or 0) + 20)
 
   local function Call(fn, value)
     if type(fn) == "function" then fn(value) end
+  end
+
+  -- Whether the cursor is inside the input's rect (UIParent space).
+  local function CursorInside()
+    if type(GetCursorPosition) ~= "function" then return false end
+    local ok, cx, cy = pcall(GetCursorPosition)
+    local scaleOk, scale = pcall(input.GetEffectiveScale, input)
+    if not ok or not scaleOk or type(cx) ~= "number" or type(cy) ~= "number" or
+       type(scale) ~= "number" or scale == 0 then
+      return false
+    end
+    local lOk, left = pcall(input.GetLeft, input)
+    local rOk, right = pcall(input.GetRight, input)
+    local bOk, bottom = pcall(input.GetBottom, input)
+    local tOk, top = pcall(input.GetTop, input)
+    if not (lOk and rOk and bOk and tOk) or type(left) ~= "number" or
+       type(right) ~= "number" or type(bottom) ~= "number" or type(top) ~= "number" then
+      return false
+    end
+    cx, cy = cx / scale, cy / scale
+    return cx >= left and cx <= right and cy >= bottom and cy <= top
   end
 
   local function Track()
@@ -953,6 +993,8 @@ function rim.MakeDraggable(button, opts)
     else
       rim.Place(button, opts.getAngle())
     end
+    -- OnLeave was skipped while dragging: drop a hover the cursor no longer has.
+    Call(opts.onHover, CursorInside())
   end
 
   input:SetScript("OnEnter", function() Call(opts.onHover, true) end)

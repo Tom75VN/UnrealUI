@@ -919,7 +919,16 @@ local GLOBALS = {
   { key = "showCount",    textKey = "ABC_SHOW_COUNT" },
   { key = "showCooldown", textKey = "ABC_SHOW_COOLDOWN" },
   { key = "showGCD",      textKey = "ABC_SHOW_GCD" },
+  -- Stored by core/autorank.lua, not with the bar settings.
+  { key = "autoRank",     textKey = "ABC_AUTO_RANK",
+    get = function() return U.AutoRankEnabled() end,
+    set = function(value) U.SetAutoRankEnabled(value) end },
 }
+
+local function GlobalValue(spec)
+  if spec.get then return spec.get() end
+  return U.GetActionBarGlobal(spec.key)
+end
 
 local function BuildGeneralPage(parent)
   local widgets = {}
@@ -939,9 +948,13 @@ local function BuildGeneralPage(parent)
     local check = U.CreateCheckbox(parent, {
       name = "UnrealUIActionBarConfigGlobal" .. spec.key,
       text = U.L(spec.textKey),
-      value = U.GetActionBarGlobal(spec.key),
+      value = GlobalValue(spec),
       onChange = function(value)
-        U.SetActionBarGlobal(spec.key, value)
+        if spec.set then
+          spec.set(value)
+        else
+          U.SetActionBarGlobal(spec.key, value)
+        end
       end,
     })
     check.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -34 - (i - 1) * 26)
@@ -999,7 +1012,7 @@ local function BuildGeneralPage(parent)
     local j
     for j = 1, table.getn(GLOBALS) do
       local key = GLOBALS[j].key
-      if controls[key] then controls[key].SetValue(U.GetActionBarGlobal(key)) end
+      if controls[key] then controls[key].SetValue(GlobalValue(GLOBALS[j])) end
     end
   end
 

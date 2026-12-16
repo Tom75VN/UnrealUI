@@ -123,6 +123,7 @@ end
 
 -- True when tab `index` shows `kind`; everything before the tabs are loaded.
 function TB.Shows(index, kind)
+  if kind == "history" then return true end -- the mark under restored lines
   local saved = TB.Saved()
   if not saved then return true end
   local tab = saved.tabs[index]
@@ -216,6 +217,44 @@ function TB.Entry(back)
   return TB.log[math.mod(TB.head - 1 - back + TB.KEEP * 2, TB.KEEP) + 1]
 end
 
+-- History across /reload (core/chathistory.lua) -----------------------------
+
+function TB.History()
+  return UnrealUI and UnrealUI.chatHistory
+end
+
+-- Puts the saved lines before this session's in the kept messages. True when
+-- there were any, so the chat has to be filled again.
+function TB.Restore()
+  local H = TB.History()
+  if not H or not H.Enabled() then return false end
+  local early, back, n, e = {}, nil, nil, nil
+  for back = TB.count - 1, 0, -1 do
+    e = TB.Entry(back)
+    table.insert(early, { kind = e.kind, text = e.text, r = e.r, g = e.g,
+      b = e.b, id = e.id, hold = e.hold })
+  end
+  local saved = H.Lines("mobile")
+  local count = table.getn(saved)
+  if count > 0 then
+    TB.head, TB.count = 0, 0
+    for n = 1, count do
+      e = saved[n]
+      if H.Valid(e) then TB.Keep(e.kind or "system", e.text, e.r, e.g, e.b) end
+    end
+    TB.Keep("history", M.L("CHAT_HISTORY_MARK"), 1, 0.82, 0)
+    for n = 1, table.getn(early) do
+      e = early[n]
+      TB.Keep(e.kind, e.text, e.r, e.g, e.b, e.id, e.hold)
+    end
+  end
+  for n = 1, table.getn(early) do
+    e = early[n]
+    H.Add("mobile", H.MOBILE_KEEP, e.text, e.r, e.g, e.b, e.kind)
+  end
+  return count > 0
+end
+
 function TB.OnMessage(frame, text, r, g, b, id, hold)
   if TB.replaying then return TB.inner(frame, text, r, g, b, id, hold) end
   if type(text) ~= "string" or text == "" then
@@ -223,6 +262,9 @@ function TB.OnMessage(frame, text, r, g, b, id, hold)
   end
   local kind = TB.Kind(id)
   TB.Keep(kind, text, r, g, b, id, hold)
+  -- Before the tabs are loaded, TB.Restore saves them.
+  local H = TB.History()
+  if TB.loaded and H then H.Add("mobile", H.MOBILE_KEEP, text, r, g, b, kind) end
   local active, saved = TB.Active()
   if saved then TB.MarkUnread(saved, active, kind) end
   if TB.Shows(active, kind) then
@@ -264,9 +306,11 @@ function TB.Replay()
   end
   TB.replaying = true
   if first then
+    local above = false -- the history mark needs a line of this tab above it
     for back = first, 0, -1 do
       local e = TB.Entry(back)
-      if e and TB.Shows(active, e.kind) then
+      if e and TB.Shows(active, e.kind) and (above or e.kind ~= "history") then
+        above = true
         pcall(TB.inner, frame, e.text, e.r, e.g, e.b, e.id, e.hold)
       end
     end
@@ -286,6 +330,34 @@ function TB.MarkUnread(saved, active, kind)
     end
   end
   if TB.dirty and TB.strip then TB.Paint() end
+end
+
+-- The open tab's channel in the input (core/chatchannel.lua) -----------------
+
+TB.channelTypes = { say = "SAY", yell = "YELL", whisper = "WHISPER",
+  party = "PARTY", raid = "RAID", guild = "GUILD", channel = "CHANNEL" }
+
+function TB.ChannelTab()
+  local active, saved = TB.Active()
+  local tab = saved and saved.tabs[active]
+  local C = UnrealUI and UnrealUI.chatChannel
+  if not tab or not C then return false end
+  local key, on
+  for key, on in pairs(tab.cats) do
+    if on and TB.channelTypes[key] then C.shows[TB.channelTypes[key]] = true end
+  end
+  -- Numbered channels are one kind here: the first joined one.
+  if C.shows.CHANNEL and type(GetChannelList) == "function" then
+    local ok, id = pcall(GetChannelList)
+    if ok and tonumber(id) then C.channel = tonumber(id) end
+  end
+  return true
+end
+
+-- After a tab is picked or filtered with the input open.
+function TB.ApplyChannel()
+  local C = UnrealUI and UnrealUI.chatChannel
+  if C and chat.InputOpen() then C.Apply(true) end
 end
 
 -- Tabs -----------------------------------------------------------------------
@@ -319,6 +391,7 @@ function TB.Select(index)
   TB.CloseFilter()
   TB.Replay()
   TB.Paint()
+  TB.ApplyChannel()
 end
 
 function TB.AddTab()
@@ -340,6 +413,7 @@ function TB.RemoveTab(index)
   TB.CloseFilter()
   TB.Replay()
   TB.Layout(true)
+  TB.ApplyChannel()
 end
 
 function TB.Toggle(index, key)
@@ -764,9 +838,11 @@ function TB.OpenFilter(index)
 end
 
 function TB.CloseFilter()
+  local edited = TB.editing
   TB.editing = nil
   if TB.panel then TB.panel:Hide() end
   TB.Layout()
+  if edited then TB.ApplyChannel() end
 end
 
 -- Hooks into mobile/chat.lua -------------------------------------------------
@@ -801,6 +877,15 @@ end
 
 TB.Wrap()
 
+if TB.History() then
+  TB.History().OnClear = function()
+    TB.head, TB.count = 0, 0
+    TB.unread = {}
+    TB.Replay()
+    if TB.strip then TB.Paint() end
+  end
+end
+
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("VARIABLES_LOADED")
 loader:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -808,7 +893,11 @@ loader:SetScript("OnEvent", function()
   TB.Wrap()
   if TB.loaded then return end
   TB.loaded = true
+  if UnrealUI and UnrealUI.chatChannel then
+    UnrealUI.chatChannel.Hook(TB.ChannelTab)
+  end
+  local restored = TB.Restore()
   local active = TB.Active()
-  if active ~= 1 then TB.Replay() end
+  if restored or active ~= 1 then TB.Replay() end
   TB.Layout(true)
 end)

@@ -2322,11 +2322,21 @@ function nudgeKeys.Call(name, a1, a2)
   return result
 end
 
+-- Saved flat, key -> command: core/config.lua keeps one level of nesting in
+-- module settings, so a saved list of { key, command } is dropped on reload.
 function nudgeKeys.Store(held)
   local config = MoverConfig()
-  if held then config.heldKeys = held end
+  if held then
+    local map, i = {}, nil
+    for i = 1, table.getn(held) do map[held[i].key] = held[i].command end
+    config.heldKeys = map
+  end
   if type(config.heldKeys) ~= "table" then config.heldKeys = {} end
-  return config.heldKeys
+  local list, key, command = {}, nil, nil
+  for key, command in pairs(config.heldKeys) do
+    table.insert(list, { key = key, command = command })
+  end
+  return list
 end
 
 function nudgeKeys.Hold()

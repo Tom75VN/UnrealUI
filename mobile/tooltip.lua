@@ -39,6 +39,10 @@ local TT = {
   -- The border's corner art is 64 texels: a short tooltip gets a thinner rim
   -- rather than corners that overlap.
   CORNER = 64,
+  -- The Edit Mode anchor: mover id and its box in UIParent units.
+  ID = "mobiletooltip",
+  ANCHOR_W = 180,
+  ANCHOR_H = 64,
   TICK = 0.05,
   elapsed = 0,
   styled = {},
@@ -242,6 +246,67 @@ function TT.FadeStep()
   TT.SetFadeAlpha(frame, value)
 end
 
+-- World tooltip anchor (user request 2026-12-15): an owned, empty frame the
+-- shared mover drags in Edit Mode, as the desktop tooltip module does
+-- (modules/tooltip.lua placement.Register). The tooltip itself is transient
+-- and is placed against this guide, never parented to it.
+-- Mobile placement of GameTooltip is NOT measured: the takeover below assumes
+-- the desktop default (ANCHOR_NONE, UIParent BOTTOMRIGHT) and does nothing
+-- when the client gives the tooltip any other anchor.
+function TT.Register()
+  if TT.anchor then return true end
+  local U = UnrealUI
+  if not U or not U.db or type(U.RegisterMover) ~= "function" then return false end
+  local default = { point = "BOTTOMRIGHT", relativePoint = "BOTTOMRIGHT", x = -103, y = 97 }
+  local anchor = CreateFrame("Frame", "UnrealUIMobileTooltipAnchor", UIParent)
+  anchor:SetFrameStrata("LOW")
+  anchor:SetWidth(TT.ANCHOR_W)
+  anchor:SetHeight(TT.ANCHOR_H)
+  anchor:SetPoint(default.point, UIParent, default.relativePoint, default.x, default.y)
+  anchor:EnableMouse(false)
+  TT.anchor = anchor
+  U.RegisterMover(TT.ID, anchor, {
+    label = TT.M.L("MOVER_TOOLTIP"),
+    default = default,
+    inputStrata = "HIGH",
+    resettable = true,
+  })
+  if type(U.RegisterMoverSample) == "function" then
+    U.RegisterMoverSample(TT.ID, {
+      lines = {
+        { width = 0.70, height = 8 },
+        { width = 0.44, height = 5 },
+        { width = 0.60, height = 5 },
+        { width = 1.00, height = 7 },
+        spacing = 5,
+        inset = 8,
+      },
+    })
+  end
+  return true
+end
+
+-- Only the default screen-corner placement is taken over: a tooltip with an
+-- owner-relative or cursor position keeps what the client gave it.
+function TT.Place(frame)
+  local anchor = TT.anchor
+  if not anchor or TT.placing then return end
+  local ok, kind = pcall(frame.GetAnchorType, frame)
+  if not ok or kind ~= "ANCHOR_NONE" then return end
+  local point, relative, relativePoint, x, y = UnrealUI.GetFramePoint(frame)
+  if relative == anchor then
+    if point == "BOTTOMRIGHT" and relativePoint == "BOTTOMRIGHT" and x == 0 and y == 0 then
+      return
+    end
+  elseif relative ~= UIParent or point ~= "BOTTOMRIGHT" or relativePoint ~= "BOTTOMRIGHT" then
+    return
+  end
+  TT.placing = true
+  pcall(frame.ClearAllPoints, frame)
+  pcall(frame.SetPoint, frame, "BOTTOMRIGHT", anchor, "BOTTOMRIGHT", 0, 0)
+  TT.placing = nil
+end
+
 function TT.Hook(name)
   if TT.styled[name] then return end
   local frame = getglobal(name)
@@ -249,7 +314,10 @@ function TT.Hook(name)
   local entry = { name = name, chrome = {} }
   TT.styled[name] = entry
   pcall(frame.HookScript, frame, "OnShow", function()
-    if name == "GameTooltip" then pcall(TT.EndFade, frame) end
+    if name == "GameTooltip" then
+      pcall(TT.EndFade, frame)
+      pcall(TT.Place, frame)
+    end
     UnrealUIMobile.TranslateGearType(name)
     pcall(TT.Paint, frame, entry, true)
   end)
@@ -261,6 +329,7 @@ function TT.Step(elapsed)
   TT.elapsed = TT.elapsed + (elapsed or 0)
   if TT.elapsed < TT.TICK then return end
   TT.elapsed = 0
+  if not TT.anchor then pcall(TT.Register) end
   if not TT.Client() then return end
   local n
   for n = 1, table.getn(TT.FRAMES) do
@@ -270,6 +339,7 @@ function TT.Step(elapsed)
     local frame = entry and getglobal(name)
     if frame and type(frame.IsShown) == "function" and frame:IsShown() then
       UnrealUIMobile.TranslateGearType(name)
+      if name == "GameTooltip" then pcall(TT.Place, frame) end
       pcall(TT.Paint, frame, entry, false)
     end
   end

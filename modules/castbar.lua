@@ -1686,6 +1686,8 @@ local castSize = {
   default = nil,
 }
 
+-- Flat "<style>.width" / "<style>.height" keys: core/config.lua keeps one level
+-- of nesting in module settings, so a table per style is dropped on reload.
 function castSize.Stored()
   if not castSize.config then
     castSize.config = U.ModuleConfig("castbar", { sizes = {} })
@@ -1693,9 +1695,7 @@ function castSize.Stored()
   local style = type(U.GetActiveThemeStyle) == "function" and
                 U.GetActiveThemeStyle() or nil
   style = style or "modern"
-  local sizes = castSize.config.sizes
-  if type(sizes[style]) ~= "table" then sizes[style] = {} end
-  return sizes[style]
+  return castSize.config.sizes, style .. ".width", style .. ".height"
 end
 
 -- 0 or anything unreadable is the style's own size.
@@ -1708,10 +1708,10 @@ function castSize.Clamp(value, limit, fallback)
 end
 
 function castSize.Current()
-  local stored = castSize.Stored()
+  local stored, widthKey, heightKey = castSize.Stored()
   local default = castSize.default or { width = WIDTH, height = HEIGHT }
-  return castSize.Clamp(stored.width, castSize.WIDTH, default.width),
-         castSize.Clamp(stored.height, castSize.HEIGHT, default.height)
+  return castSize.Clamp(stored[widthKey], castSize.WIDTH, default.width),
+         castSize.Clamp(stored[heightKey], castSize.HEIGHT, default.height)
 end
 
 -- Records the bar's built size as the style default, then applies any stored
@@ -1793,12 +1793,12 @@ end
 
 function castSize.Set(key, value)
   if not tonumber(value) then return end
-  local stored = castSize.Stored()
+  local stored, widthKey, heightKey = castSize.Stored()
   local width, height = castSize.Current()
   if key == "width" then
-    stored.width = castSize.Clamp(value, castSize.WIDTH, width)
+    stored[widthKey] = castSize.Clamp(value, castSize.WIDTH, width)
   else
-    stored.height = castSize.Clamp(value, castSize.HEIGHT, height)
+    stored[heightKey] = castSize.Clamp(value, castSize.HEIGHT, height)
   end
   castSize.Apply()
 end

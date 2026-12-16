@@ -339,6 +339,14 @@ gs.PAGES = {
     settingsScope = "unrealmap",
     listHeader = true,
   },
+  -- Warfront's pages, likewise (user request, 2026-12-15).
+  {
+    id = "warfront",
+    label = "GAMESETTINGS_WARFRONT",
+    settings = true,
+    settingsScope = "warfront",
+    listHeader = true,
+  },
 }
 
 -- A settings category with nothing registered under it is not listed.
@@ -1134,6 +1142,15 @@ gs.WORDMARK = {
       return map and map.version
     end,
   },
+  -- Warfront is not "Unreal Warfront": its wordmark is the name alone.
+  warfront = {
+    word = "Warfront",
+    plain = true,
+    version = function()
+      local warfront = U.G("Warfront")
+      return warfront and warfront.version
+    end,
+  },
 }
 
 function gs.Hex(color)
@@ -1145,8 +1162,8 @@ end
 function gs.PageTitleText(page)
   local mark = gs.WORDMARK[page.id]
   if not mark then return U.L(page.label) end
-  local text = "|cffffffffUnreal|r |cff" .. gs.Hex(M.color.accent) ..
-               mark.word .. "|r"
+  local text = "|cff" .. gs.Hex(M.color.accent) .. mark.word .. "|r"
+  if not mark.plain then text = "|cffffffffUnreal|r " .. text end
   local ok, version = pcall(mark.version)
   if ok and version then
     text = text .. " |cff" .. gs.Hex(M.color.textDim) .. "v" ..

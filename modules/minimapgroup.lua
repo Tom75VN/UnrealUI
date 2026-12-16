@@ -38,6 +38,7 @@ local grp = {
   FLYOUT_NAME = "UnrealUIMinimapGroupFlyout",
   LAUNCHER_NAME = "UnrealUIMinimapGroupButton",
   updateId = "minimap.group.flyout",
+  hoverId = "minimap.group.hover",
   -- The client's own icons, in the order they are listed.
   NATIVE = {
     "UnrealUISettingsButton", "MiniMapTrackingFrame", "MiniMapMeetingStoneFrame",
@@ -211,8 +212,12 @@ function grp.Build()
   flyout:SetScript("OnShow", function()
     grp.Layout()
     U.RegisterUpdate(grp.updateId, 0.5, grp.Layout)
+    U.RegisterUpdate(grp.hoverId, 0.1, grp.HoverTick)
   end)
-  flyout:SetScript("OnHide", function() U.UnregisterUpdate(grp.updateId) end)
+  flyout:SetScript("OnHide", function()
+    U.UnregisterUpdate(grp.updateId)
+    U.UnregisterUpdate(grp.hoverId)
+  end)
   flyout:Hide()
   local special = U.G("UISpecialFrames")
   if type(special) == "table" then table.insert(special, grp.FLYOUT_NAME) end
@@ -452,14 +457,46 @@ function grp.PlaceLauncher()
   end
 end
 
-function grp.ToggleFlyout()
+function grp.OpenFlyout()
   local flyout = grp.Build()
-  if flyout:IsShown() then
-    flyout:Hide()
-  else
+  if not flyout:IsShown() then
     grp.signature = nil
     flyout:Show()
   end
+end
+
+-- Whether the cursor is inside `frame`'s rect, grown by `pad` screen units.
+function grp.CursorIn(frame, pad)
+  if not frame or type(GetCursorPosition) ~= "function" then return false end
+  local ok, cx, cy = pcall(GetCursorPosition)
+  local scaleOk, scale = pcall(frame.GetEffectiveScale, frame)
+  if not ok or not scaleOk or type(cx) ~= "number" or type(cy) ~= "number" or
+     type(scale) ~= "number" or scale == 0 then
+    return false
+  end
+  local lOk, left = pcall(frame.GetLeft, frame)
+  local rOk, right = pcall(frame.GetRight, frame)
+  local bOk, bottom = pcall(frame.GetBottom, frame)
+  local tOk, top = pcall(frame.GetTop, frame)
+  if not (lOk and rOk and bOk and tOk) or type(left) ~= "number" or
+     type(right) ~= "number" or type(bottom) ~= "number" or type(top) ~= "number" then
+    return false
+  end
+  cx, cy = cx / scale, cy / scale
+  return cx >= left - pad and cx <= right + pad and cy >= bottom - pad and cy <= top + pad
+end
+
+-- The flyout opens on hover and closes once the cursor has left both the
+-- launcher and the flyout (the small gap between them counts as inside).
+function grp.HoverTick()
+  local flyout = grp.flyout
+  if not flyout or not flyout:IsShown() then return end
+  if grp.CursorIn(flyout, 6) or grp.CursorIn(grp.input or grp.launcher, 6) then return end
+  flyout:Hide()
+end
+
+function grp.OnLauncherHover(on)
+  if on then grp.OpenFlyout() end
 end
 
 -- Two layers, as the settings button (modules/minimap.lua): `button` is the
@@ -508,11 +545,13 @@ function grp.CreateLauncher()
     grp.input, grp.drag = U.MinimapRimDraggable(button, {
       name = grp.LAUNCHER_NAME .. "Input",
       updateId = "minimap.group.drag",
+      hitPad = 2,
       getAngle = grp.Angle,
       setAngle = function(angle) grp.Config().groupAngle = angle end,
-      onClick = grp.ToggleFlyout,
+      onClick = grp.OpenFlyout,
       onHover = function(on)
         if on then glow:Show() else glow:Hide() end
+        grp.OnLauncherHover(on)
       end,
       onPress = function(on)
         local shade = on and 0.75 or 1

@@ -2,11 +2,11 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.17.1
+## Version: 0.17.2
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
-## SavedVariablesPerCharacter: UnrealUIProfileDB, UnrealUIFavoriteDB, UnrealUIBankCountDB, UnrealUIBankCacheDB, UnrealUIEquipmentSetDB, UnrealUIMobileDB
+## SavedVariablesPerCharacter: UnrealUIProfileDB, UnrealUIFavoriteDB, UnrealUIBankCountDB, UnrealUIBankCacheDB, UnrealUIEquipmentSetDB, UnrealUIMobileDB, UnrealUIChatHistoryDB
 
 core\startupstyle.lua
 core\init.lua
@@ -67,6 +67,8 @@ core\weapons.lua
 # The glow trail behind the finger (mobile) or the cursor (desktop).
 core\cursortrail.lua
 core\config.lua
+# Action bar auto-fill (new abilities and ranks); both clients.
+core\autorank.lua
 core\profileshare.lua
 core\profilesend.lua
 core\style.lua
@@ -121,6 +123,10 @@ core\radial.lua
 core\radialhud.lua
 # The Hunter's one-tap Feed button. Needs core\petfood.lua.
 core\petfeed.lua
+# Chat history kept across /reload: the store, both clients.
+core\chathistory.lua
+# The chat input opens on the open tab's channel: both clients.
+core\chatchannel.lua
 core\commands.lua
 
 modules\settings.lua
@@ -163,6 +169,8 @@ modules\radialmenu.lua
 modules\xpbar.lua
 modules\breathbar.lua
 modules\chat.lua
+# Desktop: records the chat and adds it again after /reload.
+modules\chathistory.lua
 core\fakeparty.lua
 modules\unitframes.lua
 modules\unitframeconfig.lua
@@ -402,6 +410,8 @@ mobile\characterpages.lua
 mobile\characterpet.lua
 mobile\characterpick.lua
 mobile\characteritem.lua
+# Gear Sets in the Character window: the desktop set store, a mobile panel.
+mobile\characterequipsets.lua
 mobile\hands.lua
 mobile\inspect.lua
 mobile\sociallocale.lua

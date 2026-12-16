@@ -43,6 +43,11 @@ nps.ITEMS = {
     { value = "CENTER", key = "NP_POS_CENTER" },
     { value = "RIGHT",  key = "NP_POS_RIGHT" },
   },
+  nameAlign = {
+    { value = "LEFT",   key = "NP_POS_LEFT" },
+    { value = "CENTER", key = "NP_POS_CENTER" },
+    { value = "RIGHT",  key = "NP_POS_RIGHT" },
+  },
   raidIconPos = {
     { value = "LEFT",  key = "NP_POS_LEFT" },
     { value = "TOP",   key = "NP_POS_TOP" },
@@ -118,8 +123,11 @@ nps.PAGES = {
       min = 8, max = 18, step = 1, col = 2, disabled = true },
     { type = "slider", key = "nameSize", text = "NP_NAME_SIZE",
       min = 8, max = 18, step = 1 },
+    -- Beside the name size, not on the page's last row: the list opens below
+    -- the control and needs the row under it.
+    { type = "dropdown", key = "nameAlign", text = "NP_NAME_ALIGN", col = 2 },
     { type = "slider", key = "healthTextSize", text = "NP_HEALTH_TEXT_SIZE",
-      min = 8, max = 16, step = 1, col = 2 },
+      min = 8, max = 16, step = 1 },
   },
   {
     id = "health", label = "NP_TAB_HEALTH",

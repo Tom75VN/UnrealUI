@@ -2975,6 +2975,22 @@ function U.ActionBarIsNative(bar)
   return tonumber(bar) == 1 and UsesNativeMainMenuBar() or false
 end
 
+-- The slots of the shown buttons, bar 1 first: where core/autorank.lua puts a
+-- new ability.
+function U.AutoRankSlots()
+  local slots, bar, i = {}, nil, nil
+  for bar = 1, BAR_COUNT do
+    local count = nil
+    if U.ActionBarIsNative(bar) then
+      count = SLOTS_PER_BAR
+    elseif cfg and not reservedPages[bar] and IsEnabled(bar) then
+      count = Number(bar, "Buttons")
+    end
+    for i = 1, count or 0 do table.insert(slots, SlotFor(bar, i)) end
+  end
+  return slots
+end
+
 -- Theme capability and active-session ownership are separate on purpose. The
 -- checkbox writes the next-reload choice while ActionBarIsNative keeps
 -- reporting what this session actually built.

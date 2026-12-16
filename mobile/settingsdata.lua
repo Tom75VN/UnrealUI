@@ -264,6 +264,13 @@ function SD.InterfaceItems()
       set = function(value) feed.SetAutoEnabled(value) end,
     })
   end
+  -- The same saved value as the desktop checkbox (core/autorank.lua).
+  table.insert(items, {
+    kind = "toggle", key = "autoRank",
+    title = SD.UL("ABC_AUTO_RANK"), desc = SD.UL("ABC_AUTO_RANK_HINT"),
+    get = function() return SD.U.AutoRankEnabled() end,
+    set = function(value) SD.U.SetAutoRankEnabled(value) end,
+  })
   table.insert(items, {
     kind = "toggle", key = "spellPageTap",
     title = SD.L("SET_SPELL_PAGE_TAP"), desc = SD.L("SET_SPELL_PAGE_TAP_HINT"),
@@ -276,6 +283,21 @@ function SD.InterfaceItems()
       title = SD.L("SET_CHAT_FULL"), desc = SD.L("SET_CHAT_FULL_HINT"),
       get = function() return SD.M.chat.FullEnabled() end,
       set = function(value) SD.M.chat.SetFullEnabled(value) end,
+    })
+  end
+  local history = SD.U.chatHistory
+  if history then
+    table.insert(items, {
+      kind = "toggle", key = "chatHistory",
+      title = SD.L("SET_CHAT_HISTORY"), desc = SD.L("SET_CHAT_HISTORY_HINT"),
+      get = function() return history.Enabled() end,
+      set = function(value) history.SetEnabled(value) end,
+    })
+    table.insert(items, {
+      kind = "action", title = SD.L("SET_CHAT_HISTORY_CLEAR"),
+      desc = SD.L("SET_CHAT_HISTORY_CLEAR_HINT"), button = SD.L("SET_CHAT_HISTORY_CLEAR_BUTTON"),
+      confirm = { text = SD.L("SET_CHAT_HISTORY_CLEAR_ASK"), detail = SD.UL("COMMON_CANNOT_BE_UNDONE") },
+      run = SD.U.ClearChatHistory,
     })
   end
   if SD.M.gamepadBar then
@@ -669,6 +691,7 @@ function SD.NameplateItems()
   end
   SD.NpStepper(items, "verticalOffset", "NP_VERTICAL_OFFSET", -40, 40, 1)
   SD.NpStepper(items, "nameSize", "NP_NAME_SIZE", 8, 18, 1)
+  SD.NpChoice(items, "nameAlign", "NP_NAME_ALIGN", SD.NP_TEXT_POS)
   SD.NpStepper(items, "healthTextSize", "NP_HEALTH_TEXT_SIZE", 8, 16, 1)
 
   Section("NP_HEADER_HEALTH_TEXT")
@@ -926,6 +949,7 @@ end
 SD.EXTERNAL = {
   { scope = "unrealquest", label = "GAMESETTINGS_UNREALQUEST" },
   { scope = "unrealmap", label = "GAMESETTINGS_UNREALMAP" },
+  { scope = "warfront", label = "GAMESETTINGS_WARFRONT" },
 }
 
 function SD.Categories()

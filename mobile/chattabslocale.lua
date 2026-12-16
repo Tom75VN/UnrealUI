@@ -22,6 +22,7 @@ UnrealUIMobile.AddStrings("enUS", {
   CHAT_TAB_KIND_LOOT = "Loot",
   CHAT_TAB_KIND_PROGRESS = "XP & Rep",
   CHAT_TAB_KIND_SYSTEM = "System",
+  CHAT_HISTORY_MARK = "------ Chat history above ------",
 })
 
 UnrealUIMobile.AddStrings("frFR", {
@@ -42,6 +43,7 @@ UnrealUIMobile.AddStrings("frFR", {
   CHAT_TAB_KIND_LOOT = "Butin",
   CHAT_TAB_KIND_PROGRESS = "XP & Rep",
   CHAT_TAB_KIND_SYSTEM = "Systeme",
+  CHAT_HISTORY_MARK = "------ Historique du chat ci-dessus ------",
 })
 
 UnrealUIMobile.AddStrings("ruRU", {
@@ -62,6 +64,7 @@ UnrealUIMobile.AddStrings("ruRU", {
   CHAT_TAB_KIND_LOOT = "Добыча",
   CHAT_TAB_KIND_PROGRESS = "Опыт и реп.",
   CHAT_TAB_KIND_SYSTEM = "Система",
+  CHAT_HISTORY_MARK = "------ Выше - история чата ------",
 })
 
 UnrealUIMobile.AddStrings("zhCN", {
@@ -82,4 +85,5 @@ UnrealUIMobile.AddStrings("zhCN", {
   CHAT_TAB_KIND_LOOT = "拾取",
   CHAT_TAB_KIND_PROGRESS = "经验与声望",
   CHAT_TAB_KIND_SYSTEM = "系统",
+  CHAT_HISTORY_MARK = "------ 以上为历史消息 ------",
 })

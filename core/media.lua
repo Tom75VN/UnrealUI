@@ -5980,13 +5980,15 @@ M.worldMapWindow = {
   -- requests, 2026-11-27: 20% smaller, then still too big, then smaller,
   -- twice).
   zoneLabelFontScale = 0.4,
-  -- "Zoom" hint box in the header, its RIGHT at the canvas TOPRIGHT plus
-  -- these offsets: on the Zoom Out button's line (user request, 2026-11-27).
+  -- "Zoom" hint box in the header, its LEFT at the canvas TOPLEFT plus
+  -- these offsets: on the Zoom Out button's line (user request, 2026-11-27),
+  -- moved to the left end so it no longer overlaps the Filters / Waypoint
+  -- buttons or the UnrealQuest row (user request, 2026-12-15).
   -- mapblackout.scan.v1: the dropdown row's centre is 51 below the guide top
   -- and Zoom Out is 3 higher (48), the canvas top 69, so 21 above the canvas.
   -- PandaMap's 22-unit wheel icon.
   zoomHintIcon = 22,
-  zoomHintX = -8,
+  zoomHintX = 8,
   zoomHintY = 21,
 }
 

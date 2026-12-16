@@ -13,6 +13,10 @@
 -- here by the Favorites category. Globals: EMOTEPANEL_TABS (key, tokens),
 -- EMOTEPANEL_FAVORITES, EMOTEPANEL_GLOW_GROUPS, EMOTE<n>_TOKEN / _CMD1,
 -- EmotePanel_GetLabel, EmotePanel_GetIcon, DoEmote.
+--
+-- "Customize HUD" in the footer works as the Quick Menu's: a tap on an emote
+-- puts its button on the HUD or takes it off (quickhud.lua; user request
+-- 2026-12-16). Those on the HUD keep their "ON" after Done.
 
 if not UnrealUIMobile then return end
 
@@ -30,6 +34,7 @@ local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\"
 EM.ART = {
   ring = TEXTURES .. "Mobile\\spellbook-header-emblem",
   icons = TEXTURES .. "Mobile\\mobile-emote-icons",
+  pill = TEXTURES .. "Mobile\\quick-drawer-toggle-on",
 }
 
 -- Cells of the icon sheet (tools/make_mobile_emote_icons.py), 8 by 2.
@@ -49,7 +54,7 @@ EM.SPEC = {
   TAB_HEIGHT = 70, TAB_GAP = 14, TAB_ICON = 42, TAB_ICON_GAP = 14, TAB_SIZE = 31,
   PANEL_GAP = 10, GRID_PAD = 20, FOOTER = 100,
   COLUMNS = 6, ROWS = 3, ICON = 118, ICON_TOP = 14, LABEL_GAP = 18, LABEL_SIZE = 26,
-  STAR = 44,
+  STAR = 44, PILL_WIDTH = 70, PILL_HEIGHT = 38, PILL_SIZE = 22,
   PAGE_BUTTON = 70, PAGE_LABEL = 170, PAGE_SIZE = 32,
   EDIT_WIDTH = 320, EDIT_HEIGHT = 66, EDIT_SIZE = 28, HINT_SIZE = 23, EMPTY_SIZE = 30,
 }
@@ -85,6 +90,7 @@ EM.category = EM.DEFAULT_CATEGORY
 EM.page = 1
 EM.search = ""
 EM.editing = false
+EM.pinning = false -- "Customize HUD"
 EM.errors = 0
 EM.sideButtons = {}
 EM.tabButtons = {}
@@ -210,6 +216,13 @@ local function ClientValue(name, token)
   return nil
 end
 
+-- The emote's picture; false as a second value while the client has none.
+function EM.Icon(token)
+  local icon = ClientValue("EmotePanel_GetIcon", token)
+  if icon then return icon, true end
+  return "Interface\\Icons\\Ability_Warrior_BattleShout", false
+end
+
 local function Entry(token, command)
   local label = ClientValue("EmotePanel_GetLabel", token)
   if not label then
@@ -218,7 +231,7 @@ local function Entry(token, command)
   label = EM.PRETTY[label] or label
   return {
     token = token, label = label,
-    icon = ClientValue("EmotePanel_GetIcon", token) or "Interface\\Icons\\Ability_Warrior_BattleShout",
+    icon = EM.Icon(token),
     find = string.lower(label .. " " .. (command or "") .. " " .. token),
   }
 end
@@ -345,6 +358,13 @@ function EM:Items()
   return self.lists[self.category] or out
 end
 
+-- The HUD buttons (quickhud.lua); nil where the Quick Menu's HUD is not loaded.
+local function Hud()
+  local qa = M.quickActions
+  local hud = qa and qa.hud
+  return hud and hud.ToggleEmote and hud or nil
+end
+
 -- Building ------------------------------------------------------------------------
 
 function EM:Build()
@@ -420,6 +440,10 @@ function EM:BuildScreen(native)
     local mark = Client.CreateMobileJournalPanel(NAME .. "Mark" .. n, card, 3)
     card.star = mark and Glyph(mark, "OVERLAY", "favorites")
     card.mark = mark
+    -- "ON": on the HUD, the Quick Menu's pill.
+    card.pill = mark and Texture(mark, "ARTWORK", EM.ART.pill)
+    card.pillText = mark and Client.AddMobileJournalLabel(mark, "GameFontNormal")
+    if card.pillText then Client.ClearMobileJournalLabelShadow(card.pillText) end
     self.cards[n] = card
   end
 
@@ -428,9 +452,13 @@ function EM:BuildScreen(native)
   self.next = Faced("Next", self.panel, "Button_Dark", "next")
   self.pageText = Client.AddMobileJournalLabel(self.panel, "GameFontHighlight")
   self.edit = Faced("Edit", self.panel, "Button_Dark", "edit")
-  -- Gold while editing: a label of its own, without the shadow.
-  self.edit.goldLabel = Client.AddMobileJournalLabel(self.edit, "GameFontNormal")
-  Client.ClearMobileJournalLabelShadow(self.edit.goldLabel)
+  self.pin = Faced("Pin", self.panel, "Button_Dark", "pin")
+  -- Gold while on: a label of its own, without the shadow.
+  local toggles, i = { self.edit, self.pin }, nil
+  for i = 1, 2 do
+    toggles[i].goldLabel = Client.AddMobileJournalLabel(toggles[i], "GameFontNormal")
+    Client.ClearMobileJournalLabelShadow(toggles[i].goldLabel)
+  end
   self.hint = Client.AddMobileJournalLabel(self.panel, "GameFontHighlight")
 
   pcall(root.SetScript, root, "OnShow", function() EM:Guard(pcall(EM.OnShow, EM)) end)
@@ -521,13 +549,16 @@ function EM:Layout()
     local x = (cellWidth - 8 - spec.ICON) / 2
     M.spellbook:PlaceFramedIcon(card.framed, card, x, spec.ICON_TOP, spec.ICON, self.s)
     Pin(card.label, "TOP", card, "TOP", 0, -(spec.ICON_TOP + spec.ICON + spec.LABEL_GAP))
-    Pin(card.star, "CENTER", card, "TOPLEFT", x + spec.ICON - 6, -(spec.ICON_TOP + 8))
+    Pin(card.star, "CENTER", card, "TOPLEFT", x + 6, -(spec.ICON_TOP + 8))
     Client.SetObjectSize(card.star, S(spec.STAR), S(spec.STAR))
+    Pin(card.pill, "CENTER", card, "TOPLEFT", x + spec.ICON - 14, -(spec.ICON_TOP + 8))
+    Client.SetObjectSize(card.pill, S(spec.PILL_WIDTH), S(spec.PILL_HEIGHT))
+    Pin(card.pillText, "CENTER", card.pill, "CENTER", 0, 0)
   end
 
   Pin(self.empty, "CENTER", self.panel, "CENTER", 0, 20)
 
-  -- Footer: favourites editing left, pages centred.
+  -- Footer: favourites editing left, pages centred, the HUD right.
   local middle = spec.FOOTER / 2
   local arrow = spec.PAGE_BUTTON
   local reach = spec.PAGE_LABEL / 2 + arrow / 2
@@ -541,11 +572,15 @@ function EM:Layout()
     Pin(button.label, "CENTER", button, "CENTER", 0, 0)
   end
   Pin(self.edit, "LEFT", self.panel, "BOTTOMLEFT", spec.GRID_PAD, middle)
-  Client.SetObjectSize(self.edit, S(spec.EDIT_WIDTH), S(spec.EDIT_HEIGHT))
-  Client.PlaceMobileJournalSlices(self.edit.slices, self.edit, S(spec.EDIT_HEIGHT))
-  Pin(self.edit.label, "CENTER", self.edit, "CENTER", 0, 0)
-  Pin(self.edit.goldLabel, "CENTER", self.edit, "CENTER", 0, 0)
-  Pin(self.hint, "RIGHT", self.panel, "BOTTOMRIGHT", -spec.GRID_PAD, middle)
+  Pin(self.pin, "RIGHT", self.panel, "BOTTOMRIGHT", -spec.GRID_PAD, middle)
+  local toggles = { self.edit, self.pin }
+  for n = 1, 2 do
+    local button = toggles[n]
+    Client.SetObjectSize(button, S(spec.EDIT_WIDTH), S(spec.EDIT_HEIGHT))
+    Client.PlaceMobileJournalSlices(button.slices, button, S(spec.EDIT_HEIGHT))
+    Pin(button.label, "CENTER", button, "CENTER", 0, 0)
+    Pin(button.goldLabel, "CENTER", button, "CENTER", 0, 0)
+  end
 end
 
 -- Drawing -------------------------------------------------------------------------
@@ -592,8 +627,27 @@ function EM:DrawCard(card, item)
   local name, piece
   for name, piece in pairs(framed.pieces) do Paint(piece, tint) end
   Fit(card.label, item.label, EM.SPEC.LABEL_SIZE, self.cellWidth - 12, Color("heading"))
-  Show(card.mark, self.editing and self:FavoriteIndex(item.token) ~= nil)
+  local star = self.editing and self:FavoriteIndex(item.token) ~= nil
+  local hud = Hud()
+  local pinned = hud and hud.IsEmoteOn(item.token) or false
+  Show(card.star, star)
+  Show(card.pill, pinned)
+  Show(card.pillText, pinned)
+  if pinned then Fit(card.pillText, M.L("ON"), EM.SPEC.PILL_SIZE, EM.SPEC.PILL_WIDTH - 12, Color("dark")) end
+  Show(card.mark, star or pinned)
   Client.ShowObject(card)
+end
+
+-- A footer toggle: gold with "Done" while on; the other mode's is hidden.
+function EM:DrawToggle(button, on, hidden, key)
+  local spec = EM.SPEC
+  Show(button, not hidden)
+  if hidden then return end
+  SetFamily(button, on and "Button_Gold" or "Button_Dark", spec.EDIT_HEIGHT)
+  Show(button.label, not on)
+  Show(button.goldLabel, on)
+  Fit(on and button.goldLabel or button.label, M.L(on and "MOBILE_EMOTES_DONE" or key),
+    spec.EDIT_SIZE, spec.EDIT_WIDTH - 40, Color(on and "dark" or "cream"))
 end
 
 function EM:Draw()
@@ -626,18 +680,18 @@ function EM:Draw()
   Fit(self.prev.label, "<", spec.PAGE_SIZE + 8, 50, Color(self.page > 1 and "heading" or "muted"))
   Fit(self.next.label, ">", spec.PAGE_SIZE + 8, 50, Color(self.page < pages and "heading" or "muted"))
 
-  SetFamily(self.edit, self.editing and "Button_Gold" or "Button_Dark", spec.EDIT_HEIGHT)
-  Show(self.edit.label, not self.editing)
-  Show(self.edit.goldLabel, self.editing)
-  Fit(self.editing and self.edit.goldLabel or self.edit.label,
-    M.L(self.editing and "MOBILE_EMOTES_DONE" or "MOBILE_EMOTES_EDIT"),
-    spec.EDIT_SIZE, spec.EDIT_WIDTH - 40, Color(self.editing and "dark" or "cream"))
-  Show(self.hint, self.editing)
-  if self.editing then
-    -- The room right of the page buttons.
+  self:DrawToggle(self.edit, self.editing, self.pinning, "MOBILE_EMOTES_EDIT")
+  self:DrawToggle(self.pin, self.pinning, self.editing or not Hud(), "CUSTOMIZE_HUD")
+  Show(self.hint, self.editing or self.pinning)
+  if self.editing or self.pinning then
+    -- On the side the hidden toggle leaves free.
+    local side = self.pinning and "LEFT" or "RIGHT"
+    Pin(self.hint, side, self.panel, "BOTTOM" .. side,
+      self.pinning and spec.GRID_PAD or -spec.GRID_PAD, spec.FOOTER / 2)
     local panel = self.W - Client.MOBILE_JOURNAL.MARGIN * 2 - spec.SIDE_WIDTH - spec.PANEL_GAP
-    Fit(self.hint, M.L("MOBILE_EMOTES_EDIT_HINT"), spec.HINT_SIZE,
-      panel / 2 - spec.PAGE_LABEL / 2 - spec.PAGE_BUTTON - spec.GRID_PAD * 2, Color("muted"))
+    Fit(self.hint, M.L(self.pinning and "MOBILE_EMOTES_HUD_HINT" or "MOBILE_EMOTES_EDIT_HINT"),
+      spec.HINT_SIZE, panel / 2 - spec.PAGE_LABEL / 2 - spec.PAGE_BUTTON - spec.GRID_PAD * 2,
+      Color("muted"))
   end
   Show(self.searchHint, self.search == "")
   if self.search == "" then
@@ -691,8 +745,13 @@ function EM:OnTap(button)
   elseif action == "edit" then
     self.editing = not self.editing
     if self.category == "favorites" then self.page = 1 end
+  elseif action == "pin" then
+    self.pinning = not self.pinning
   elseif action == "emote" and subject then
-    if self.editing then
+    if self.pinning then
+      local hud = Hud()
+      if hud then hud.ToggleEmote(subject) end
+    elseif self.editing then
       self:ToggleFavorite(subject)
     else
       self:Close()
@@ -714,6 +773,7 @@ end
 
 function EM:OnShow()
   self.editing = false
+  self.pinning = false
   self.category = EM.DEFAULT_CATEGORY
   self.page = 1
   self:ResetSearch()
@@ -726,6 +786,7 @@ end
 
 function EM:OnHide()
   self.editing = false
+  self.pinning = false
   self:ResetSearch()
 end
 

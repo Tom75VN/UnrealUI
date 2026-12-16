@@ -179,6 +179,7 @@ np.DEFAULTS = {
   healthHeight = 17,
   artHealthHeight = 20,
   nameSize = 11,
+  nameAlign = "LEFT",
   levelSize = 12,
   healthTextSize = 11,
   verticalOffset = 0,
@@ -866,13 +867,11 @@ function np.Layout(overlay)
       right = c.cell[3] - c.window.right,
       bottom = c.cell[4] - c.window.bottom,
     })
-    overlay.name:ClearAllPoints()
-    overlay.name:SetPoint("BOTTOM", health, "TOP", 0, overlay.overArt)
     overlay.level:ClearAllPoints()
     overlay.level:SetPoint("CENTER", health, "RIGHT", (c.levelX - c.window.right) * s, 0)
   end
 
-  overlay.name:SetWidth(overlay.classic and width or width - 28)
+  np.LayoutName(overlay, cfg, width)
   np.SetFontSize(overlay.name, cfg.nameSize)
   np.SetFontSize(overlay.level, cfg.levelSize)
   local text = overlay.text
@@ -894,6 +893,29 @@ function np.Layout(overlay)
     np.diag.lastFailure = tostring(err)
   end
   np.SetFill(overlay, overlay.fraction or 1)
+end
+
+-- The name's anchor, width and justification from the Name alignment option
+-- (desktop style.Layout; user request, 2026-12-15). The Classic border has
+-- the level beside it, a flat bar has it above the bar's right end (28 clear).
+function np.LayoutName(overlay, cfg, width)
+  local name, health = overlay.name, overlay.health
+  local align = cfg.nameAlign
+  local clear = (overlay.classic or not overlay.flat) and 0 or 28
+  local y = overlay.classic and overlay.overArt or 2
+  name:ClearAllPoints()
+  if align == "CENTER" then
+    name:SetWidth(width - clear * 2)
+    name:SetPoint("BOTTOM", health, "TOP", 0, y)
+  elseif align == "RIGHT" then
+    name:SetWidth(width - clear)
+    name:SetPoint("BOTTOMRIGHT", health, "TOPRIGHT", -clear, y)
+  else
+    align = "LEFT"
+    name:SetWidth(overlay.classic and width or width - 28)
+    name:SetPoint("BOTTOMLEFT", health, "TOPLEFT", 0, y)
+  end
+  pcall(name.SetJustifyH, name, align)
 end
 
 function np.SetFill(overlay, fraction)

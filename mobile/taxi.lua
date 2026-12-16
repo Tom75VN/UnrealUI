@@ -41,29 +41,21 @@ taxi.tiles = {}
 taxi.coords = {}
 
 -- left / top / width / height: the continent map's world rectangle in yards
--- (left is the largest y, top the largest x). On the flight art:
--- world y = y0 - u * sx and world x = x0 + (1 - v) * sy.
--- Kalimdor's were fitted in game on five flight points, each within 4 yards.
--- The Eastern Kingdoms' are solved on first use from `nodes` (flight masters'
--- world x, y) and the player's own place on the map.
+-- (left is the largest y, top the largest x), the 1.12 ones: later clients'
+-- Eastern Kingdoms rectangle is larger and draws the map out of place.
+-- y0 / x0 / size place the square flight art: world y = y0 - u * size and
+-- world x = x0 + (1 - v) * size. Both were fitted in game on five flight
+-- points, each within 5 yards.
 taxi.maps = {
   TAXIMAP1 = {
-    name = "Kalimdor", continent = 1,
+    name = "Kalimdor",
     left = 17066.6, top = 12799.9, width = 36799.8, height = 24533.2,
-    y0 = 10956, x0 = -11880, sx = 24337, sy = 24337,
+    y0 = 10956, x0 = -11880, size = 24337,
   },
   TAXIMAP0 = {
-    name = "Azeroth", continent = 2,
-    left = 18171.97, top = 11176.34, width = 40741.18, height = 27149.69,
-    nodes = {
-      -8840, 490,   -10628, 1037,  -9435, -2235,  -10514, -1259,
-      -4821, -1152, -5422, -2930,  -3793, -782,   -1240, -2515,
-      -715, -512,   282, -2001,    -14478, 464,   -11113, -3433,
-      928, -1429,   2271, -5341,   -8365, -2759,  -6559, -1169,
-      1567, 266,    474, 1534,     0, -860,       -916, -3497,
-      -6632, -2178, -14448, 506,   -12418, 145,   -10457, -3279,
-      -7504, -2191, -6559, -1100,  -635, -4721,
-    },
+    name = "Azeroth",
+    left = 16000, top = 7466.6, width = 35199.9, height = 23466.6,
+    y0 = 9922, x0 = -15983, size = 21805,
   },
 }
 
@@ -122,97 +114,6 @@ function taxi.PackUsable()
   return true
 end
 
-local function Node(i)
-  local ok, x, y = M.CallGlobal("TaxiNodePosition", i)
-  if ok then return tonumber(x), tonumber(y) end
-end
-
--- The player's world x, y, read on the continent map; the map is put back on
--- the current zone.
-function taxi.PlayerWorld(map)
-  M.CallGlobal("SetMapToCurrentZone")
-  local ok, continent = M.CallGlobal("GetCurrentMapContinent")
-  if not ok or continent ~= map.continent then return nil end
-  M.CallGlobal("SetMapZoom", continent)
-  local read, u, v = M.CallGlobal("GetPlayerMapPosition", "player")
-  M.CallGlobal("SetMapToCurrentZone")
-  if not read or not u or not v or (u == 0 and v == 0) then return nil end
-  return map.top - v * map.height, map.left - u * map.width
-end
-
--- How many of the other flight points land on a known flight master with the
--- art `sx` by `sy` yards, and their summed miss.
-local function Score(map, others, x, y, sx, sy)
-  local count, miss = 0, 0
-  local i, k
-  for i = 1, table.getn(others), 2 do
-    local px, py = x + others[i + 1] * sy, y - others[i] * sx
-    local best
-    for k = 1, table.getn(map.nodes), 2 do
-      local dx, dy = map.nodes[k] - px, map.nodes[k + 1] - py
-      local d = dx * dx + dy * dy
-      if not best or d < best then best = d end
-    end
-    if best and best < 250 * 250 then count, miss = count + 1, miss + math.sqrt(best) end
-  end
-  return count, miss
-end
-
--- y0, x0, sx and sy of a map that has no fitted ones: the current flight point
--- is where the player stands, and the right sizes put the others on flight
--- masters. The sizes are solved apart: the Eastern Kingdoms' art need not span
--- as many yards across as down. Returns nil when no sizes do, when most points
--- miss, or when too few of them tell two answers apart.
-function taxi.Solve(map)
-  local ok, count = M.CallGlobal("NumTaxiNodes")
-  local currentX, currentY, i, k
-  local points = {}
-  for i = 1, ok and tonumber(count) or 0 do
-    local u, v = Node(i)
-    if u and v then
-      local typed, kind = M.CallGlobal("TaxiNodeGetType", i)
-      if typed and kind == "CURRENT" then
-        currentX, currentY = u, v
-      else
-        table.insert(points, u)
-        table.insert(points, v)
-      end
-    end
-  end
-  if not currentX or table.getn(points) == 0 then return nil end
-  local x, y = taxi.PlayerWorld(map)
-  if not x then return nil end
-  -- From here on, offsets from the current point: u east, v north.
-  for i = 1, table.getn(points), 2 do
-    points[i], points[i + 1] = points[i] - currentX, points[i + 1] - currentY
-  end
-  local sx, sy, hits, least, twice
-  for i = 1, table.getn(points), 2 do
-    local u, v = points[i], points[i + 1]
-    -- A point nearly level or plumb with the current one gives one size only.
-    if math.abs(u) > 0.02 and math.abs(v) > 0.02 then
-      for k = 1, table.getn(map.nodes), 2 do
-        local north, east = map.nodes[k] - x, y - map.nodes[k + 1]
-        local across, down = east / u, north / v
-        if across > 10000 and across < 60000 and down > 10000 and down < 60000
-           and across > down * 0.7 and across < down * 1.5 then
-          local n, miss = Score(map, points, x, y, across, down)
-          if sx and n == hits and (math.abs(across - sx) > sx * 0.02
-                                   or math.abs(down - sy) > sy * 0.02) then
-            twice = true
-          end
-          if not sx or n > hits or (n == hits and miss < least) then
-            if sx and n > hits then twice = nil end
-            sx, sy, hits, least = across, down, n, miss
-          end
-        end
-      end
-    end
-  end
-  if not sx or hits * 4 <= table.getn(points) or (hits < 3 and twice) then return nil end
-  return y + currentX * sx, x - currentY * sy, sx, sy, hits
-end
-
 -- ---------------------------------------------------------------------------
 -- The continent map over the client's flight art
 -- ---------------------------------------------------------------------------
@@ -226,44 +127,15 @@ local function HideTiles()
   if native then native:SetAlpha(1) end
 end
 
--- y0, x0, sx, sy for `map`; a solved one is kept once three points agree.
-local function Fit(map)
-  if map.y0 then return map.y0, map.x0, map.sx, map.sy end
-  local y0, x0, sx, sy, hits = taxi.Solve(map)
-  if y0 and hits >= 3 then map.y0, map.x0, map.sx, map.sy = y0, x0, sx, sy end
-  return y0, x0, sx, sy
-end
-
--- TEMPORARY: what the flight map was laid from, to check the fit in game.
-function taxi.Diag(path, map, c, width, height)
-  if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
-  local d = { path = path, pack = taxi.PackUsable(), width = width, height = height,
-              c = { c[1], c[2], c[4], c[5] }, nodes = {} }
-  local ok, count = M.CallGlobal("NumTaxiNodes")
-  local i
-  for i = 1, ok and tonumber(count) or 0 do
-    local u, v = Node(i)
-    local _, kind = M.CallGlobal("TaxiNodeGetType", i)
-    table.insert(d.nodes, tostring(u) .. " " .. tostring(v) .. " " .. tostring(kind))
-  end
-  if map then
-    d.map = map.name
-    d.x, d.y = taxi.PlayerWorld(map)
-    d.y0, d.x0, d.sx, d.sy = Fit(map)
-  end
-  UnrealUIDiagDB.taxi = d
-end
-
 function taxi.LayMap(native, map, c)
-  local y0, x0, sx, sy
-  if map then y0, x0, sx, sy = Fit(map) end
   local width, height = native:GetWidth(), native:GetHeight()
-  if not y0 or not width or width <= 0 then return HideTiles() end
+  if not map or not width or width <= 0 then return HideTiles() end
+  local y0, x0, size = map.y0, map.x0, map.size
   -- The view's edges as fractions of the continent map.
-  local left = (map.left - (y0 - c[1] * sx)) / map.width
-  local right = (map.left - (y0 - c[5] * sx)) / map.width
-  local top = (map.top - (x0 + (1 - c[2]) * sy)) / map.height
-  local bottom = (map.top - (x0 + (1 - c[4]) * sy)) / map.height
+  local left = (map.left - (y0 - c[1] * size)) / map.width
+  local right = (map.left - (y0 - c[5] * size)) / map.width
+  local top = (map.top - (x0 + (1 - c[2]) * size)) / map.height
+  local bottom = (map.top - (x0 + (1 - c[4]) * size)) / map.height
   if right - left <= 0 or bottom - top <= 0 then return HideTiles() end
   native:SetAlpha(0)
   local mw, mh, side = taxi.mapWidth, taxi.mapHeight, taxi.tile
@@ -324,7 +196,6 @@ function taxi.UpdateMap()
     end
   end
   taxi.LayMap(native, map, c)
-  pcall(taxi.Diag, path, map, c, width, height)
 end
 
 -- ---------------------------------------------------------------------------

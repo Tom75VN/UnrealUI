@@ -421,6 +421,9 @@ micro.list = {
     open = micro.OpenFinder, available = micro.Finder },
   { group = 3, cell = 5, label = "SOCIAL", window = "UnrealUIMobileSocial",
     toggle = "ToggleFriendsFrame", open = micro.OpenSocial, native = "SocialsMicroButton" },
+  -- The client's Emotes panel, redrawn by mobile/emotes.lua.
+  { group = 3, cell = 13, label = "EMOTES", window = "EmoteMenuFrame",
+    toggle = "ToggleEmotePanel" },
   { group = 3, cell = 9, label = "MAIN_MENU", window = "GameMenuFrame",
     native = "MainMenuMobileMicroButton", panel = "GameMenuFrame" },
   { group = 3, cell = 10, label = "HELP", window = "HelpFrame",

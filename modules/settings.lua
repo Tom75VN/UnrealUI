@@ -827,11 +827,11 @@ end
 
 -- The Game Settings window lists these entries under one category per addon
 -- (user requests, 2026-09-22 and 2026-10-01): a sibling addon's group --
--- registered as "unrealquest" or "unrealmap" -- and its pages form that
--- addon's own category; everything else is "Unreal UI". The group itself is
--- not a row there: its category header already names it, so its pages sit
+-- registered as "unrealquest", "unrealmap" or "warfront" -- and its pages form
+-- that addon's own category; everything else is "Unreal UI". The group itself
+-- is not a row there: its category header already names it, so its pages sit
 -- directly beneath.
-local SIBLING_SCOPES = { unrealquest = true, unrealmap = true }
+local SIBLING_SCOPES = { unrealquest = true, unrealmap = true, warfront = true }
 
 function U.SettingsEntryScope(entry)
   if type(entry) == "string" then entry = FindEntry(entry) end

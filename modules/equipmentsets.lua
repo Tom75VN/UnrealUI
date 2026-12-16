@@ -24,11 +24,14 @@
 -- set empties it, as Retail does), and absent for an ignored slot.
 --
 -- Data and behaviour only; modules/characterequipment.lua and
--- modules/characterflyout.lua draw it. One top-level table (rules/unreal-ui.md,
--- Lua local budget).
+-- modules/characterflyout.lua draw it on desktop, mobile/characterequipsets.lua
+-- on mobile. Both clients: the bag, cursor and timer helpers come from
+-- UnrealUIMobile there (mobile/bagscore.lua, loaded later; read at call time).
+-- One top-level table (rules/unreal-ui.md, Lua local budget).
 
-if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
+if not UnrealUI then return end
 local U = UnrealUI
+local H = UnrealUIMobile or UnrealUI
 
 local ES = {
   DB_NAME = "UnrealUIEquipmentSetDB",
@@ -76,6 +79,12 @@ ES.IS_SLOT = {}
 do
   local i
   for i = 1, table.getn(ES.ORDER) do ES.IS_SLOT[ES.ORDER[i]] = true end
+end
+
+-- A line for the player. mobile/characterequipsets.lua replaces it: chat lies
+-- behind the fullscreen Character window there.
+function ES.Say(text)
+  U.Print(text)
 end
 
 function ES.Call(name, a, b, c)
@@ -228,27 +237,29 @@ function ES.InventoryLocked(slot)
 end
 
 function ES.BagLocked(bag, slot)
-  local _, _, locked = U.ContainerSlotInfo(bag, slot)
+  local _, _, locked = H.ContainerSlotInfo(bag, slot)
   return locked and locked ~= 0 and true or false
 end
 
 -- Every item in the carried bags: { bag, slot, item, link }. Read once per
 -- driver tick: a pane refresh asks for it once per visible set.
 function ES.BagItems()
-  if ES.bagCache and ES.bagCacheTick == U.ticks then return ES.bagCache end
+  -- Mobile runs its own timers; GetTime() is a per-frame snapshot.
+  local tick = U.mobile and GetTime() or U.ticks
+  if ES.bagCache and ES.bagCacheTick == tick then return ES.bagCache end
   local list = {}
   local i, slot
   for i = 1, table.getn(ES.BAGS) do
     local bag = ES.BAGS[i]
-    for slot = 1, U.ContainerSlotCount(bag) do
-      local link = U.ContainerSlotLink(bag, slot)
+    for slot = 1, H.ContainerSlotCount(bag) do
+      local link = H.ContainerSlotLink(bag, slot)
       local item = ES.ItemString(link)
       if item then
         table.insert(list, { bag = bag, slot = slot, item = item, link = link })
       end
     end
   end
-  ES.bagCache, ES.bagCacheTick = list, U.ticks
+  ES.bagCache, ES.bagCacheTick = list, tick
   return list
 end
 
@@ -506,12 +517,12 @@ function ES.Running()
 end
 
 function ES.PutBack(source)
-  if not U.CursorHasItem() then return end
+  if not H.CursorHasItem() then return end
   if source then
-    if source.bag then U.PickupContainerSlot(source.bag, source.slot)
+    if source.bag then H.PickupContainerSlot(source.bag, source.slot)
     elseif source.inv then ES.Call("PickupInventoryItem", source.inv) end
   end
-  if U.CursorHasItem() then ES.Call("ClearCursor") end
+  if H.CursorHasItem() then ES.Call("ClearCursor") end
 end
 
 function ES.CursorFits(slot)
@@ -552,11 +563,16 @@ function ES.FreeBagSlot()
   local i, slot
   for i = 1, table.getn(ES.BAGS) do
     local bag = ES.BAGS[i]
-    local general = bag == 0 or type(U.BagSpecialtyLabel) ~= "function" or
-                    not U.BagSpecialtyLabel(bag)
+    local general
+    if U.mobile then
+      general = bag == 0 or H.IsGeneralContainer(bag)
+    else
+      general = bag == 0 or type(U.BagSpecialtyLabel) ~= "function" or
+                not U.BagSpecialtyLabel(bag)
+    end
     if general then
-      for slot = 1, U.ContainerSlotCount(bag) do
-        if not U.ContainerSlotHasItem(bag, slot) and not ES.BagLocked(bag, slot) then
+      for slot = 1, H.ContainerSlotCount(bag) do
+        if not H.ContainerSlotHasItem(bag, slot) and not ES.BagLocked(bag, slot) then
           return { bag = bag, slot = slot }
         end
       end
@@ -576,9 +592,9 @@ function ES.MoveIn(run, slot, want, source)
     run.missing = run.missing + 1
     return
   end
-  if source.bag then U.PickupContainerSlot(source.bag, source.slot)
+  if source.bag then H.PickupContainerSlot(source.bag, source.slot)
   else ES.Call("PickupInventoryItem", source.inv) end
-  if not U.CursorHasItem() then return ES.Fail(run, slot, "pickup") end
+  if not H.CursorHasItem() then return ES.Fail(run, slot, "pickup") end
   if not ES.CursorFits(slot) then
     ES.PutBack(source)
     return ES.Fail(run, slot, "does not fit")
@@ -597,9 +613,9 @@ function ES.MoveOut(run, slot)
     return ES.Fail(run, slot, "bags full")
   end
   ES.Call("PickupInventoryItem", slot)
-  if not U.CursorHasItem() then return ES.Fail(run, slot, "pickup") end
-  U.PickupContainerSlot(dest.bag, dest.slot)
-  if U.CursorHasItem() then
+  if not H.CursorHasItem() then return ES.Fail(run, slot, "pickup") end
+  H.PickupContainerSlot(dest.bag, dest.slot)
+  if H.CursorHasItem() then
     ES.PutBack({ inv = slot })
     return ES.Fail(run, slot, "drop refused")
   end
@@ -616,7 +632,7 @@ end
 function ES.Step()
   local run = ES.run
   if not run then
-    U.UnregisterUpdate(ES.UPDATE)
+    H.UnregisterUpdate(ES.UPDATE)
     return
   end
 
@@ -627,14 +643,14 @@ function ES.Step()
       run.pending = nil
       run.moved = run.moved + 1
     elseif pending.ticks > ES.Ticks(ES.LAND_TIMEOUT) then
-      if U.CursorHasItem() then ES.Call("ClearCursor") end
+      if H.CursorHasItem() then ES.Call("ClearCursor") end
       run.pending = nil
       ES.Fail(run, pending.slot, "did not land")
     end
     return
   end
 
-  if U.CursorHasItem() then
+  if H.CursorHasItem() then
     ES.Call("ClearCursor")
     return ES.Finish()
   end
@@ -678,17 +694,17 @@ end
 function ES.Finish()
   local run = ES.run
   ES.run = nil
-  U.UnregisterUpdate(ES.UPDATE)
+  H.UnregisterUpdate(ES.UPDATE)
   if not run then return end
   if run.set then
     local name = run.set.name
-    if run.missing > 0 then U.Print(U.L("EQUIPSET_MISSING", name, run.missing)) end
-    if run.failed > 0 then U.Print(U.L("EQUIPSET_FAILED", name, run.failed)) end
+    if run.missing > 0 then ES.Say(U.L("EQUIPSET_MISSING", name, run.missing)) end
+    if run.failed > 0 then ES.Say(U.L("EQUIPSET_FAILED", name, run.failed)) end
   elseif run.failed > 0 then
-    U.Print(U.L("EQUIPSET_SWAP_FAILED"))
+    ES.Say(U.L("EQUIPSET_SWAP_FAILED"))
   end
-  if run.bagsFull then U.Print(U.L("EQUIPSET_BAGS_FULL")) end
-  if run.skipped > 0 then U.Print(U.L("EQUIPSET_COMBAT")) end
+  if run.bagsFull then ES.Say(U.L("EQUIPSET_BAGS_FULL")) end
+  if run.skipped > 0 then ES.Say(U.L("EQUIPSET_COMBAT")) end
   ES.Changed()
   if type(run.onDone) == "function" then pcall(run.onDone, run) end
 end
@@ -697,8 +713,8 @@ end
 -- exact source a flyout click picked.
 function ES.Start(items, set, sources, onDone)
   if ES.run then return false end
-  if U.CursorHasItem() then
-    U.Print(U.L("EQUIPSET_CURSOR_BUSY"))
+  if H.CursorHasItem() then
+    ES.Say(U.L("EQUIPSET_CURSOR_BUSY"))
     return false
   end
   local combat = ES.Call("UnitAffectingCombat", "player")
@@ -708,7 +724,7 @@ function ES.Start(items, set, sources, onDone)
     moved = 0, failed = 0, missing = 0, skipped = 0,
     combat = combat and combat ~= 0 and true or false,
   }
-  U.RegisterUpdate(ES.UPDATE, ES.INTERVAL, ES.Step)
+  H.RegisterUpdate(ES.UPDATE, ES.INTERVAL, ES.Step)
   return true
 end
 

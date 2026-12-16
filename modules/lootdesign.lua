@@ -899,6 +899,39 @@ function U.ModernWowLootTooltipDone()
 end
 
 -- ---------------------------------------------------------------------------
+-- Frame levels
+--
+-- LootFrame's level can end up at or above its own buttons' (a level restored
+-- from layout-cache.txt, see lw.ForgetClientPlacement, is one way there). The
+-- chrome sits at LootFrame's level, so it then draws over the rows and the close
+-- button, and LootFrame takes their clicks: a dark window where nothing can be
+-- clicked (player report, 2026-12-16). Checked on every open, in every theme.
+-- ---------------------------------------------------------------------------
+lw.controls = { "LootCloseButton", "LootFrameUpButton", "LootFrameDownButton" }
+
+function lw.Lift(object, floor)
+  if not object then return end
+  local ok, level = pcall(object.GetFrameLevel, object)
+  level = ok and tonumber(level)
+  if level and level < floor then pcall(object.SetFrameLevel, object, floor) end
+end
+
+function lw.FixLevels(frame)
+  if not frame then return end
+  local ok, level = pcall(frame.GetFrameLevel, frame)
+  level = ok and tonumber(level)
+  if not level then return end
+  if lw.chrome then
+    pcall(lw.chrome.SetFrameLevel, lw.chrome, level)
+    if lw.dragHandle then pcall(lw.dragHandle.SetFrameLevel, lw.dragHandle, level + 1) end
+  end
+  local i
+  for i = 1, table.getn(lw.controls) do lw.Lift(U.G(lw.controls[i]), level + 2) end
+  local count = type(U.LootRowCount) == "function" and U.LootRowCount() or 0
+  for i = 1, count do lw.Lift(U.G("LootButton" .. i), level + 2) end
+end
+
+-- ---------------------------------------------------------------------------
 -- Entry points
 -- ---------------------------------------------------------------------------
 -- Row geometry, read once from the live window. Both paths need it: the design
@@ -956,6 +989,7 @@ function lw.Apply()
   if not ok or not visible then return end
 
   if not lw.Wanted() then
+    lw.FixLevels(frame)
     lw.EnsureGeo(frame)
     return
   end
@@ -964,6 +998,7 @@ function lw.Apply()
   lw.Strip(frame)
   if not lw.built then lw.Build(frame) end
   if not lw.built then return end
+  lw.FixLevels(frame)
   lw.HookPaging()
   lw.Refresh()
 end
@@ -1026,6 +1061,7 @@ end
 function U.ModernWowLootOpened()
   -- Ungated: a window moved under one theme still carries the flag in another.
   lw.ForgetClientPlacement(U.G("LootFrame"))
+  lw.FixLevels(U.G("LootFrame"))
   if not lw.AnimWanted() then return end
   lw.shown = {}
   lw.hiddenRows = {}

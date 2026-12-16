@@ -263,11 +263,16 @@ function mv.Covered()
   local function Shown(frame)
     return frame and frame:IsShown() and true or false
   end
+  -- A child of the client's panel: its own shown flag stays set when closed.
+  local function Visible(frame)
+    return frame and frame:IsVisible() and true or false
+  end
   local editor = UnrealUI and UnrealUI.MobileEditor
   if editor and editor.CoversCursor and editor.CoversCursor() then return true end
   local bags, picker = M.bags, qa.picker
   return Shown(qa.drawer) or Shown(picker and picker.frame)
     or Shown(bags and bags.frame) or Shown(Global("UnrealUIMobileProfessions"))
+    or Visible(Global("UnrealUIMobileEmotes"))
 end
 
 -- A press on an icon; mv.Watch starts the move once it is held there.

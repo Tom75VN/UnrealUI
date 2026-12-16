@@ -77,12 +77,6 @@ local function Try(name, a, b)
   return Plain(r, 0)
 end
 
-local function Say(text)
-  if DEFAULT_CHAT_FRAME then
-    DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99unrealUI gamepad|r " .. text)
-  end
-end
-
 local function Append(list, entry)
   table.insert(list, entry)
   while table.getn(list) > D.limit do table.remove(list, 1) end
@@ -292,11 +286,10 @@ driver:SetScript("OnUpdate", function()
     local store = Store()
     store.states = store.states or {}
     Append(store.states, { now, state })
-    -- Chat line and snapshot only when connection or setting changed.
+    -- Snapshot only when connection or setting changed.
     local plug = tostring(pad.Connected()) .. tostring(pad.IsOn())
     if plug ~= D.plug then
       D.plug = plug
-      Say(state)
       D.bindAt = now + 1
     end
   end

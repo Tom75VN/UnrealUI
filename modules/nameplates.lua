@@ -95,6 +95,7 @@ local defaults = {
   -- percent | current | curmax | curperc | deficit
   healthFormat   = "curmax",
   healthTextPos  = "CENTER", -- LEFT | CENTER | RIGHT
+  nameAlign      = "LEFT",   -- LEFT | CENTER | RIGHT, the name over the bar
   abbrevNumbers  = false,    -- 4200 -> 4.2k
   abbrevNames    = true,     -- "Defias Pillager Captain" -> "D. P. Captain"
 
@@ -1191,7 +1192,23 @@ function style.Layout(overlay)
   if art then style.LayoutArt(overlay, plateWidth, healthHeight) end
 
   if overlay.name then
-    overlay.name:SetWidth(plateWidth - 28)
+    -- Name alignment (user request, 2026-12-15). Flat bars have the level above
+    -- the bar's right end, so the name keeps 28 clear of it on that side.
+    local align = cfg.nameAlign
+    local clear = art and 0 or 28
+    overlay.name:ClearAllPoints()
+    if align == "CENTER" then
+      overlay.name:SetWidth(plateWidth - clear * 2)
+      overlay.name:SetPoint("BOTTOM", health, "TOP", 0, 2)
+    elseif align == "RIGHT" then
+      overlay.name:SetWidth(plateWidth - clear)
+      overlay.name:SetPoint("BOTTOMRIGHT", health, "TOPRIGHT", -clear, 2)
+    else
+      align = "LEFT"
+      overlay.name:SetWidth(plateWidth - 28)
+      overlay.name:SetPoint("BOTTOMLEFT", health, "TOPLEFT", 0, 2)
+    end
+    pcall(overlay.name.SetJustifyH, overlay.name, align)
     -- exactSize: under the Original font choice the inherited FontObject keeps
     -- its own size, so the Name font size slider needs the exact-size route.
     U.SetFont(overlay.name, cfg.nameSize, nil, nil, nil, true)

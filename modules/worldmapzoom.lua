@@ -421,8 +421,8 @@ local function PinnedSpecs()
       relativePoint = "TOPRIGHT", x = layout.buttonX or 0, y = layout.buttonY or 0 },
     { name = "UnrealUIWorldMapResizeGrip", point = "CENTER",
       relativePoint = "BOTTOMRIGHT", x = layout.gripX or 0, y = layout.gripY or 0 },
-    { name = "UnrealUIWorldMapZoomHint", point = "RIGHT",
-      relativePoint = "TOPRIGHT", x = layout.zoomHintX or -8,
+    { name = "UnrealUIWorldMapZoomHint", point = "LEFT",
+      relativePoint = "TOPLEFT", x = layout.zoomHintX or 8,
       y = layout.zoomHintY or 21 },
     { name = "UnrealUIWorldMapZoomIn", point = "BOTTOMLEFT",
       relativePoint = "BOTTOMLEFT", x = layout.zoomButtonX or 8,
@@ -1259,7 +1259,7 @@ local function BuildZoomButton(canvas, name, which, onClick)
   return button
 end
 
--- "Zoom" hint in the header, on the Zoom Out button's line at the right, as
+-- "Zoom" hint in the header, on the Zoom Out button's line at the left, as
 -- in PandaMap's MapZoom.lua (user requests, 2026-11-27; reference, not
 -- evidence): the cursor readout's
 -- verified overlay shape (modules/worldmap.lua), a level-120 Button child of
@@ -1272,7 +1272,7 @@ local function BuildZoomHint(canvas)
   local ok, frame = pcall(CreateFrame, "Button", "UnrealUIWorldMapZoomHint", canvas)
   if not ok or not frame then return end
   frame:SetHeight(size + 4)
-  frame:SetPoint("RIGHT", canvas, "TOPRIGHT", layout.zoomHintX or -8,
+  frame:SetPoint("LEFT", canvas, "TOPLEFT", layout.zoomHintX or 8,
                  layout.zoomHintY or 21)
   frame:SetFrameLevel(math.max((Num(canvas, "GetFrameLevel") or 0) + 20, 120))
   if frame.EnableMouse then frame:EnableMouse(false) end

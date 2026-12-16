@@ -658,6 +658,13 @@ function CH:Build()
     inspect.built = ok and built and true or false
     if not ok then self.errors = self.errors + 1 end
   end
+  -- Gear Sets (characterequipsets.lua); off when it cannot build.
+  local sets = CH.gearSets
+  if sets then
+    local ok, built = pcall(sets.Build, sets, self, content)
+    sets.built = ok and built and true or false
+    if not ok then self.errors = self.errors + 1 end
+  end
   return true
 end
 
@@ -931,6 +938,10 @@ function CH:Layout()
   local quickX = contentWidth - spec.QUICK_RIGHT - quickWidth
   self:LayoutDoll(spec, spec.DOLL_X, quickX - spec.DOLL_GAP - spec.DOLL_X, contentHeight)
   self:LayoutQuick(spec, quickX, quickWidth, contentHeight)
+  local sets = CH.gearSets
+  if sets and sets.built and not pcall(sets.Layout, sets, self, quickX, quickWidth, contentHeight) then
+    self.errors = self.errors + 1
+  end
   local inspect = CH.inspect
   if inspect and inspect.built and not pcall(inspect.Layout, inspect, self, quickX, quickWidth, contentHeight) then
     self.errors = self.errors + 1
@@ -1280,7 +1291,14 @@ function CH:Refresh()
   local character = self.page == "character"
   local custom = CH.PageFor(self.page)
   CH.Show(self.doll, character)
-  CH.Show(self.quick, character and CH.Mine())
+  -- Gear Sets takes Quick View's place while it is open.
+  local gearSets = false
+  local sets = CH.gearSets
+  if sets and sets.built then
+    local ok, shown = pcall(sets.Refresh, sets, self)
+    if ok then gearSets = shown else self.errors = self.errors + 1 end
+  end
+  CH.Show(self.quick, character and CH.Mine() and not gearSets)
   local inspect = CH.inspect and CH.inspect.built and CH.inspect
   if inspect then inspect:Show(self, character and not CH.Mine()) end
   CH.Show(self.stats, not character and not custom)
@@ -1291,7 +1309,7 @@ function CH:Refresh()
   if character then
     self:DrawDoll(who)
     if CH.Mine() then
-      self:DrawQuick()
+      if not gearSets then self:DrawQuick() end
     elseif inspect then
       inspect:Draw(self)
     end
@@ -1548,6 +1566,7 @@ function CH:OnTap(button)
   if CH.picker and CH.picker.OnTap(action, button) then return end
   -- Choosing the item an enchant goes on (characteritem.lua).
   if CH.items and CH.items.OnTap(action, button) then return end
+  if CH.gearSets and CH.gearSets.OnTap(action, button) then return end
   local subject = button.uuiSubject
   if action ~= "slot" and action ~= "stat" and action ~= "inspectItem" then self:HideTooltip() end
   if action == "close" then
@@ -1626,6 +1645,7 @@ end
 function CH:Close()
   if not self.shown then return end
   self.shown = false
+  if CH.gearSets then pcall(CH.gearSets.Leave) end
   self:HideTooltip()
   self.Client.HideObject(self.root)
   if not CH.Mine() and CH.inspect then CH.inspect.Leave() end
@@ -1665,6 +1685,8 @@ CH.ticker:SetScript("OnUpdate", function()
   local page = CH.built and CH.PageFor(CH.page)
   if page and page.Step and not pcall(page.Step, page) then CH.errors = CH.errors + 1 end
   if CH.built and CH.page == "stats" and not pcall(CH.StepStats, CH) then CH.errors = CH.errors + 1 end
+  local sets = CH.built and CH.gearSets
+  if sets and sets.built and not pcall(sets.Step, sets) then CH.errors = CH.errors + 1 end
   local inspect = CH.built and not CH.Mine() and CH.page == "character" and CH.inspect
   if inspect and inspect.built and not pcall(inspect.Step, inspect) then CH.errors = CH.errors + 1 end
   if now - (CH.ticker.last or 0) < CH.REFRESH_INTERVAL then return end
