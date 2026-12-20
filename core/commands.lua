@@ -146,6 +146,7 @@ local DIAGNOSTIC_HELP = {
   "  |cffffff00/uui steer [count|clear]|r - mobile: print the auto-run steering trace (last 20)",
   "  |cffffff00/uui frames|r - list visible frames in the top-centre strip",
   "  |cffffff00/uui keytest|r - measure whether key events reach addon frames",
+  "  |cffffff00/uui azerty|r [apply] - show or add the AZERTY number row on bar 1",
   "  |cffffff00/uui elite|r - cycle the classification icon test",
   "  |cffffff00/uui np|r - dump WorldFrame children (nameplates)",
   "  |cffffff00/uui npcast|r - preview the nameplate cast bar on every visible plate",
@@ -2261,6 +2262,11 @@ local function StartKeyTest()
 end
 
 handlers["keytest"] = function() StartKeyTest() end
+handlers["azerty"] = function(rest)
+  if type(U.ActionBarAzerty) == "function" then
+    U.ActionBarAzerty(rest == "apply")
+  end
+end
 
 handlers["bind"] = function()
   if type(U.OpenQuickBind) ~= "function" then
@@ -2578,6 +2584,21 @@ handlers["debug"] = function()
   end
   U.db.debug = not U.db.debug
   U.Print("debug output " .. (U.db.debug and "|cff55ff55on|r" or "|cffff5555off|r"))
+end
+
+-- Tests of modules/warfrontpromo.lua, whatever its conditions: the login
+-- window, or with "settings" the settings header banner (again to stop).
+handlers["warfront"] = function(rest)
+  local promo = U.GetModule("warfrontpromo")
+  if not promo then return end
+  if Trim(rest or "") ~= "settings" then
+    promo.Show(true)
+    return
+  end
+  promo.bannerForced = not promo.bannerForced
+  U.Print("Warfront settings banner: " .. (promo.bannerForced and "forced" or "normal"))
+  if type(U.CloseSettings) == "function" then pcall(U.CloseSettings) end
+  if type(U.OpenSettings) == "function" then U.OpenSettings(true) end
 end
 
 local function HandleCommand(message)

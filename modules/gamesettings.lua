@@ -5237,6 +5237,7 @@ function gs.Build()
   -- in the header is the window's closer; the page's own Okay and Cancel take
   -- the bottom-right corner it used to hold (L.PlaceChrome).
   gs.BuildCloseX(gs.panel)
+  gs.BuildWarfrontBanner(gs.panel)
   gs.BuildIntegratedActions()
 
   gs.panel:Hide()
@@ -5276,6 +5277,36 @@ function gs.RaiseCloseX()
   if not button then return end
   local level = gs.Number(gs.panel, "GetFrameLevel") or 1
   pcall(button.SetFrameLevel, button, level + gs.ACTION_LEVEL + 1)
+  -- The Warfront banner beside it sits on the same line, under the same rule.
+  local banner = gs.panel.warfront
+  if banner then
+    pcall(banner.frame.SetFrameLevel, banner.frame, level + gs.ACTION_LEVEL + 1)
+    pcall(banner.button.SetFrameLevel, banner.button, level + gs.ACTION_LEVEL + 2)
+  end
+end
+
+-- Unreal Warfront's logo, title and download button left of the close X
+-- (modules/warfrontpromo.lua), shown while Warfront is not installed.
+function gs.BuildWarfrontBanner(panel)
+  local promo = U.GetModule("warfrontpromo")
+  if not promo or not panel.closeX then return end
+  local ok, banner = pcall(promo.BuildBanner, panel)
+  if not ok then
+    U.Error("warfrontpromo: " .. tostring(banner))
+    return
+  end
+  banner.frame:SetPoint("RIGHT", panel.closeX, "LEFT", -8, 0)
+  panel.warfront = banner
+end
+
+function gs.RefreshWarfrontBanner()
+  local banner = gs.panel and gs.panel.warfront
+  if not banner then return end
+  if U.GetModule("warfrontpromo").BannerShown() then
+    banner.frame:Show()
+  else
+    banner.frame:Hide()
+  end
 end
 
 -- The window keeps one on-screen size whatever the client's UI scale (user
@@ -5346,6 +5377,7 @@ function gs.Open(id)
   gs.PlaceEditModeButton()
   gs.RenderList()
   gs.SelectPage(id or (gs.active and gs.active.id) or gs.PAGES[1].id)
+  gs.RefreshWarfrontBanner()
   gs.RaiseCloseX()
 end
 

@@ -421,18 +421,18 @@ micro.list = {
     open = micro.OpenFinder, available = micro.Finder },
   { group = 3, cell = 5, label = "SOCIAL", window = "UnrealUIMobileSocial",
     toggle = "ToggleFriendsFrame", open = micro.OpenSocial, native = "SocialsMicroButton" },
-  -- The client's Emotes panel, redrawn by mobile/emotes.lua.
-  { group = 3, cell = 13, label = "EMOTES", window = "EmoteMenuFrame",
-    toggle = "ToggleEmotePanel" },
   { group = 3, cell = 9, label = "MAIN_MENU", window = "GameMenuFrame",
     native = "MainMenuMobileMicroButton", panel = "GameMenuFrame" },
-  { group = 3, cell = 10, label = "HELP", window = "HelpFrame",
-    toggle = "ToggleHelpFrame", native = "HelpMicroButton" },
+  { group = 3, cell = 11, label = "EDIT_MODE",
+    open = micro.OpenEditMode, available = micro.EditModeAvailable },
   { group = 3, cell = 12, label = "RADIAL",
     open = micro.OpenRadial, available = micro.RadialAvailable,
     hudHidden = micro.RadialTapOn },
-  { group = 3, cell = 11, label = "EDIT_MODE",
-    open = micro.OpenEditMode, available = micro.EditModeAvailable },
+  -- The client's Emotes panel, redrawn by mobile/emotes.lua.
+  { group = 3, cell = 13, label = "EMOTES", window = "EmoteMenuFrame",
+    toggle = "ToggleEmotePanel" },
+  { group = 3, cell = 10, label = "HELP", window = "HelpFrame",
+    toggle = "ToggleHelpFrame", native = "HelpMicroButton" },
 }
 
 -- Reference pixels. The list scrolls between the tabs and the footer's rule

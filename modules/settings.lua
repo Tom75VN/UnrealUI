@@ -2436,6 +2436,14 @@ local function BuildGeneralPage(parent)
     end
   end
 
+  -- Which Unreal addons are installed (modules/addonlist.lua), under the last
+  -- option.
+  if U.addonList then
+    table.insert(widgets, U.addonList.BuildDesktop(parent,
+      (autoFeed and -556 or -492) - shift,
+      integrated.IsPage(parent) and integrated.width or U.SETTINGS_PAGE_WIDTH))
+  end
+
   local function Refresh()
     themes.SetValue(U.GetThemeStyle(), false)
     font.SetValue(U.GetFontChoice("default"), false)

@@ -970,10 +970,16 @@ end
 -- modules/spellbook.lua keep working.
 -- ---------------------------------------------------------------------------
 
+-- At an open vendor SetBagItem fires OnTooltipAddMoney, and the template's
+-- handler raises "Error moneyType not set" on a scanner's money frame (the
+-- Okay popup on talking to a merchant). No scan reads money: no-op handler.
+local function ScannerIgnoreMoney() end
+
 function U.CreateScannerTooltip(name, parent)
   local ok, tip = pcall(CreateFrame, "GameTooltip", name, parent,
                         "GameTooltipTemplate")
   if not ok or not tip then return nil end
+  pcall(tip.SetScript, tip, "OnTooltipAddMoney", ScannerIgnoreMoney)
   pcall(tip.Hide, tip)
   return tip
 end
@@ -2397,4 +2403,30 @@ function U.RunSelfCheck()
   end
 
   return report
+end
+
+-- ---------------------------------------------------------------------------
+-- The player's position on their own zone's map, for the minimap readouts
+-- (modules/minimap.lua, mobile/minimap.lua). GetPlayerMapPosition reads the
+-- world map's current page, so the page is put back on the player's zone when
+-- the zone changes or it was left elsewhere, never while the world map is
+-- open. `state` is the caller's own table. Returns u, v (0, 0 where the zone
+-- gives no position), or nil: keep the last reading.
+-- ---------------------------------------------------------------------------
+function U.PlayerZoneCoords(state)
+  if type(GetPlayerMapPosition) ~= "function" then return nil end
+  local zone = GetZoneText and GetZoneText() or ""
+  local continent = GetCurrentMapContinent and GetCurrentMapContinent()
+  local index = GetCurrentMapZone and GetCurrentMapZone()
+  if state.zone ~= zone or state.continent ~= continent
+    or state.index ~= index then
+    local world = U.G("WorldMapFrame")
+    if world and world:IsShown() then return nil end
+    if SetMapToCurrentZone then pcall(SetMapToCurrentZone) end
+    state.zone = zone
+    state.continent = GetCurrentMapContinent and GetCurrentMapContinent()
+    state.index = GetCurrentMapZone and GetCurrentMapZone()
+  end
+  local u, v = GetPlayerMapPosition("player")
+  return tonumber(u), tonumber(v)
 end

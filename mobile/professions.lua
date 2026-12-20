@@ -195,9 +195,9 @@ function pp.Lookup()
   return lookup
 end
 
-function pp.GeneralSpells()
-  local list = {}
-  local ok, _, _, offset, count = Call("GetSpellTabInfo", 1)
+-- Appends spellbook tab `tab`'s spells to `list`.
+function pp.TabSpells(list, tab)
+  local ok, _, _, offset, count = Call("GetSpellTabInfo", tab)
   offset, count = tonumber(offset), tonumber(count)
   if not ok or not offset or not count then return list end
   local book = pp.BookType()
@@ -216,7 +216,22 @@ function pp.GeneralSpells()
   return list
 end
 
+function pp.GeneralSpells()
+  return pp.TabSpells({}, 1)
+end
+
+function pp.AllSpells()
+  local list = {}
+  local ok, tabs = Call("GetNumSpellTabs")
+  tabs = ok and tonumber(tabs) or 1
+  local tab
+  for tab = 1, tabs do pp.TabSpells(list, tab) end
+  return list
+end
+
 function pp.FindSpells(entry, spells)
+  -- Poisons is a Rogue class skill: its spell is past the General tab.
+  if entry.key == "poisons" then spells = pp.AllSpells() end
   local found, seen = {}, {}
   local function Add(spell)
     if spell and not seen[spell.name] and table.getn(found) < 2 then

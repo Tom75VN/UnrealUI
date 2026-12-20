@@ -215,6 +215,15 @@ function U.ItemQuality(link, quality)
   return tonumber(quality)
 end
 
+-- Quest item, by the class name: GetItemInfo's fifth result, the same test as
+-- core/itemslot.lua (desktop only).
+function U.IsQuestItem(link)
+  local id = U.ItemLinkId(link)
+  if not id then return false end
+  local ok, _, _, _, _, class = pcall(GetItemInfo, id)
+  return ok and class == "Quest" or false
+end
+
 -- The inventory slot of an equipped bag (1-4), or of a bank bag (5-10: the
 -- documented 64-69, measured by probe bankbagicon).
 function U.BagInventorySlot(bag)

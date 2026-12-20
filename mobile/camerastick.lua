@@ -79,6 +79,40 @@ function cs.SetEnabled(value)
   cs.Sync()
 end
 
+-- "Reverse camera stick" (user request 2026-12-20): pushing the stick down
+-- moves the camera down.
+function cs.Reversed()
+  return type(UnrealUIMobileDB) == "table" and UnrealUIMobileDB.cameraStickReverse == true
+end
+
+function cs.SetReversed(value)
+  if type(UnrealUIMobileDB) ~= "table" then return end
+  UnrealUIMobileDB.cameraStickReverse = value and true or nil
+end
+
+-- A compass bearing with up and down swapped, left and right kept.
+local function MirrorPitch(angle)
+  local value = 180 - angle
+  if value < 0 then value = value + 360 end
+  return value
+end
+
+-- The client's own move handler, from cameratouch.lua's wrapper. Reversed, it
+-- gets the mirrored angle, as an argument and through arg1 (this client's
+-- handlers may read either); the drawn knob still follows the finger.
+function cs.Forward(handler, a, b, c, d, e)
+  if not (cs.bound and cs.Reversed()) then return handler(a, b, c, d, e) end
+  if type(a) == "number" then
+    a = MirrorPitch(a)
+  elseif type(b) == "number" then
+    b = MirrorPitch(b)
+  end
+  local global = Global("arg1")
+  if type(global) == "number" then arg1 = MirrorPitch(global) end
+  handler(a, b, c, d, e)
+  if type(global) == "number" then arg1 = global end
+end
+
 function cs.Opacity()
   local value = type(UnrealUIMobileDB) == "table" and tonumber(UnrealUIMobileDB.cameraStickAlpha)
   if not value then return cs.alphaDefault end

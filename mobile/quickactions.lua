@@ -654,6 +654,7 @@ function qa.Refresh()
     for i = 1, SlotCount() do
       if qa.slots[i] then pcall(qa.RefreshSlot, i) end
     end
+    if qa.extra then pcall(qa.extra.Refresh) end
   elseif qa.page == "game" and qa.micro then
     pcall(qa.micro.Update)
   elseif qa.page == "minimap" and qa.mapIcons then
@@ -849,6 +850,8 @@ function qa.BuildActions(page)
     slot.pill:Hide()
     qa.slots[i] = slot
   end
+
+  if qa.extra then pcall(qa.extra.Build, page) end
 
   qa.footer = qa.Footer(page, function() qa.SetCustomize(not qa.customize) end)
 end

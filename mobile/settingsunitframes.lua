@@ -223,6 +223,8 @@ function SD.UnitFrameItems()
               "SetUnitFramePowerTick", "manaTick")
   SD.UfToggle(items, "energyTick", "UF_ENERGY_TICK", "GetUnitFramePowerTick",
               "SetUnitFramePowerTick", "energyTick")
+  SD.UfToggle(items, "tickAtFull", "UF_TICK_AT_FULL", "GetUnitFramePowerTick",
+              "SetUnitFramePowerTick", "tickAtFull")
 
   -- Desktop splits this between the Rogue class page and the shared page
   -- (Druids); mobile has no class page, so both get it here.
@@ -359,6 +361,8 @@ function SD.PartyRaidItems()
               "SetUnitFramePartySetting", "partyPlayer")
   SD.UfToggle(items, "partyPets", "UF_PARTY_PETS", "GetUnitFramePartySetting",
               "SetUnitFramePartySetting", "partyPets")
+  SD.UfToggle(items, "partyHorizontal", "UF_PARTY_HORIZONTAL", "GetUnitFramePartySetting",
+              "SetUnitFramePartySetting", "partyHorizontal")
   if SD.UfCall("PartyRaidStyleAvailable") then
     SD.UfToggle(items, "partyRaidStyle", "UF_PARTY_RAID_STYLE", "GetUnitFramePartySetting",
                 "SetUnitFramePartySetting", "partyRaidStyle")

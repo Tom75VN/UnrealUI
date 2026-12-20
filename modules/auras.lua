@@ -730,6 +730,22 @@ local PARTY_PLAYER_ROW = "partyPlayer"
 -- Gap between a row and whatever it sits against, on either side.
 local ROW_GAP = 4
 
+-- Horizontal party block: the depth and width of the two lines under a row, in
+-- the row's units, for modules/unitframes.lua. Debuffs take the upper line.
+function U.PartyAuraFootprint(anchor)
+  local lines = 0
+  if U.GetAuraSetting("partyBuffEnabled") then
+    lines = 2
+  elseif U.GetAuraSetting("partyEnabled") then
+    lines = 1
+  end
+  if lines == 0 then return 0, 0 end
+  local layout = anchor and anchor.uuiAuraLayout
+  local size = PARTY_SIZE * PartyIconScale({ beside = true }) *
+               (tonumber(layout and layout.iconScale) or 1)
+  return ROW_GAP + lines * (size + 2), PARTY_MAX * (size + 2) - 2
+end
+
 -- Final requested Classic position after the 34 -> 24 -> 20 -> 17 tuning
 -- sequence. Applied only to the direct player/target native-health-bar anchor.
 local CLASSIC_TOP_OFFSET = 17
@@ -1078,6 +1094,17 @@ local function PositionRow(row, below, offset)
   row.uuiClassicAnchorName = nil
   row.uuiClassicAnchorY = nil
   row:ClearAllPoints()
+  if row.beside and type(U.PartyHorizontal) == "function" and
+     U.PartyHorizontal() then
+    -- A neighbour stands beside the frame, so the two lines go under it.
+    local layout = row.anchor.uuiAuraLayout
+    local line = (row.size or PARTY_SIZE) * PartyIconScale(row) *
+                 (tonumber(layout and layout.iconScale) or 1) + 2
+    row:SetPoint("TOPLEFT", row.anchor, "BOTTOMLEFT", 0,
+                 -(ROW_GAP + (tonumber(row.anchor.uuiAuraBottomOffset) or 0) +
+                   (row.harmful and 0 or line)))
+    return
+  end
   if row.beside then
     local rightOffset = tonumber(row.anchor.uuiAuraRightOffset) or 0
     -- The two lines' offsets grow with the icons so they never overlap.

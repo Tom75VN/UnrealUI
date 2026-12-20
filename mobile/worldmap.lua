@@ -499,7 +499,15 @@ local function BuildHeader(root, s, level)
   local back = ArtButton(header, "UnrealUIMobileMapBack", MEDIA .. "back",
                          layout.backSize * s, level + 1,
                          function()
-                           ClickNative("WorldMapZoomOutButton")
+                           local continent = Current(GetCurrentMapContinent)
+                           if (continent ~= 1 and continent ~= 2) or
+                              type(SetMapZoom) ~= "function" then
+                             ClickNative("WorldMapZoomOutButton")
+                           else
+                             -- The zone argument must be omitted to leave a zone.
+                             local parent = Current(GetCurrentMapZone) > 0 and continent or 0
+                             pcall(SetMapZoom, parent)
+                           end
                            BindNow()
                          end)
   if back then back:SetPoint("CENTER", header, "LEFT", layout.backX * s, 0) end
@@ -1415,8 +1423,10 @@ end
 -- ---------------------------------------------------------------------------
 
 local extraLayers = {}
--- Rows: a little taller than the continent menu's, they are switches.
-local LAYER_ROW_HEIGHT = 56
+local LAYER_ROW_HEIGHT = 50
+local LAYER_HEAD_HEIGHT = 44   -- a category's title, over its rows
+local LAYER_HEAD_BAND = 40     -- the tinted strip behind the title
+local LAYER_HEAD_COLOR = { 1, 0.9, 0.55 }
 local LAYER_MIN_WIDTH = 300
 local LAYER_GAP = 16          -- layers button to menu rim
 local LAYER_CLICK_AFTER_TAP = 0.8  -- a click this soon after the cursor's tap is that tap
@@ -1440,6 +1450,72 @@ end
 local function LayerShown(spec)
   local ok, on = pcall(spec.get)
   return ok and on and true or false
+end
+
+local function LayerCategory(spec)
+  local name = spec.category
+  if type(name) == "function" then
+    local ok, value = pcall(name)
+    name = ok and value or nil
+  end
+  if type(name) ~= "string" or name == "" then return nil end
+  return name
+end
+
+-- Specs without a category first (they stand under no title), then each
+-- category's specs together. Returns the specs, the category per index and
+-- each category's icon (the first one a spec gives).
+local function GroupLayers(specs)
+  local order, groups, sorted, names, icons = {}, {}, {}, {}, {}
+  local i, k
+  for i = 1, table.getn(specs) do
+    local name = LayerCategory(specs[i])
+    if not name then
+      table.insert(sorted, specs[i])
+    else
+      if not groups[name] then
+        groups[name] = {}
+        table.insert(order, name)
+      end
+      table.insert(groups[name], specs[i])
+      if not icons[name] and type(specs[i].categoryIcon) == "string" then
+        icons[name] = specs[i].categoryIcon
+      end
+    end
+  end
+  for i = 1, table.getn(order) do
+    local group = groups[order[i]]
+    for k = 1, table.getn(group) do
+      table.insert(sorted, group[k])
+      names[table.getn(sorted)] = order[i]
+    end
+  end
+  return sorted, names, icons
+end
+
+-- Places rows and category titles in columns no taller than `limit` (design
+-- units). A title goes with its first row, and is repeated where its category
+-- runs into the next column.
+local function FlowLayers(count, names, limit)
+  local slots, heads = {}, {}
+  local column, y, tallest, last, i = 0, 0, 0, nil
+  for i = 1, count do
+    local name = names[i]
+    local head = (name and name ~= last) and LAYER_HEAD_HEIGHT or 0
+    if y > 0 and y + head + LAYER_ROW_HEIGHT > limit then
+      column, y = column + 1, 0
+      head = name and LAYER_HEAD_HEIGHT or 0
+    end
+    if head > 0 then
+      table.insert(heads, { name = name, column = column, top = y })
+      y = y + head
+    end
+    slots[i] = { column = column, top = y }
+    y = y + LAYER_ROW_HEIGHT
+    tallest = math.max(tallest, y)
+    last = name
+  end
+  return slots, heads, column + 1, tallest
 end
 
 function M.BuildLayers()
@@ -1559,10 +1635,33 @@ local function LayerRow(i)
   return row
 end
 
+-- The strip, icon and text of category title `i`, reused between refreshes.
+local function LayerHead(i)
+  local head = M.layerHeads[i]
+  if head then return head end
+  local text = Font(M.layersMenu, "GameFontNormal")
+  if not text then return nil end
+  pcall(text.SetJustifyH, text, "LEFT")
+  local band = Texture(M.layersMenu, "BACKGROUND", PLAIN)
+  if band then pcall(band.SetVertexColor, band, 1, 0.82, 0, 0.13) end
+  head = { text = text, band = band, icon = Texture(M.layersMenu, "ARTWORK", nil) }
+  M.layerHeads[i] = head
+  return head
+end
+
+local function ShowLayerHead(head, shown)
+  local method = shown and "Show" or "Hide"
+  head.text[method](head.text)
+  if head.band then head.band[method](head.band) end
+  if head.icon then
+    if shown and head.path then head.icon:Show() else head.icon:Hide() end
+  end
+end
+
 function M.RefreshLayerRows()
   if not M.layersOpen or not M.layersMenu then return end
   local layout, s = M.layout, M.scale
-  local specs = LayerSpecs()
+  local specs, names, icons = GroupLayers(LayerSpecs())
   M.layerSpecs = specs
   local rowHeight = math.floor(LAYER_ROW_HEIGHT * s + 0.5)
   local top = math.floor((layout.menuPadTop + layout.menuTitleHeight) * s + 0.5)
@@ -1607,32 +1706,78 @@ function M.RefreshLayerRows()
     columnWidth = math.max(columnWidth, TextWidth(row.uuiText) + extra)
   end
   for i = used + 1, table.getn(M.layerRows) do M.layerRows[i]:Hide() end
-  -- Rows per column: as many as fit between the header and the screen bottom.
-  local room = DESIGN_HEIGHT - layout.headerHeight - 2 * layout.menuMargin
-  local frame = layout.menuPadTop + layout.menuTitleHeight + layout.menuPadBottom
-  local fit = math.max(1, math.floor((room - frame) / LAYER_ROW_HEIGHT))
-  local columns = math.max(1, math.ceil(used / fit))
-  local perColumn = math.max(1, math.ceil(used / columns))
+  -- As few columns as fit between the header and the screen bottom, then
+  -- the shortest height that still needs no more.
+  local room = DESIGN_HEIGHT - layout.headerHeight - 2 * layout.menuMargin -
+               (layout.menuPadTop + layout.menuTitleHeight + layout.menuPadBottom)
+  local _, columns, count, slots, heads, tallest
+  _, _, columns = FlowLayers(used, names, room)
+  local limit = LAYER_ROW_HEIGHT + LAYER_HEAD_HEIGHT
+  slots, heads, count, tallest = FlowLayers(used, names, limit)
+  while count > columns and limit < room do
+    limit = math.min(room, limit + 10)
+    slots, heads, count, tallest = FlowLayers(used, names, limit)
+  end
+  columns = count
+  M.layerHeads = M.layerHeads or {}
+  local h
+  for h = 1, table.getn(heads) do
+    local head = LayerHead(h)
+    if head then
+      head.path = head.icon and icons[heads[h].name] or nil
+      if head.path then pcall(head.icon.SetTexture, head.icon, head.path) end
+      head.text:SetText(heads[h].name)
+      Paint(head.text, LAYER_HEAD_COLOR)
+      head.textX = layout.menuTextX + (head.path and LAYER_ICON + LAYER_ICON_GAP or 0)
+      columnWidth = math.max(columnWidth,
+                             TextWidth(head.text) + (head.textX + layout.menuTextX) * s)
+    end
+  end
+  for h = table.getn(heads) + 1, table.getn(M.layerHeads) do
+    ShowLayerHead(M.layerHeads[h], false)
+  end
   local gap = layout.menuZoneGap * s
   local padX = layout.menuPadX * s
+  for h = 1, table.getn(heads) do
+    local head = M.layerHeads[h]
+    if head then
+      local x = padX + heads[h].column * (columnWidth + gap)
+      local y = -(top + math.floor((heads[h].top + LAYER_HEAD_HEIGHT / 2) * s + 0.5))
+      if head.band then
+        head.band:ClearAllPoints()
+        head.band:SetPoint("LEFT", M.layersMenu, "TOPLEFT", math.floor(x + 0.5), y)
+        head.band:SetWidth(columnWidth)
+        head.band:SetHeight(LAYER_HEAD_BAND * s)
+      end
+      if head.icon then
+        head.icon:ClearAllPoints()
+        head.icon:SetPoint("LEFT", M.layersMenu, "TOPLEFT",
+                           math.floor(x + layout.menuTextX * s + 0.5), y)
+        head.icon:SetWidth(LAYER_ICON * s)
+        head.icon:SetHeight(LAYER_ICON * s)
+      end
+      head.text:ClearAllPoints()
+      head.text:SetPoint("LEFT", M.layersMenu, "TOPLEFT",
+                         math.floor(x + head.textX * s + 0.5), y)
+      ShowLayerHead(head, true)
+    end
+  end
   for i = 1, used do
-    local row = M.layerRows[i]
-    local column = math.floor((i - 1) / perColumn)
-    local slot = i - 1 - column * perColumn
+    local row, slot = M.layerRows[i], slots[i]
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", M.layersMenu, "TOPLEFT",
-                 math.floor(padX + column * (columnWidth + gap) + 0.5),
-                 -(top + slot * rowHeight))
+                 math.floor(padX + slot.column * (columnWidth + gap) + 0.5),
+                 -(top + math.floor(slot.top * s + 0.5)))
     row:SetWidth(columnWidth)
     if row.uuiLine then
-      if slot == perColumn - 1 or i == used then row.uuiLine:Hide()
+      if i == used or slots[i + 1].column ~= slot.column then row.uuiLine:Hide()
       else row.uuiLine:Show() end
     end
     row:Show()
   end
   width = math.max(width, columns * columnWidth + (columns - 1) * gap)
-  local rows = math.max(math.min(used, perColumn), 1)
-  local height = top + rows * rowHeight + layout.menuPadBottom * s
+  local height = top + math.floor(math.max(tallest, LAYER_ROW_HEIGHT) * s + 0.5) +
+                 layout.menuPadBottom * s
   -- Centred on the layers button, slid to stay under the header and above
   -- the screen bottom.
   local half = height / (2 * s)
@@ -1788,7 +1933,9 @@ end
 
 -- Adds a switch to the layers menu: spec.label() -> its text, spec.get() ->
 -- shown, spec.set(shown), and optionally spec.icon, a texture path drawn
--- before the text. From then on the layers button opens the menu.
+-- before the text, and spec.category, the title (text or function) the switch
+-- is listed under: give the adding addon's name, and spec.categoryIcon, a
+-- texture path drawn before that title. From then on the layers button opens the menu.
 function W.MobileAddLayer(spec)
   if type(spec) ~= "table" or type(spec.label) ~= "function" or
      type(spec.get) ~= "function" or type(spec.set) ~= "function" then

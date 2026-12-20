@@ -201,9 +201,9 @@ function prof.Lookup()
   return lookup
 end
 
-function prof.GeneralSpells()
-  local list = {}
-  local ok, _, _, offset, count = prof.Call("GetSpellTabInfo", 1)
+-- Appends spellbook tab `tab`'s spells to `list`.
+function prof.TabSpells(list, tab)
+  local ok, _, _, offset, count = prof.Call("GetSpellTabInfo", tab)
   offset, count = tonumber(offset), tonumber(count)
   if not ok or not offset or not count then return list end
 
@@ -223,6 +223,19 @@ function prof.GeneralSpells()
   return list
 end
 
+function prof.GeneralSpells()
+  return prof.TabSpells({}, 1)
+end
+
+function prof.AllSpells()
+  local list = {}
+  local ok, tabs = prof.Call("GetNumSpellTabs")
+  tabs = ok and tonumber(tabs) or 1
+  local tab
+  for tab = 1, tabs do prof.TabSpells(list, tab) end
+  return list
+end
+
 function prof.IconIs(icon, file)
   local length = string.len(file)
   return string.len(icon) >= length and string.sub(icon, -length) == file
@@ -233,6 +246,8 @@ end
 -- per icon name. The first sits on the row's right slot, the second left of it
 -- (M.modernWow.spellBook.professions.button.leftX).
 function prof.FindSpells(entry, spells)
+  -- Poisons is a Rogue class skill: its spell is past the General tab.
+  if entry.key == "poisons" then spells = prof.AllSpells() end
   local found, seen = {}, {}
   local i
 

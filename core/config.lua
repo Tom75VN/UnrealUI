@@ -591,6 +591,30 @@ function U.SetSupportPopupDismissed(value)
   UnrealUIProfiles.supportPopupDismissed = value and true or nil
 end
 
+-- The Unreal Warfront window (modules/warfrontpromo.lua), per character:
+-- counts one login and returns whether the window is due. A load less than
+-- `gap` seconds after the last counted one is a /reload or a quick relog
+-- (PLAYER_LOGOUT writes are lost on reload, so neither can be told apart).
+-- `now` 0: no clock, every load counts. Written at once, so a reload keeps it.
+function U.WarfrontPromoLogin(now, gap)
+  if type(UnrealUIProfileDB) ~= "table" then UnrealUIProfileDB = {} end
+  local db = UnrealUIProfileDB
+  local wait = tonumber(db.warfrontPromoWait) or 0
+  if wait > 0 and (now == 0 or now - (tonumber(db.warfrontPromoAt) or 0) >= gap) then
+    wait = wait - 1
+    db.warfrontPromoWait = wait
+    db.warfrontPromoAt = now
+  end
+  return wait <= 0
+end
+
+-- The window showed: `every` logins before the next time.
+function U.WarfrontPromoShown(now, every)
+  if type(UnrealUIProfileDB) ~= "table" then UnrealUIProfileDB = {} end
+  UnrealUIProfileDB.warfrontPromoWait = every
+  UnrealUIProfileDB.warfrontPromoAt = now
+end
+
 -- ---------------------------------------------------------------------------
 -- Shared profiles
 -- ---------------------------------------------------------------------------

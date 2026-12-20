@@ -1,7 +1,8 @@
 -- unrealUI :: mobile/bagsdrag.lua
 --
 -- Mobile client: drag and drop between the slots of the Inventory and the bank
--- window (user request). A finger that lands on an item and moves sideways
+-- window (user request); an Inventory item also drops into the guild bank
+-- window's slots (guildbank.lua, user request 2026-12-20). A finger that lands on an item and moves sideways
 -- carries it at once; one that moves up or down scrolls the list instead
 -- (user report 2026-12-09: scrolling picked items up). Lifting the finger
 -- puts it into the lit slot, the one under the finger or the nearest one in
@@ -48,6 +49,7 @@ end
 function dnd.Refresh()
   bw.Refresh()
   if M.bankWindow then M.bankWindow.Refresh() end
+  if M.guildBank then M.guildBank.Refresh() end
 end
 
 -- Ends a press or a drag; nothing is moved.
@@ -65,6 +67,8 @@ function dnd.Build()
   local frame = CreateFrame("Frame", nil, UIParent)
   frame:Hide()
   frame:SetFrameStrata("TOOLTIP")
+  -- Over the bag and its item panel, which share this strata.
+  frame:SetFrameLevel(400)
   dnd.size = bw.slot * bw.k * 1.35
   frame:SetWidth(dnd.size)
   frame:SetHeight(dnd.size)
@@ -191,6 +195,8 @@ function dnd.Windows()
   local list, bank = {}, M.bankWindow
   if bw.frame and bw.frame:IsVisible() then table.insert(list, bw) end
   if bank and bank.frame and bank.frame:IsVisible() then table.insert(list, bank) end
+  local guild = M.guildBank
+  if guild and guild.frame and guild.frame:IsVisible() then table.insert(list, guild) end
   return list
 end
 
@@ -245,8 +251,12 @@ function dnd.Drop(target)
   dnd.End()
   dnd.droppedAt = GetTime()
   dnd.quietUntil = dnd.droppedAt + dnd.QUIET
-  if target and source and target.kind ~= "saved" and
-     M.ContainerSlotLink(source.bag, source.slot) == link and not dnd.Busy() then
+  local fresh = target and source and M.ContainerSlotLink(source.bag, source.slot) == link
+               and not dnd.Busy()
+  if fresh and target.kind == "guild" then
+    -- Into the guild bank (guildbank.lua).
+    M.guildBank.DropFromBag(source, target)
+  elseif fresh and target.kind ~= "saved" then
     bw.moving = source
     bw.Place(target)
   end

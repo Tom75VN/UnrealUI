@@ -593,13 +593,17 @@ mm.auraShare = 0.85
 mm.auraSizes = {}  -- region name -> its native { w, h }, read before any write
 mm.buffMoverId = "mobilebuffs"
 mm.buffFactor = 1  -- Edit Mode's scale
--- The anchor's layout at 100%, as desktop modules\buffframe.lua reserves it.
-mm.auraColumns, mm.auraRows = 8, 3
+-- The debuffs have their own anchor and scale (user request 2026-12-20).
+mm.debuffMoverId = "mobiledebuffs"
+mm.debuffFactor = 1
+-- Each anchor's layout at 100%, as desktop modules\buffframe.lua reserves it:
+-- two rows of buffs, one of debuffs.
+mm.auraColumns, mm.auraRows = 8, 2
 mm.auraGap, mm.auraRowGap = 3, 15
 
 -- Dimensions rather than SetScale, which a Button does not honour here. Each
 -- button's icon and border are sized with it.
-function mm.ShrinkAura(button)
+function mm.ShrinkAura(button, factor)
   local parts = { button, button .. "Icon", button .. "Border" }
   local i
   for i = 1, 3 do
@@ -616,24 +620,53 @@ function mm.ShrinkAura(button)
     local obj, size = Global(parts[i]), mm.auraSizes[parts[i]]
     if obj and size then
       local ok, w = pcall(obj.GetWidth, obj)
-      local want = size[1] * mm.auraShare * mm.buffFactor
+      local want = size[1] * mm.auraShare * factor
       if ok and w and math.abs(w - want) > 0.1 then
         pcall(obj.SetWidth, obj, want)
-        pcall(obj.SetHeight, obj, size[2] * mm.auraShare * mm.buffFactor)
+        pcall(obj.SetHeight, obj, size[2] * mm.auraShare * factor)
       end
     end
   end
 end
 
+-- BuffButton16-23 are the debuffs (WORKING_SOURCE, as modules\buffframe.lua).
 mm.auraButtons = { "TempEnchant1", "TempEnchant2" }
+mm.debuffButtons = {}
 do
   local i
-  for i = 0, 23 do table.insert(mm.auraButtons, "BuffButton" .. i) end
+  for i = 0, 15 do table.insert(mm.auraButtons, "BuffButton" .. i) end
+  for i = 16, 23 do table.insert(mm.debuffButtons, "BuffButton" .. i) end
 end
 
 function mm.ShrinkAuras()
   local i
-  for i = 1, table.getn(mm.auraButtons) do mm.ShrinkAura(mm.auraButtons[i]) end
+  for i = 1, table.getn(mm.auraButtons) do
+    mm.ShrinkAura(mm.auraButtons[i], mm.buffFactor)
+  end
+  for i = 1, table.getn(mm.debuffButtons) do
+    mm.ShrinkAura(mm.debuffButtons[i], mm.debuffFactor)
+  end
+end
+
+-- The client hangs every button on BuffFrame; the debuffs are re-hung on their
+-- own anchor, in one row leftwards from its top right corner.
+function mm.PlaceDebuffs()
+  local anchor = mm.debuffAnchor
+  if not anchor then return end
+  local i
+  for i = 1, table.getn(mm.debuffButtons) do
+    local name = mm.debuffButtons[i]
+    local button, native = Global(name), mm.auraSizes[name]
+    if button and native then
+      local x = -(i - 1) * (native[1] * mm.auraShare + mm.auraGap) * mm.debuffFactor
+      local ok, point, rel, _, px, py = pcall(button.GetPoint, button, 1)
+      if not (ok and point == "TOPRIGHT" and rel == anchor and px and py
+        and math.abs(px - x) < 0.5 and math.abs(py) < 0.5) then
+        pcall(button.ClearAllPoints, button)
+        pcall(button.SetPoint, button, "TOPRIGHT", anchor, "TOPRIGHT", x, 0)
+      end
+    end
+  end
 end
 
 -- The mobile client's BuffFrame_UpdateLayout hangs each button on BuffFrame in
@@ -672,6 +705,7 @@ end
 function mm.TightenAuras()
   local i
   for i = 1, table.getn(mm.auraButtons) do mm.TightenAura(mm.auraButtons[i]) end
+  mm.PlaceDebuffs()
 end
 
 -- Straight after each client layout, so the wide spacing never shows.
@@ -750,6 +784,52 @@ function mm.RescaleBuffs(factor)
   if not mm.registeringBuffs then pcall(mm.DriveBuffs) end
 end
 
+function mm.RescaleDebuffs(factor)
+  mm.debuffFactor = factor
+  pcall(mm.ShrinkAuras)
+  pcall(mm.PlaceDebuffs)
+end
+
+-- Its default place is under the two buff rows, which keep the client's row
+-- spacing, so the drop is measured with the native icon side.
+function mm.DebuffAnchor(U, side, x)
+  local nativeSide = side / mm.auraShare
+  mm.debuffDrop = mm.auraRows * (nativeSide + mm.auraRowGap)
+  local y = mm.buffTop - mm.debuffDrop
+  local anchor = CreateFrame("Frame", "UnrealUIMobileDebuffAnchor", UIParent)
+  anchor:SetWidth(mm.auraColumns * side + (mm.auraColumns - 1) * mm.auraGap)
+  anchor:SetHeight(side + mm.auraRowGap)
+  anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+  mm.debuffAnchor = anchor
+  U.RegisterMover(mm.debuffMoverId, anchor, {
+    label = U.L("MOVER_LABEL_DEBUFFS"),
+    default = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = x, y = y },
+    inputStrata = "HIGH",
+    scalable = true,
+    onScale = mm.RescaleDebuffs,
+    resettable = true,
+  })
+end
+
+-- Until the player moves it, the debuff anchor stays under the buff anchor.
+function mm.FollowBuffs()
+  local anchor = mm.debuffAnchor
+  local _, right, top = ScreenRect(mm.buffAnchor)
+  local _, uiRight, uiTop = ScreenRect(UIParent)
+  if not anchor or not right or not uiRight then return end
+  local ui = Scale(UIParent)
+  local unit = ui / Scale(anchor)
+  local x = (right - uiRight) / ui * unit
+  local y = ((top - uiTop) / ui - mm.debuffDrop * math.max(1, mm.buffFactor)) * unit
+  local ok, point, rel, _, px, py = pcall(anchor.GetPoint, anchor, 1)
+  if ok and point == "TOPRIGHT" and rel == UIParent and px and py
+    and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5 then
+    return
+  end
+  anchor:ClearAllPoints()
+  anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+end
+
 -- Registered once the profile is loaded and the containers are readable.
 function mm.BuffAnchor()
   local U = UnrealUI
@@ -769,7 +849,7 @@ function mm.BuffAnchor()
   mm.buffAnchor = anchor
   mm.registeringBuffs = true
   U.RegisterMover(mm.buffMoverId, anchor, {
-    label = U.L("MOVER_LABEL_BUFFS"),
+    label = U.L("MOVER_LABEL_BUFF_ROW"),
     default = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = x,
       y = mm.buffTop },
     inputStrata = "HIGH",
@@ -778,6 +858,7 @@ function mm.BuffAnchor()
     resettable = true,
   })
   mm.registeringBuffs = nil
+  mm.DebuffAnchor(U, side, x)
   return anchor
 end
 
@@ -813,6 +894,9 @@ function mm.PlaceBuffs()
   -- Never under a drag: Edit Mode holds the anchor then.
   if not U.IsUnlocked() and not U.GetPosition(mm.buffMoverId) then
     mm.FollowMap(minimap)
+  end
+  if not U.IsUnlocked() and not U.GetPosition(mm.debuffMoverId) then
+    mm.FollowBuffs()
   end
   mm.DriveBuffs()
   mm.HookAuraLayout()
@@ -1221,6 +1305,65 @@ function mm.UpdateTime()
 end
 
 -- ---------------------------------------------------------------------------
+-- Player coordinates inside the map's top edge, under the zone bar. Off until
+-- chosen (settingsdata.lua). A Minimap region, as the clock.
+-- ---------------------------------------------------------------------------
+mm.coordsStep = 0.2
+mm.coordsTop = 0.04  -- gap under the map's top / map width
+
+function mm.Coords()
+  return Saved().coords and true or false
+end
+
+function mm.SetCoords(value)
+  Saved().coords = value and true or nil
+  pcall(mm.UpdateCoords)
+end
+
+-- Written on change only; emptied, not hidden, so open / close stays the only
+-- owner of its visibility.
+function mm.UpdateCoords()
+  local text = mm.coordsText
+  if not mm.Coords() then
+    if text and text.value ~= "" then
+      text.value, text.x, text.y = "", nil, nil
+      text:SetText("")
+    end
+    mm.coordsState = nil
+    return
+  end
+  local minimap = Global("Minimap")
+  if not minimap or not mm.button or not mm.maskOk or not Shown(minimap) then return end
+
+  if not text then
+    text = minimap:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    text:SetTextColor(1, 0.82, 0)
+    pcall(text.SetShadowColor, text, 0, 0, 0, 1)
+    pcall(text.SetShadowOffset, text, 1, -1)
+    mm.coordsText = text
+  end
+
+  local width = tonumber(minimap:GetWidth()) or 140
+  if text.placedWidth ~= width then
+    text.placedWidth = width
+    local record = mm.FontRecord()
+    pcall(text.SetFont, text, record.path,
+      math.max(7, math.floor(width * mm.timeFont * record.factor + 0.5)))
+    text:ClearAllPoints()
+    text:SetPoint("TOP", minimap, "TOP", 0, -width * mm.coordsTop)
+  end
+
+  mm.coordsState = mm.coordsState or {}
+  local ok, u, v = pcall(UnrealUI.PlayerZoneCoords, mm.coordsState)
+  if not ok or not u or not v then return end
+  local x, y = math.floor(u * 1000 + 0.5), math.floor(v * 1000 + 0.5)
+  if text.x == x and text.y == y then return end
+  text.x, text.y = x, y
+  text.value = (x == 0 and y == 0) and "" or string.format("%.1f, %.1f", x / 10, y / 10)
+  text:SetText(text.value)
+end
+
+-- ---------------------------------------------------------------------------
 -- Driver
 -- ---------------------------------------------------------------------------
 function mm.Setup()
@@ -1247,6 +1390,10 @@ local driver = CreateFrame("Frame", nil, UIParent)
 local last, ticks = 0, 0
 driver:SetScript("OnUpdate", function()
   local now = GetTime()
+  if now - (mm.coordsAt or 0) >= mm.coordsStep then
+    mm.coordsAt = now
+    pcall(mm.UpdateCoords)
+  end
   if now - last < 1 then return end
   last = now
   pcall(mm.Setup)

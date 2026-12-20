@@ -40,6 +40,7 @@ local function MinimapConfig()
     enabled = true,
     showZone = true,
     showZoom = true,
+    showCoords = false,
     shape = "circle",
     buttonAngle = M.minimapButton.defaultAngle,
   })
@@ -331,6 +332,73 @@ local function ApplyChromeSettings()
   return true
 end
 U.ApplyMinimapChromeSettings = ApplyChromeSettings
+
+-- ---------------------------------------------------------------------------
+-- Player coordinates inside the map's top edge, under the zone name (user
+-- request). Off until chosen; every theme. On a child frame: the map surface
+-- is drawn beneath ordinary frames.
+-- ---------------------------------------------------------------------------
+local coords = { id = "minimap.coords", interval = 0.2, top = 10 }
+
+function coords.Write(value)
+  if coords.value == value then return end
+  coords.value = value
+  pcall(coords.label.SetText, coords.label, value)
+end
+
+function coords.Update()
+  local minimap = U.G("Minimap")
+  if not coords.label or not minimap then return end
+  -- A closed minimap's children may keep drawing on this client.
+  if not minimap:IsShown() then
+    coords.x, coords.y = nil, nil
+    return coords.Write("")
+  end
+  local ok, u, v = pcall(U.PlayerZoneCoords, coords.state)
+  if not ok or not u or not v then return end
+  local x, y = math.floor(u * 1000 + 0.5), math.floor(v * 1000 + 0.5)
+  if coords.x == x and coords.y == y then return end
+  coords.x, coords.y = x, y
+  if x == 0 and y == 0 then return coords.Write("") end
+  coords.Write(string.format("%.1f, %.1f", x / 10, y / 10))
+end
+
+function coords.Build()
+  local minimap = U.G("Minimap")
+  local layout = M.modernWow and M.modernWow.minimap
+  if not minimap or not layout then return end
+  local frame = CreateFrame("Frame", "UnrealUIMinimapCoords", minimap)
+  frame:SetPoint("TOPLEFT", minimap, "TOPLEFT", 0, 0)
+  frame:SetPoint("BOTTOMRIGHT", minimap, "BOTTOMRIGHT", 0, 0)
+  local ok, level = pcall(minimap.GetFrameLevel, minimap)
+  if ok and type(level) == "number" then
+    pcall(frame.SetFrameLevel, frame, level + 5)
+  end
+  coords.label = U.CreateLabel(frame, {
+    inherits = "GameFontNormal",
+    size = M.fontSize.normal,
+    flags = "OUTLINE",
+    color = layout.zoneColor,
+    justify = "CENTER",
+  })
+  if coords.label then
+    coords.label:SetPoint("TOP", frame, "TOP", 0, -coords.top)
+  end
+end
+
+function coords.Apply()
+  if MinimapConfig().showCoords then
+    if not coords.label then coords.Build() end
+    if not coords.label then return end
+    coords.state = coords.state or {}
+    U.RegisterUpdate(coords.id, coords.interval, coords.Update)
+    coords.Update()
+    return
+  end
+  U.UnregisterUpdate(coords.id)
+  coords.state, coords.x, coords.y = nil, nil, nil
+  if coords.label then coords.Write("") end
+end
 
 -- ---------------------------------------------------------------------------
 -- Minimap shape (ported from PandaUI)
@@ -1371,6 +1439,18 @@ local function BuildSettingsPage(parent)
   zoom.SetEnabled(modernWowMinimap.dressed)
   table.insert(widgets, zoom)
 
+  local position = U.CreateCheckbox(parent, {
+    name = "UnrealUISettingsMinimapCoords",
+    text = U.L("SETTINGS_MINIMAP_COORDS"),
+    value = cfg.showCoords and true or false,
+    onChange = function(value)
+      cfg.showCoords = value and true or false
+      coords.Apply()
+    end,
+  })
+  position.SetPoint("TOPLEFT", zoom.box, "BOTTOMLEFT", 0, -18)
+  table.insert(widgets, position)
+
   -- Circle or square, as PandaUI's Minimap shape dropdown.
   local shapeLabel = U.CreateSettingsLabel(parent, {
     size = M.fontSize.small,
@@ -1381,7 +1461,7 @@ local function BuildSettingsPage(parent)
     justify = "LEFT",
   })
   if shapeLabel then
-    shapeLabel:SetPoint("TOPLEFT", zoom.box, "BOTTOMLEFT", 0, -18)
+    shapeLabel:SetPoint("TOPLEFT", position.box, "BOTTOMLEFT", 0, -18)
     shapeLabel:SetText(U.L("SETTINGS_MINIMAP_SHAPE"))
     table.insert(widgets, shapeLabel)
   end
@@ -1395,7 +1475,7 @@ local function BuildSettingsPage(parent)
     items = shape.Items(),
     onChange = function(value) SetShape(value) end,
   })
-  shapeDrop.SetPoint("TOPLEFT", zoom.box, "BOTTOMLEFT", 0, -36)
+  shapeDrop.SetPoint("TOPLEFT", position.box, "BOTTOMLEFT", 0, -36)
   shapeDrop.SetEnabled(modernWowMinimap.dressed)
   table.insert(widgets, shapeDrop)
 
@@ -1431,6 +1511,7 @@ local function BuildSettingsPage(parent)
     scale.SetValue(U.GetMoverScale("minimap"))
     zone.SetValue(cfg.showZone)
     zoom.SetValue(cfg.showZoom)
+    position.SetValue(cfg.showCoords and true or false)
     zone.SetEnabled(modernWowMinimap.dressed)
     zoom.SetEnabled(modernWowMinimap.dressed)
     shapeDrop.SetValue(shape.Current(), false)
@@ -1462,6 +1543,8 @@ function MM:OnEnable()
   DressModernWowMinimap()
   ApplyChromeSettings()
   shape.Apply()
+  local shown, coordsErr = pcall(coords.Apply)
+  if not shown then U.Error("minimap coordinates: " .. tostring(coordsErr)) end
 
   -- The free position from before the button followed the rim is dropped
   -- once; the button now lives on the rim at its stored angle.

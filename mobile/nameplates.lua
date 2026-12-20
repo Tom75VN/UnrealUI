@@ -201,6 +201,7 @@ np.DEFAULTS = {
   hideEnemyNpc = false,
   hideEnemyPlayer = false,
   hideNeutralNpc = false,
+  hideNameLevel = false,
   hideFriendlyNpc = false,
   hideFriendlyPlayer = false,
   keepHealthTarget = true,
@@ -310,18 +311,28 @@ end
 function np.BuildParts(overlay) end
 function np.LayoutParts(overlay) end
 function np.RefreshParts(overlay, name) end
-function np.RefreshTotem(overlay, name)
-  overlay.totemShown = false
-  local show = np.Config().showName
-  if show ~= overlay.cache.nameShown then
-    overlay.cache.nameShown = show
-    if show then overlay.name:Show() else overlay.name:Hide() end
-  end
-end
+function np.RefreshTotem(overlay, name) overlay.totemShown = false end
 function np.HideHealth(overlay, kind, name, damaged) return false end
+function np.HideByType(overlay, kind, name) return false end
 function np.IsCritter(name) return false end
 function np.CachedFriend(name) return nil end
 function np.TickCast() end
+
+-- Name and level, after np.RefreshTotem and the health bar decision (desktop
+-- style.RefreshText). hidden: the hideNameLevel option applies to this plate.
+function np.RefreshText(overlay, hidden)
+  overlay.textHidden = hidden and true or false
+  local shown = not overlay.totemShown and not overlay.textHidden
+  local showName = shown and np.Config().showName and true or false
+  if showName ~= overlay.cache.nameShown then
+    overlay.cache.nameShown = showName
+    if showName then overlay.name:Show() else overlay.name:Hide() end
+  end
+  if shown ~= overlay.cache.levelShown then
+    overlay.cache.levelShown = shown
+    if shown then overlay.level:Show() else overlay.level:Hide() end
+  end
+end
 
 function np.RefreshColors(overlay, kind, name)
   if kind == overlay.cache.barColor then return end
@@ -1347,7 +1358,10 @@ function np.Refresh(overlay, hasTarget, targetName)
   np.RefreshTotem(overlay, name)
 
   local value, maximum = ReadHealth(overlay)
-  if value and not np.HideHealth(overlay, kind, name, value < maximum) then
+  local hideBar = np.HideHealth(overlay, kind, name, value and value < maximum)
+  np.RefreshText(overlay, hideBar and cfg.hideNameLevel and
+                          np.HideByType(overlay, kind, name))
+  if value and not hideBar then
     if not Read(overlay.health, "IsShown") then overlay.health:Show() end
     np.SetFill(overlay, value / maximum)
     local text = ""

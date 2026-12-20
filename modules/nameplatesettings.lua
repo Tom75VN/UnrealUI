@@ -151,6 +151,7 @@ nps.PAGES = {
     { type = "check", key = "keepHealthTarget", text = "NP_KEEP_TARGET" },
     { type = "check", key = "keepHealthDamaged", text = "NP_KEEP_DAMAGED",
       col = 2 },
+    { type = "check", key = "hideNameLevel", text = "NP_HIDE_NAME_LEVEL" },
     { type = "note", text = "NP_HIDE_HINT", lines = 3 },
     { type = "header", text = "NP_HEADER_TOTEMS" },
     { type = "check", key = "hideTotemHealth", text = "NP_HIDE_TOTEM_HEALTH" },

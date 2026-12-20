@@ -62,6 +62,7 @@ bw.quality = {
   [2] = { 0.12, 1.00, 0.00 }, [3] = { 0.00, 0.44, 0.87 },
   [4] = { 0.64, 0.21, 0.93 }, [5] = { 1.00, 0.50, 0.00 },
 }
+bw.quest = { 225 / 255, 67 / 255, 67 / 255 } -- core/media.lua M.slotBorder.quest
 
 -- Journal art: art width, bottom row, canvas width, height, top row (0); the
 -- frame border is mobile/frameborder.lua's. Three-slice families:
@@ -517,10 +518,18 @@ function bw.Matches(link, query)
   return name and string.find(string.lower(name), query, 1, true) and true or false
 end
 
+-- An item's frame colour: red for a quest item, else its quality's unless
+-- "Quality borders" is off. `known` is a saved bank item's quest mark.
+function bw.RimColor(link, quality, known)
+  if known or M.IsQuestItem(link) then return bw.quest end
+  if bw.Saved().noRims then return nil end
+  return bw.quality[tonumber(quality) or 0]
+end
+
 function bw.PaintTimer(b)
   local e = b.entry
   local left
-  if e and e.slot and b.hasItem and e.kind ~= "saved" then
+  if e and e.slot and b.hasItem and e.kind ~= "saved" and e.kind ~= "guild" then
     local ok, start, duration = M.CallGlobal("GetContainerItemCooldown", e.bag, e.slot)
     start, duration = ok and tonumber(start), tonumber(duration)
     -- The shared 1.5 s cooldown is not shown.
@@ -575,6 +584,13 @@ function bw.Paint(b)
     link = item and item.l
     quality = item and item.q
     text = item and tonumber(item.c) and item.c > 1 and tostring(item.c) or ""
+  elseif e.kind == "guild" then
+    -- A guild bank slot (guildbank.lua).
+    local guild = M.guildBank
+    texture, count, locked = guild.ItemInfo(e.tab, e.slot)
+    link = texture and guild.ItemLink(e.tab, e.slot)
+    count = tonumber(count) or 0
+    text = count > 1 and tostring(count) or ""
   else
     -- A move through a third slot shows its result at once (bank.lua).
     local shown = bw.staging and bw.staging.shown[e.bag .. ":" .. e.slot]
@@ -624,8 +640,10 @@ function bw.Paint(b)
     end
   end
 
-  local rim = b.hasItem and not bw.Saved().noRims and
-              bw.quality[tonumber(quality) or 0] or nil
+  local rim = nil
+  if b.hasItem then
+    rim = bw.RimColor(link, quality, e.kind == "saved" and e.item.k)
+  end
   if e.kind == "bag" and b.owner.bagView == e.bag then rim = bw.gold end
   if b.rimColor ~= rim then
     b.rimColor = rim
@@ -678,8 +696,31 @@ function bw.Paint(b)
     if star then b.star:Show() else b.star:Hide() end
   end
 
+  -- The tick on an item chosen for bulk send (core/bulkmail.lua).
+  local bulk = UnrealUI.bulkMail
+  local ticked = bulk and bulk.on and not e.kind and e.slot and e.bag >= 0 and
+                 e.bag <= 4 and bulk.IsPicked(e.bag, e.slot) or false
+  if ticked and not b.tick then
+    b.tickWash = bw.Texture(b, "OVERLAY", "Interface\\Buttons\\WHITE8X8")
+    b.tickWash:SetAllPoints(b.icon)
+    b.tickWash:SetVertexColor(bw.gold[1], bw.gold[2], bw.gold[3], 0.35)
+    b.tick = bw.Texture(b, "OVERLAY", "Interface\\Buttons\\UI-CheckBox-Check",
+                        bw.slot * 0.7)
+    b.tick:SetPoint("CENTER", b, "CENTER", 0, 0)
+  end
+  if b.tick and b.ticked ~= ticked then
+    b.ticked = ticked
+    if ticked then
+      b.tickWash:Show()
+      b.tick:Show()
+    else
+      b.tickWash:Hide()
+      b.tick:Hide()
+    end
+  end
+
   -- Feeding the pet, only its food stays lit (core/petfood.lua).
-  local unfit = e.kind ~= "saved" and e.slot and not bw.InBank(e.bag) and
+  local unfit = e.kind ~= "saved" and e.kind ~= "guild" and e.slot and not bw.InBank(e.bag) and
                 UnrealUI.PetFoodDims(link)
   local dim = 1
   if e.slot and (locked or unfit or not bw.Matches(link, b.owner.query)) then
@@ -726,11 +767,14 @@ function bw.PaintMark(owner)
   if not owner then
     local bank = M.bankWindow
     if bank and bank.mark then bw.PaintMark(bank) end
+    local guild = M.guildBank
+    if guild and guild.mark then bw.PaintMark(guild) end
     owner = bw
   end
   local mark = owner.mark
   if not mark then return end
-  local source = bw.moving or bw.dragged or (bw.detail and bw.detail.entry)
+  local source = bw.moving or bw.dragged or (M.guildBank and M.guildBank.moving) or
+                 (bw.detail and bw.detail.entry)
   local found
   if source then
     local i
@@ -1153,6 +1197,7 @@ function bw.Refresh()
   bw.detail.Refresh()
   -- A lifted or moved item shows in the bank window too.
   if M.bankWindow then M.bankWindow.dirty = true end
+  if M.guildBank then M.guildBank.dirty = true end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1307,6 +1352,8 @@ function bw.Tap(entry)
     return
   end
   bw.CloseMenu()
+  -- Ticking items for bulk send (mail.lua): the tap does nothing else.
+  if M.mailWindow and M.mailWindow.BulkTap and M.mailWindow.BulkTap(entry) then return end
   -- Choosing the item an enchant goes on (characteritem.lua).
   if bw.linking then
     bw.linking(entry)
@@ -1314,6 +1361,16 @@ function bw.Tap(entry)
   end
   if entry.kind == "saved" then
     if entry.item then bw.detail.Toggle(entry) else bw.detail.Close() end
+    return
+  end
+  -- A guild bank slot, or a bag slot taking a moved guild item (guildbank.lua).
+  local guild = M.guildBank
+  if entry.kind == "guild" then
+    guild.Tap(entry)
+    return
+  end
+  if guild and guild.moving then
+    guild.PlaceInBag(entry)
     return
   end
   if bw.moving then
@@ -1693,8 +1750,8 @@ function bw.Build()
   local frame = CreateFrame("Frame", bw.name, UIParent)
   bw.frame = frame
   frame:Hide()
-  frame:SetFrameStrata("HIGH")
-  frame:SetFrameLevel(20)
+  frame:SetFrameStrata(bw.STRATA)
+  frame:SetFrameLevel(bw.LEVEL)
   frame:SetWidth(bw.width * k)
   frame:SetHeight(bw.height * k)
   bw.Anchor()
@@ -1866,6 +1923,12 @@ function bw.ShiftLevels(frame, delta, depth)
   end
 end
 
+-- The standalone bag lies over the world tooltip (GameTooltip, TOOLTIP strata):
+-- same strata, a level above it. Docked, it follows its owner instead.
+-- Not measured in game: GameTooltip's own level is unknown.
+bw.STRATA = "TOOLTIP"
+bw.LEVEL = 100
+
 -- `probe`: any child of `frame`.
 function bw.SetLevel(level, frame, probe)
   if not frame then frame, probe = bw.frame, bw.scroll end
@@ -1916,8 +1979,8 @@ function bw.Undock()
   local frame = bw.frame
   if frame:IsShown() then frame:Hide() end
   frame:SetParent(UIParent)
-  frame:SetFrameStrata("HIGH")
-  bw.SetLevel(20)
+  frame:SetFrameStrata(bw.STRATA)
+  bw.SetLevel(bw.LEVEL)
   if bw.detail and bw.detail.panel then bw.detail.Restrata(bw.detail.panel, 1) end
   bw.Fit(bw.normal.width, bw.normal.height)
   bw.Anchor()

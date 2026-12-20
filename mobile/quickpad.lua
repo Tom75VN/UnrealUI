@@ -60,6 +60,10 @@ function qp.Items()
     for n = 1, table.getn(qa.slots or {}) do
       table.insert(items, qa.slots[n])
     end
+    local extra = qa.extra and qa.extra.slots or {}
+    for n = 1, table.getn(extra) do
+      table.insert(items, extra[n])
+    end
   elseif qa.page == "game" and qa.micro then
     local list = qa.micro.list or {}
     for n = 1, table.getn(list) do

@@ -1527,6 +1527,177 @@ local function ApplyOverrideBindings()
 end
 
 -- ---------------------------------------------------------------------------
+-- AZERTY number row on a new character
+--
+-- A character with no saved bindings starts on the client's QWERTY defaults:
+-- ACTIONBUTTON1-10 on the keys "1".."0". On an AZERTY keyboard those digits sit
+-- behind Shift, while the unshifted row (& é " ' ( - è _ ç à) arrives as other
+-- key names, so on a new character the printed keys did nothing. Existing
+-- characters worked because the player had bound the row by hand.
+--
+-- The client gives no keyboard-layout API, so the layout is learned instead:
+-- whenever a character's bar 1 slots 1-10 all hold a non-digit key that
+-- CompactBinding reads as the matching digit, the exact key strings are kept
+-- account-wide. A character whose slots 1-10 are still on the plain digit keys
+-- gets those strings added once (the digit keys stay bound) and saved.
+-- Needs one login of an AZERTY-bound character before the new one.
+-- ---------------------------------------------------------------------------
+local azertySeed = { tried = false }
+
+function azertySeed.Digit(index)
+  if index == 10 then return "0" end
+  return tostring(index)
+end
+
+-- The ten keys of bar 1 slots 1-10 if the whole row is an AZERTY row. Slot 6 is
+-- stored by the client as SHIFT-LEFTCOMMAND (actionbars.azerty_minus_binding_label).
+function azertySeed.IsRowKey(index, key)
+  if type(key) ~= "string" or key == "" or key == azertySeed.Digit(index) then
+    return false
+  end
+  if AZERTY_NUMBER_LABEL[key] == azertySeed.Digit(index) then return true end
+  return index == 6 and AZERTY_BINDING_LABEL[key] == "-"
+end
+
+-- Slots whose key is an AZERTY row key, by index. Needs five or more to count.
+function azertySeed.Learn()
+  local keys, found, index = {}, 0, nil
+  for index = 1, 10 do
+    local key = Call("GetBindingKey", "ACTIONBUTTON" .. index)
+    if azertySeed.IsRowKey(index, key) then
+      keys[index] = key
+      found = found + 1
+    end
+  end
+  if found < 5 then return nil end
+  return keys
+end
+
+-- True when every slot of 1-10 is still on its plain digit key (or unbound).
+function azertySeed.IsPristine()
+  local index
+  for index = 1, 10 do
+    local key = Call("GetBindingKey", "ACTIONBUTTON" .. index)
+    if type(key) == "string" and key ~= "" and key ~= azertySeed.Digit(index) then
+      return false
+    end
+  end
+  return true
+end
+
+-- Engine key names for the French AZERTY number row, tried in order until the
+-- client accepts one. Read from Keybinds.ini and /uui azerty on 2026-12-17:
+-- AMPERSAND, E_ACCENTAIGU, QUOTE (the double quote), APOSTROPHE, E_ACCENTGRAVE,
+-- UNDERSCORE and SHIFT-LEFTCOMMAND (the minus key) are accepted. The rest are
+-- the Unreal Engine key names for the same keys.
+azertySeed.CANDIDATES = {
+  { "AMPERSAND" },
+  { "E_ACCENTAIGU" },
+  { "QUOTE" },
+  { "APOSTROPHE", "'" },
+  { "LEFTPARANTHESES", "LEFTPARENTHESES", "LEFTPARENTHESIS", "(" },
+  { "SHIFT-LEFTCOMMAND" },
+  { "E_ACCENTGRAVE" },
+  { "UNDERSCORE" },
+  { "C_CEDILLE", "C_CEDILLA", "CCEDILLA" },
+  { "A_ACCENTGRAVE", "A_GRAVE", "AGRAVE" },
+}
+
+-- Adds an AZERTY key to each of ACTIONBUTTON1-10 and saves. `known[index]` is a
+-- key already seen for that slot; otherwise the candidates are tried in order.
+-- Returns, per slot, the key used and "ok", "taken:<command>" or "rejected".
+function azertySeed.Apply(known)
+  local used, results, index = {}, {}, nil
+  for index = 1, 10 do
+    local command = "ACTIONBUTTON" .. index
+    local list
+    if known and known[index] then
+      list = { known[index] }
+    else
+      list = azertySeed.CANDIDATES[index]
+    end
+    results[index] = "rejected"
+    used[index] = list[1]
+    local c
+    for c = 1, table.getn(list) do
+      local key = list[c]
+      local holder = Call("GetBindingAction", key)
+      if type(holder) == "string" and holder ~= "" and holder ~= command then
+        results[index] = "taken:" .. holder
+        used[index] = key
+        break
+      end
+      pcall(U.G("SetBinding"), key, command)
+      holder = Call("GetBindingAction", key)
+      if holder == command then
+        results[index] = "ok"
+        used[index] = key
+        break
+      end
+    end
+  end
+  local set = tonumber(Call("GetCurrentBindingSet")) or
+              tonumber(U.G("ACCOUNT_BINDINGS")) or 1
+  if not pcall(U.G("SaveBindings"), set) then pcall(U.G("SaveBindings")) end
+  return used, results
+end
+
+-- Runs from the binding refresh. Learns the row from a character that has it;
+-- on one still on the plain digit keys, adds the row once. The client gives no
+-- layout query, so a client in French (AZERTY) is the trigger when nothing was
+-- learned.
+function azertySeed.Run()
+  if azertySeed.tried or not U.db then return end
+  if type(U.G("SetBinding")) ~= "function" or
+     type(U.G("SaveBindings")) ~= "function" then return end
+  if Call("InCombatLockdown") then return end
+
+  local account = U.G("UnrealUIDB")
+  local own = azertySeed.Learn()
+  if own then
+    azertySeed.tried = true
+    if type(account) == "table" then account.azertyRow = own end
+    return
+  end
+
+  local settings = U.ModuleConfig("actionbar")
+  if settings.azertySeeded then return end
+  local saved = type(account) == "table" and account.azertyRow or nil
+  if type(saved) ~= "table" and Call("GetLocale") ~= "frFR" then return end
+
+  azertySeed.tried = true
+  if not azertySeed.IsPristine() then return end
+  azertySeed.Apply(saved)
+  settings.azertySeeded = true
+end
+
+-- /uui azerty: prints what bar 1 holds and, with "apply", adds the AZERTY row
+-- and says what the client did with each key.
+function U.ActionBarAzerty(apply)
+  local index
+  U.Print("bar 1 keys (ACTIONBUTTONn -> key1, key2):")
+  for index = 1, 10 do
+    local k1, k2 = Call("GetBindingKey", "ACTIONBUTTON" .. index)
+    U.Print("  " .. index .. " -> " .. tostring(k1) .. ", " .. tostring(k2))
+  end
+  if not apply then
+    U.Print("/uui azerty apply  adds the AZERTY number row to bar 1")
+    return
+  end
+  if type(U.G("SetBinding")) ~= "function" or
+     type(U.G("SaveBindings")) ~= "function" then
+    U.Print("SetBinding/SaveBindings unavailable on this client")
+    return
+  end
+  if Call("InCombatLockdown") then U.Print("not in combat") return end
+  local used, results = azertySeed.Apply(nil)
+  for index = 1, 10 do
+    U.Print("  " .. index .. "  " .. tostring(used[index]) .. "  " .. results[index])
+  end
+  if type(U.RefreshActionBarBindings) == "function" then U.RefreshActionBarBindings() end
+end
+
+-- ---------------------------------------------------------------------------
 -- Cursor state
 --
 -- ACTIONBAR_SHOWGRID / ACTIONBAR_HIDEGRID have no compact record here, so the
@@ -3147,6 +3318,8 @@ local NATIVE = {
     "MainMenuBarTexture3", "MainMenuBarLeftEndCap", "MainMenuBarRightEndCap",
     "MainMenuBarOverlayFrame", "MainMenuBarPageNumber",
     "ActionBarUpButton", "ActionBarDownButton",
+    "MainMenuBarMaxLevelBar", "MainMenuMaxLevelBar0", "MainMenuMaxLevelBar1",
+    "MainMenuMaxLevelBar2", "MainMenuMaxLevelBar3",
   },
   mainButtonPrefixes = { "ActionButton", "BonusActionButton" },
   otherButtonPrefixes = {
@@ -3325,6 +3498,7 @@ local function RegisterEvents()
   end)
 
   local function RefreshBindings()
+    azertySeed.Run()
     ApplyOverrideBindings()
     QueueSlots()
   end

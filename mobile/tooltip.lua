@@ -250,9 +250,10 @@ end
 -- shared mover drags in Edit Mode, as the desktop tooltip module does
 -- (modules/tooltip.lua placement.Register). The tooltip itself is transient
 -- and is placed against this guide, never parented to it.
--- Mobile placement of GameTooltip is NOT measured: the takeover below assumes
--- the desktop default (ANCHOR_NONE, UIParent BOTTOMRIGHT) and does nothing
--- when the client gives the tooltip any other anchor.
+-- Mobile placement measured on MuMu (2026-12-20): a world unit's tooltip is
+-- ANCHOR_NONE, BOTTOMLEFT to WorldFrame BOTTOMLEFT (533, 214), not the
+-- desktop UIParent BOTTOMRIGHT corner. The takeover accepts either screen
+-- frame and leaves owner-relative and cursor anchors to the client.
 function TT.Register()
   if TT.anchor then return true end
   local U = UnrealUI
@@ -286,8 +287,8 @@ function TT.Register()
   return true
 end
 
--- Only the default screen-corner placement is taken over: a tooltip with an
--- owner-relative or cursor position keeps what the client gave it.
+-- Only a screen placement (WorldFrame or UIParent) is taken over: a tooltip
+-- with an owner-relative or cursor position keeps what the client gave it.
 function TT.Place(frame)
   local anchor = TT.anchor
   if not anchor or TT.placing then return end
@@ -298,7 +299,7 @@ function TT.Place(frame)
     if point == "BOTTOMRIGHT" and relativePoint == "BOTTOMRIGHT" and x == 0 and y == 0 then
       return
     end
-  elseif relative ~= UIParent or point ~= "BOTTOMRIGHT" or relativePoint ~= "BOTTOMRIGHT" then
+  elseif relative ~= WorldFrame and relative ~= UIParent then
     return
   end
   TT.placing = true
@@ -339,14 +340,25 @@ function TT.Step(elapsed)
     local frame = entry and getglobal(name)
     if frame and type(frame.IsShown) == "function" and frame:IsShown() then
       UnrealUIMobile.TranslateGearType(name)
-      if name == "GameTooltip" then pcall(TT.Place, frame) end
       pcall(TT.Paint, frame, entry, false)
     end
   end
 end
 
-TT.driver = CreateFrame("Frame")
-TT.driver:SetScript("OnUpdate", function()
+-- Elapsed from GetTime(): OnUpdate gets no arguments here, and arg1 is the
+-- last event's argument (knowledge.json / scripts.onupdate_elapsed_only_via_arg1),
+-- which stalled the tick and so the anchor takeover (user report 2026-12-20).
+-- GameTooltip is placed every frame while shown: the client resets its corner
+-- anchor between frames (modules/tooltip.lua, tooltip.anchor_reset_trace.v1).
+function TT.Frame()
   pcall(TT.FadeStep)
-  TT.Step(arg1)
-end)
+  local frame = TT.styled.GameTooltip and getglobal("GameTooltip")
+  if frame and frame:IsShown() then pcall(TT.Place, frame) end
+  local now = GetTime()
+  local elapsed = now - (TT.last or now)
+  TT.last = now
+  TT.Step(elapsed)
+end
+
+TT.driver = CreateFrame("Frame")
+TT.driver:SetScript("OnUpdate", TT.Frame)

@@ -58,6 +58,12 @@ arc.native = {
   JumpButton = { 128, -67 },
 }
 arc.nativeSize = { NearestTargetButton = arc.mediumSize }
+-- The client's Dive button (option "Dive button appears next to Jump while
+-- swimming"): it anchors it on the target button (MuMu 2026-12-16), so it is
+-- moved left of Jump and follows Jump's anchor, scale and pad replacement.
+-- Offsets from Jump's centre, in Jump widths.
+arc.dive = "DiabloDiveButton"
+arc.diveX, arc.diveY = -1, -0.25
 -- Each rests on an anchor of its own, moved in Edit Mode (user request
 -- 2026-12-07; before, holding the button moved it).
 arc.anchorSpec = {
@@ -900,6 +906,50 @@ function arc.Bound(button, anchorName)
   return rel == anchorName
 end
 
+-- Both are children of MainMenuBar, so with Jump's scale the offsets are in
+-- the same units. In combat too: the client places it when the swim starts.
+function arc.PlaceDive()
+  local dive, jump = Global(arc.dive), Global("JumpButton")
+  if not dive or not jump then return end
+  local width, scale = Num(jump, "GetWidth"), Num(jump, "GetScale")
+  if not width or not scale then return end
+  if not Near(Num(dive, "GetScale"), scale, 0.001) then
+    Call(dive, "SetScale", scale)
+  end
+  local x, y = width * arc.diveX, width * arc.diveY
+  local _, count = Call(dive, "GetNumPoints")
+  if count == 1 then
+    local _, point, rel, _, px, py = Call(dive, "GetPoint", 1)
+    if type(rel) ~= "string" then
+      local _, name = Call(rel, "GetName")
+      rel = name
+    end
+    if point == "CENTER" and rel == "JumpButton" and Near(px, x) and Near(py, y) then
+      return
+    end
+  end
+  Call(dive, "ClearAllPoints")
+  Call(dive, "SetPoint", "CENTER", jump, "CENTER", x, y)
+end
+
+local function OnDiveMoved()
+  if arc.busy then return end
+  arc.busy = true
+  pcall(arc.PlaceDive)
+  arc.busy = false
+end
+
+function arc.HookDive()
+  if arc.diveHooked or type(hooksecurefunc) ~= "function" then return end
+  local dive = Global(arc.dive)
+  if not dive then return end
+  arc.diveHooked = true
+  pcall(hooksecurefunc, dive, "SetPoint", OnDiveMoved)
+  pcall(hooksecurefunc, dive, "SetScale", OnDiveMoved)
+  -- Shown: one pass, which also restyles it (roundbuttons.lua).
+  pcall(hooksecurefunc, dive, "Show", arc.Request)
+end
+
 -- With the gamepad bar the button is sent away with the arc, else it follows
 -- its anchor.
 function arc.PlaceNative(name, button, uiEff)
@@ -908,6 +958,7 @@ function arc.PlaceNative(name, button, uiEff)
   Place(button, arc.NativeSize(name, button, uiEff), arc.bigX + off[1],
     arc.bigY + off[2], uiEff, not replaced)
   local anchor = arc.Anchor(name, button, uiEff)
+  if name == "JumpButton" then arc.PlaceDive() end
   if replaced or arc.Bound(button, arc.anchorSpec[name].frame) then return end
   Call(button, "ClearAllPoints")
   Call(button, "SetPoint", "CENTER", anchor, "CENTER", 0, 0)
@@ -934,6 +985,7 @@ local function ApplyAll()
     end
   end
   if Locked() and not arc.MovesInCombat() then
+    arc.PlaceDive()
     arc.Art(big)
     return
   end
@@ -1056,6 +1108,7 @@ function arc.Hook()
   for name in pairs(arc.native) do
     arc.HookButton(name, nil)
   end
+  arc.HookDive()
 end
 
 -- In Edit Mode a tap on target, jump or a spell selects its anchor: the
@@ -1072,6 +1125,7 @@ function arc.EditMouse()
   for name in pairs(arc.native) do
     Call(Global(name), "EnableMouse", not editing)
   end
+  Call(Global(arc.dive), "EnableMouse", not editing)
   local p, i, button
   for p = 1, table.getn(arc.prefixes) do
     for i = 1, arc.last do

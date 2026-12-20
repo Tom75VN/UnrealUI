@@ -33,7 +33,7 @@ local bw, mc, dlg = M.bags, M.merchant, M.dialog
 if not bw or not mc or not dlg then return end
 
 local ml = { name = "UnrealUIMobileMail", view = "inbox", tabs = {}, rows = {},
-             edits = {} }
+             edits = {}, labels = {}, moneyParts = {} }
 M.mailWindow = ml
 
 ml.maxWidth, ml.gap, ml.bagWidth = 590, 20, 840
@@ -662,6 +662,94 @@ function ml.Blur()
   for _, edit in pairs(ml.edits) do pcall(edit.ClearFocus, edit) end
 end
 
+-- ---------------------------------------------------------------------------
+-- Name suggestions under "To" (core/namecomplete.lua), read by the same poll
+-- ---------------------------------------------------------------------------
+ml.suggest = { row = 52, pad = 8, max = 5, rows = {} }
+ml.names = UnrealUI and UnrealUI.nameComplete
+ml.nameState = ml.names and ml.names.NewState()
+
+function ml.PaintSuggest()
+  local sg = ml.suggest
+  if not sg.frame then return end
+  local list = ml.nameState.list
+  local count = math.min(table.getn(list), sg.max)
+  local i
+  for i = 1, sg.max do
+    local row = sg.rows[i]
+    if i <= count then
+      row.name = list[i]
+      bw.FitText(row.label, list[i], (sg.width - sg.pad * 2 - 16) * bw.k)
+      row:Show()
+    else
+      row.name = nil
+      row:Hide()
+    end
+  end
+  if count > 0 then
+    sg.frame:SetHeight((count * sg.row + sg.pad * 2) * bw.k)
+    sg.frame:Show()
+  else
+    sg.frame:Hide()
+  end
+end
+
+-- Hidden until the recipient is typed again.
+function ml.HideSuggest(text)
+  if not ml.nameState then return end
+  ml.names.Dismiss(ml.nameState, text or ml.Typed("to"))
+  ml.PaintSuggest()
+end
+
+function ml.TakeName(name)
+  if not name then return end
+  ml.Blur()
+  ml.Type("to", name)
+  ml.HideSuggest(name)
+end
+
+-- The list covers the fields below, so typing in one of them closes it.
+function ml.PollSuggest()
+  if not ml.nameState then return end
+  local below = ml.Typed("subject") .. "\n" .. ml.Typed("body")
+  if below ~= ml.suggest.below then
+    local first = ml.suggest.below == nil
+    ml.suggest.below = below
+    if not first then ml.HideSuggest() end
+  end
+  if ml.names.Step(ml.nameState, ml.Typed("to")) then ml.PaintSuggest() end
+end
+
+function ml.BuildSuggest(top, x, width)
+  if not ml.names then return end
+  local k, sg = bw.k, ml.suggest
+  sg.width = width
+  local frame = CreateFrame("Frame", nil, ml.panel)
+  sg.frame = frame
+  -- Above the fields (+2), the footer buttons' level (+10) included.
+  frame:SetFrameLevel(ml.panel:GetFrameLevel() + 20)
+  frame:SetWidth(width * k)
+  frame:SetHeight(sg.row * k)
+  frame:SetPoint("TOPLEFT", ml.panel, "TOPLEFT", x * k, -top * k)
+  frame:EnableMouse(true)
+  bw.NineSlice(frame, "BACKGROUND", "MenuFrame", 16)
+  frame:Hide()
+  local i
+  for i = 1, sg.max do
+    local row = CreateFrame("Button", nil, frame)
+    row:SetFrameLevel(frame:GetFrameLevel() + 1)
+    row:SetWidth((width - sg.pad * 2) * k)
+    row:SetHeight(sg.row * k)
+    row:SetPoint("TOPLEFT", frame, "TOPLEFT", sg.pad * k,
+                 -(sg.pad + (i - 1) * sg.row) * k)
+    row:EnableMouse(true)
+    row.label = bw.Text(row, ml.font.field, bw.light)
+    row.label:SetPoint("LEFT", row, "LEFT", 8 * k, 0)
+    row:SetScript("OnClick", function() ml.TakeName(row.name) end)
+    sg.rows[i] = row
+  end
+end
+
 -- A new draft: recipient and subject given, everything else empty.
 function ml.SetDraft(to, subject)
   ml.Blur()
@@ -673,6 +761,9 @@ function ml.SetDraft(to, subject)
   ml.Type("copper", "")
   ml.cod = false
   if ml.bodyPage then ml.bodyPage.offset, ml.bodyText = 0, nil end
+  -- A reply's recipient is already given: no list for it.
+  ml.suggest.below = nil
+  ml.HideSuggest(to or "")
 end
 
 function ml.Amount()
@@ -716,6 +807,7 @@ end
 function ml.Field(key, label, top, letters)
   local k, s = bw.k, ml.send
   local text = bw.Text(ml.panel, ml.font.label, bw.light, "RIGHT")
+  ml.labels[key] = text
   text:SetPoint("RIGHT", ml.panel, "TOPLEFT", (bw.side + s.labelWidth) * k,
                 -(top + s.fieldHeight / 2) * k)
   bw.FitText(text, M.L(label), (s.labelWidth - 4) * k)
@@ -837,6 +929,8 @@ function ml.BuildAmount()
     local coin = bw.Texture(ml.panel, "ARTWORK", "Interface\\MoneyFrame\\UI-MoneyIcons", 20)
     coin:SetTexCoord((i - 1) * 0.25, i * 0.25, 0, 1)
     coin:SetPoint("LEFT", box, "RIGHT", 6 * k, 0)
+    table.insert(ml.moneyParts, box)
+    table.insert(ml.moneyParts, coin)
     x = x + width + 46
   end
 end
@@ -850,6 +944,8 @@ function ml.BuildSend()
   panel:Hide()
   ml.Field("to", "MAILBOX_LABEL_TO", s.toTop, ml.recipientMax)
   ml.Field("subject", "MAILBOX_LABEL_SUBJECT", s.subjectTop, ml.subjectMax)
+  local toX = bw.side + s.labelWidth + 10
+  ml.BuildSuggest(s.toTop + s.fieldHeight, toX, ml.width - toX - bw.side)
   ml.BuildBody()
   ml.BuildSlot()
   ml.BuildAmount()
@@ -859,6 +955,10 @@ function ml.BuildSend()
                             function() ml.SetCOD(true) end)
   ml.postageLabel = bw.Text(panel, ml.font.small, bw.light, "RIGHT")
   ml.postage = bw.Money(panel, ml.font.small)
+  ml.bulkText = bw.Text(panel, ml.font.label, bw.light, "CENTER")
+  ml.bulkText:SetPoint("CENTER", panel, "TOPLEFT", ml.width / 2 * bw.k,
+                       -(s.bodyTop + 40) * bw.k)
+  ml.bulkText:Hide()
 end
 
 function ml.SetCOD(cod)
@@ -927,6 +1027,8 @@ function ml.Send()
     return
   end
   ml.pending = GetTime()
+  ml.sentTo = to
+  ml.HideSuggest()
   M.CallGlobal("SendMail", to, subject, ml.Typed("body"))
   ml.Refresh()
 end
@@ -938,10 +1040,121 @@ end
 
 function ml.PaintSend()
   ml.canSend = ml.CanSend() and true or false
-  ml.Footer({ { text = M.L(ml.pending and "MAILBOX_SENDING" or "MAILBOX_SEND"), gold = true,
-                off = not ml.canSend, run = ml.Send },
-              { text = M.L("COMMON_CANCEL"), run = ml.Close } }, ml.send.buttonY)
+  local bulk = ml.bulk
+  if bulk and bulk.job then
+    ml.Footer({ { text = M.L("MAILBOX_STOP"), gold = true,
+                  run = function() bulk.Finish("STOPPED") end } }, ml.send.buttonY)
+    return
+  end
+  if bulk and bulk.on then
+    ml.Footer({ { text = string.format(M.L("MAILBOX_BULK_SEND_ALL"), bulk.Count()),
+                  gold = true, off = bulk.Count() == 0, run = ml.AskBulk },
+                { text = M.L("COMMON_CANCEL"), run = bulk.End } }, ml.send.buttonY)
+    return
+  end
+  local list = { { text = M.L(ml.pending and "MAILBOX_SENDING" or "MAILBOX_SEND"), gold = true,
+                   off = not ml.canSend, run = ml.Send } }
+  if bulk then
+    table.insert(list, { text = M.L("MAILBOX_BULK"), off = ml.pending and true or false,
+                         run = ml.BeginBulk })
+  end
+  table.insert(list, { text = M.L("COMMON_CANCEL"), run = ml.Close })
+  ml.Footer(list, ml.send.buttonY)
 end
+
+-- ---------------------------------------------------------------------------
+-- Bulk send (core/bulkmail.lua): tap items to tick them, one letter each
+-- ---------------------------------------------------------------------------
+ml.bulk = UnrealUI and UnrealUI.bulkMail
+ml.bulkConfirm = "UNREALUI_MOBILE_BULKASK"
+
+function ml.BeginBulk()
+  if not ml.bulk or ml.pending then return end
+  ml.Blur()
+  bw.EndMove()
+  bw.detail.Close()
+  ml.bulk.Begin()
+end
+
+-- A bag tap while ticking: true claims it.
+function ml.BulkTap(e)
+  local bulk = ml.bulk
+  if not bulk or not bulk.on or not ml.Writing() then return false end
+  if not e or e.kind or not e.slot or e.bag < 0 or e.bag > 4 then return false end
+  bw.detail.Close()
+  bulk.Toggle(e.bag, e.slot)
+  return true
+end
+
+-- The confirmation, with the total cost of every letter.
+function ml.AskBulk()
+  local bulk = ml.bulk
+  ml.Blur()
+  ml.HideSuggest()
+  local to = Trim(ml.Typed("to"))
+  local problem = bulk.Check(to)
+  if problem then
+    M.Print(M.L("MAILBOX_BULK_" .. problem))
+    return
+  end
+  local count = bulk.Count()
+  local text = string.format(M.L("MAILBOX_BULK_CONFIRM"), to, bulk.Items(), count) .. "\n" ..
+               string.format(M.L("MAILBOX_BULK_TOTAL"), bulk.Price(bulk.Cost()))
+  bw.Confirm(ml.bulkConfirm, text, M.L("MAILBOX_SEND"), function()
+    -- Ticks or name changed under the popup: ask again with the new total.
+    if bulk.Count() ~= count or Trim(ml.Typed("to")) ~= to then
+      M.RegisterUpdate("mobilemail.bulkask", 0.05, function()
+        M.UnregisterUpdate("mobilemail.bulkask")
+        ml.AskBulk()
+      end)
+      return
+    end
+    local started, why = bulk.Start(to)
+    if not started and why then M.Print(M.L("MAILBOX_BULK_" .. why)) end
+  end)
+end
+
+-- While ticking, the single letter's fields give way to the run's summary.
+function ml.PaintBulk()
+  local bulk = ml.bulk
+  local on = bulk and bulk.on or false
+  local parts = { ml.labels.subject, ml.edits.subject and ml.edits.subject.uuiPadArt,
+                  ml.bodyPage and ml.bodyPage.frame, ml.slot, ml.amountLabel,
+                  ml.moneyRadio, ml.codRadio }
+  local i
+  for i = 1, table.getn(ml.moneyParts) do table.insert(parts, ml.moneyParts[i]) end
+  for i = 1, table.getn(parts) do
+    if on then parts[i]:Hide() else parts[i]:Show() end
+  end
+  if not on then
+    ml.bulkText:Hide()
+    return
+  end
+  local job = bulk.job
+  if job then
+    ml.bulkText:SetText(string.format(M.L("MAILBOX_BULK_SENDING"),
+                                      math.min(job.sent + 1, job.total), job.total, job.to))
+  else
+    ml.bulkText:SetText(M.L("MAILBOX_BULK_HINT") .. "\n\n" ..
+                        string.format(M.L("MAILBOX_BULK_LETTERS"), bulk.Items(), bulk.Count()))
+  end
+  ml.bulkText:Show()
+end
+
+function ml.OnBulk(result, sent, total, to)
+  if not ml.bulk.on then M.CallGlobal("StaticPopup_Hide", ml.bulkConfirm) end
+  if result == "DONE" then
+    M.Print(string.format(M.L("MAILBOX_BULK_DONE"), sent, to))
+  elseif result then
+    local why = result == "STOPPED" and "" or " " .. M.L("MAILBOX_BULK_" .. result)
+    M.Print(string.format(M.L("MAILBOX_BULK_ENDED"), sent, total) .. why)
+  end
+  if ml.frame and ml.frame:IsShown() then
+    bw.Refresh()
+    ml.Refresh()
+  end
+end
+if ml.bulk then ml.bulk.listeners.mobile = ml.OnBulk end
 
 -- Typing has no event: the money fields keep digits only, the message box
 -- follows its text and Send follows the fields.
@@ -954,6 +1167,8 @@ function ml.PollSend()
     if digits ~= text then ml.Type(keys[i], digits) end
   end
   ml.MeasureBody()
+  ml.PollSuggest()
+  if ml.bulk and ml.bulk.on then ml.bulk.Prune() end
   if (ml.CanSend() and true or false) ~= ml.canSend then ml.PaintSend() end
 end
 
@@ -972,13 +1187,17 @@ function ml.RenderSend()
   ml.codRadio.Paint(ml.cod, item ~= nil)
   ml.amountLabel:SetText(M.L(ml.cod and "MAILBOX_AMOUNT_COD" or "MAILBOX_AMOUNT_SEND"))
   local price = ml.Number("GetSendMailPrice")
+  local bulking = ml.bulk and ml.bulk.on
+  if bulking then price = ml.bulk.Cost() end
   ml.postage.Set(price, "RIGHT", ml.panel, "BOTTOMRIGHT", -bw.side * k, s.radioY * k)
   -- Left of the price's first coin.
   local first = price >= 10000 and 1 or price >= 100 and 2 or 3
   ml.postageLabel:ClearAllPoints()
   ml.postageLabel:SetPoint("RIGHT", ml.postage.parts[first].text, "LEFT", -10 * k, 0)
-  bw.FitText(ml.postageLabel, M.L("MAILBOX_POSTAGE"), 130 * k)
+  bw.FitText(ml.postageLabel, M.L(bulking and "MAILBOX_BULK_COST" or "MAILBOX_POSTAGE"),
+             130 * k)
   ml.MeasureBody()
+  ml.PaintBulk()
   ml.PaintSend()
 end
 
@@ -1084,6 +1303,8 @@ function ml.SetView(view)
   ml.StopTaking()
   ml.Blur()
   M.CallGlobal("StaticPopup_Hide", ml.confirm)
+  -- Leaving the tab ends the ticking; a run in progress carries on.
+  if view ~= "send" and ml.bulk and not ml.bulk.job then ml.bulk.End() end
   ml.view, ml.letter = view, nil
   ml.Refresh()
 end
@@ -1179,6 +1400,7 @@ function ml.Build()
     bw.StopScroll(ml.bodyPage)
     ml.Blur()
     M.CallGlobal("StaticPopup_Hide", ml.confirm)
+    if ml.bulk then ml.bulk.End() end
     if not ml.quiet then M.CallGlobal("CloseMail") end
     ml.native:Conceal(false)
   end)
@@ -1240,6 +1462,7 @@ function ml.OnEvent(name)
   end
   if name == "MAIL_SEND_SUCCESS" and ml.pending then
     ml.pending = nil
+    if ml.names and ml.sentTo then ml.names.Remember(ml.sentTo) end
     ml.SetDraft()
     M.Print(M.L("MAILBOX_SENT"))
   elseif name == "MAIL_FAILED" then

@@ -386,6 +386,23 @@ function xp.Rested(bar)
   end
 end
 
+-- The level, not UnitXPMax, which is not reliably 0 at the cap.
+function xp.MaxLevel()
+  return Number(UnitLevel, "player") >= 60
+end
+
+-- No XP bar at the cap, nor the client's own strip that takes its place. The
+-- anchor and the reputation bar stay.
+function xp.HideAtMaxLevel(bar)
+  Call(bar, "Hide")
+  Call(Global("ExhaustionTick"), "Hide")
+  Call(Global("MainMenuBarMaxLevelBar"), "Hide")
+  local i
+  for i = 0, 3 do
+    Call(Global("MainMenuMaxLevelBar" .. i), "Hide")
+  end
+end
+
 function xp.Apply()
   local bar = Global("MainMenuExpBar")
   if not bar or not xp.Build(bar) then return end
@@ -393,6 +410,10 @@ function xp.Apply()
   xp.Place(bar)
   xp.Layout(bar)
   if xp.fullWidth then xp.Reputation(bar) end
+  if xp.MaxLevel() then
+    xp.HideAtMaxLevel(bar)
+    return
+  end
   Color(bar, "SetStatusBarColor", media.modernWow.xpbar.xp)
   xp.Rested(bar)
 

@@ -112,6 +112,13 @@ S.ART = {
 -- Header emblem (mobile/character.lua CH.EMBLEM).
 S.EMBLEM = { canvas = { 256, 128 }, box = { 141, 112 }, centre = { 74, 54.5 }, logo = 86 }
 
+-- Unreal Warfront's logo, title and download button left of Close
+-- (modules/warfrontpromo.lua). `room`: what the window's own title keeps.
+S.WARFRONT = {
+  art = 52, gap = 8, buttonGap = 16, buttonWidth = 230, buttonHeight = 54,
+  textSize = 22, closeGap = 20, y = 51, room = 320,
+}
+
 -- Design units (Client.MOBILE_JOURNAL: 941-high screen).
 S.SPEC = {
   SAFE_SHARE = 0.03, SAFE_MIN = 18,
@@ -145,7 +152,7 @@ S.SPEC = {
   -- Pagination: an arrow, a fixed slot for the page text, an arrow.
   PAGER_ARROW = 104, PAGER_TEXT = 340, PAGER_GAP = 16,
   -- Text fields (search) and the state text of info rows.
-  INPUT_WIDTH = 560, INPUT_HEIGHT = 80, INFO_WIDTH = 260, INFO_SIZE = 28,
+  INPUT_WIDTH = 560, INPUT_HEIGHT = 80, INFO_WIDTH = 260, INFO_SIZE = 28, INFO_ICON = 36,
   -- The question box (S:Ask): footer-sized buttons under the wrapped text.
   CONFIRM_WIDTH = 900, CONFIRM_PAD = 48, CONFIRM_TEXT_SIZE = 34, CONFIRM_DETAIL_SIZE = 27,
   CONFIRM_TEXT_GAP = 16, CONFIRM_GAP = 30, CONFIRM_DIM = 0.6,
@@ -647,6 +654,21 @@ function S:Build()
     S.Cover(self.close.art, self.close)
   end
 
+  local promo = S.U.GetModule("warfrontpromo")
+  if promo then
+    self.warLogo = S.Texture(chrome, "OVERLAY", promo.LOGO)
+    self.warTitle = S.Texture(chrome, "OVERLAY", promo.TITLE)
+    local coords = promo.TITLE_COORDS
+    if self.warTitle then
+      pcall(self.warTitle.SetTexCoord, self.warTitle, coords[1], coords[2], coords[3], coords[4])
+    end
+    self.warButton = self:FacedButton("Warfront", chrome, "Button_Gold")
+    if self.warButton then
+      self.warButton.uuiAction = "warfront"
+      Client.ClearMobileJournalLabelShadow(self.warButton.label)
+    end
+  end
+
   -- The left menu: its touch area (size only, no mouse), and the covers
   -- a tab scrolls under at the top and bottom.
   self.tabs = {}
@@ -802,6 +824,9 @@ function S:Row(n)
   if row.plus then row.plus.uuiAction, row.plus.uuiStep = "step", 1 end
   row.value = S.Label(row, "GameFontNormal")
   if row.value then pcall(row.value.SetJustifyH, row.value, "CENTER") end
+  -- A section's count on the right; an info row's status icon.
+  row.note = S.Label(row, "GameFontNormal")
+  row.statusIcon = S.Texture(row, "ARTWORK")
   row.choices = {}
   row.index = n
   self.rows[n] = row
@@ -1052,6 +1077,7 @@ function S:Layout()
   S.Pin(self.subtitle, "LEFT", root, "TOPLEFT", spec.NAME_X + spec.DIAMOND + spec.DIAMOND_GAP, -spec.SUB_Y)
   S.At(self.close, W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH, journal.CLOSE_TOP,
     journal.CLOSE_WIDTH, journal.CLOSE_HEIGHT)
+  self:PlaceWarfront()
 
   self.navX = safe
   local contentX = safe + spec.NAV_WIDTH + spec.CONTENT_GAP
@@ -1107,6 +1133,28 @@ function S:Layout()
   M.frameBorder.Lay(foot.border, foot.target, unit)
 end
 
+-- Right to left from Close; smaller on a narrow screen, so that the window's
+-- title keeps its room.
+function S:PlaceWarfront()
+  local promo = S.U.GetModule("warfrontpromo")
+  if not promo or not self.warButton then return end
+  local war, spec, journal = S.WARFRONT, S.SPEC, self.Client.MOBILE_JOURNAL
+  local ratio = promo.TITLE_WIDTH / promo.TITLE_HEIGHT
+  local right = self.W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH - war.closeGap
+  local full = war.art + war.gap + war.art * ratio + war.buttonGap + war.buttonWidth
+  local k = math.min(1, (right - spec.NAME_X - war.room) / full)
+  local art, buttonWidth, buttonHeight = war.art * k, war.buttonWidth * k, war.buttonHeight * k
+  local x = right - buttonWidth
+  S.At(self.warButton, x, war.y - buttonHeight / 2, buttonWidth, buttonHeight)
+  self.Client.PlaceMobileJournalSlices(self.warButton.slices, self.warButton, S.S(buttonHeight))
+  x = x - war.buttonGap * k - art * ratio
+  S.At(self.warTitle, x, war.y - art / 2, art * ratio, art)
+  x = x - war.gap * k - art
+  S.At(self.warLogo, x, war.y - art / 2, art, art)
+  self.warLeft = x
+  self.warTextSize, self.warTextWidth = war.textSize * k, buttonWidth - 30 * k
+end
+
 function S:UpdateScale()
   local s, W, H = self.Client.GetMobileJournalScale()
   if not s then
@@ -1128,8 +1176,22 @@ function S:DrawHeader()
   local media = S.U.media
   S.Show(self.logo, media and media.texture and media.texture.addonLogo and true or false)
   S.Fit(self.title, "Unreal UI", spec.NAME_SIZE, 620, S.COLOR.gold)
+  local room = self.W - spec.NAME_X - self.safe * 2 - 360
+  local promo = S.U.GetModule("warfrontpromo")
+  if promo and self.warButton then
+    local shown = promo.BannerShown() and true or false
+    S.Show(self.warLogo, shown)
+    S.Show(self.warTitle, shown)
+    S.Show(self.warButton, shown)
+    if shown then
+      room = self.warLeft - spec.NAME_X - 20
+      S.Fit(self.warButton.label, S.U.L("WARFRONT_PROMO_BUTTON"), self.warTextSize,
+        self.warTextWidth, self.Client.MOBILE_JOURNAL.COLOR.dark)
+      S.Pin(self.warButton.label, "CENTER", self.warButton, "CENTER", 0, 2)
+    end
+  end
   S.Fit(self.subtitle, S.L("SET_SUBTITLE", tostring(S.U.version or "")), spec.SUB_SIZE,
-    self.W - spec.NAME_X - self.safe * 2 - 360, S.COLOR.title)
+    room, S.COLOR.title)
 end
 
 function S:DrawTabs(categories)
@@ -1313,9 +1375,17 @@ function S:DrawRow(row, item, top, measure)
   local width = self.rowWidth
   local kind = item.kind
   row.uuiSubject = item
+  if not measure then
+    S.Show(row.note, kind == "section" and item.note ~= nil)
+    S.Show(row.statusIcon, kind == "info" and item.icon ~= nil)
+  end
 
   if kind == "section" then
     if measure then return spec.SECTION end
+    if item.note then
+      S.Fit(row.note, item.note, spec.INFO_SIZE, width / 2, S.COLOR.desc)
+      S.Pin(row.note, "BOTTOMRIGHT", row, "BOTTOMRIGHT", -4, spec.SECTION_RULE + 8)
+    end
     S.Fit(row.title, item.text or "", spec.SECTION_SIZE, width, S.COLOR.heading)
     S.Pin(row.title, "BOTTOMLEFT", row, "BOTTOMLEFT", 4, spec.SECTION_RULE + 8)
     S.At(row.rule, -10, spec.SECTION - spec.SECTION_RULE, width + 20, spec.SECTION_RULE, row)
@@ -1427,9 +1497,19 @@ function S:DrawRow(row, item, top, measure)
   self:DrawPager(row, item, nil, nil)
   if kind == "info" and item.status then
     S.Show(row.value, true)
-    S.Fit(row.value, item.status, spec.INFO_SIZE, spec.INFO_WIDTH, item.color or S.COLOR.desc)
-    S.Pin(row.value, "CENTER", row, "TOPLEFT",
-      width - spec.PAD_X / 2 - spec.INFO_WIDTH / 2, -height / 2)
+    local left = width - spec.PAD_X / 2 - spec.INFO_WIDTH
+    if item.icon and row.statusIcon then
+      -- Icons in one column, the state after them.
+      pcall(row.statusIcon.SetTexture, row.statusIcon, item.icon)
+      S.At(row.statusIcon, left, (height - spec.INFO_ICON) / 2, spec.INFO_ICON, spec.INFO_ICON, row)
+      local offset = spec.INFO_ICON + 12
+      S.FitShrink(row.value, item.status, spec.INFO_SIZE, 20, spec.INFO_WIDTH - offset,
+        item.color or S.COLOR.desc)
+      S.Pin(row.value, "LEFT", row, "TOPLEFT", left + offset, -height / 2)
+    else
+      S.Fit(row.value, item.status, spec.INFO_SIZE, spec.INFO_WIDTH, item.color or S.COLOR.desc)
+      S.Pin(row.value, "CENTER", row, "TOPLEFT", left + spec.INFO_WIDTH / 2, -height / 2)
+    end
   end
   return height
 end
@@ -2119,6 +2199,12 @@ function S:OnTap(button)
     return
   end
   if action == "tab" and self:TapBlocked(self.navScroll) then return end
+  if action == "warfront" then
+    S.Press(button)
+    local promo = S.U.GetModule("warfrontpromo")
+    if promo then promo.Download() end
+    return
+  end
   if action == "close" or action == "cancel" then
     self:Leave(function() S:Close() end)
     return

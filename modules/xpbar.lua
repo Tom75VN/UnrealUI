@@ -634,6 +634,7 @@ local function Build()
   U.RegisterMover(MOVER_ID, xpAnchor, {
     label = U.L("MOVER_LABEL_XP_BAR"),
     default = { point = "BOTTOM", relativePoint = "BOTTOM", x = 0, y = 66 },
+    visible = function() return not XP.MaxLevel() end,
   })
 
   xpAnchor:EnableMouse(true)
@@ -666,6 +667,21 @@ end
 -- ---------------------------------------------------------------------------
 -- Refresh
 -- ---------------------------------------------------------------------------
+-- UnitXPMax is not reliably 0 at the cap on this client (user report: an empty
+-- bar stayed at level 60), so the level decides.
+function XP.MaxLevel()
+  local unitLevel = U.G("UnitLevel")
+  if type(unitLevel) ~= "function" then return false end
+  local ok, level = pcall(unitLevel, "player")
+  return ok and (tonumber(level) or 0) >= 60
+end
+
+-- Classic keeps the stock bar, which this module otherwise leaves alone.
+function XP.HideNativeAtMaxLevel()
+  local bar = U.G("MainMenuExpBar")
+  if bar and XP.MaxLevel() then pcall(bar.Hide, bar) end
+end
+
 local function SetBar(bar, value, maximum)
   if not bar then return end
   maximum = tonumber(maximum) or 0
@@ -704,8 +720,7 @@ local function RefreshXP()
   xp = (xpOk and tonumber(xp)) or 0
   xpmax = (maxOk and tonumber(xpmax)) or 0
 
-  -- UnitXPMax reports 0 once no further experience is tracked (max level).
-  if xpmax <= 0 then
+  if xpmax <= 0 or XP.MaxLevel() then
     if xpText then xpText:Hide() end
     xpAnchor:Hide()
     return
@@ -957,7 +972,10 @@ function XP:OnEnable()
   elseif type(U.ThemeStyleUsesNativeMainMenuBar) == "function" then
     nativeMain = U.ThemeStyleUsesNativeMainMenuBar()
   end
-  if nativeMain then return end
+  if nativeMain then
+    U.RegisterUpdate("xpbar.nativemax", 2, XP.HideNativeAtMaxLevel)
+    return
+  end
   if not xpAnchor then Build() end
   if modernWow.ClassicActionOnly() then modernWow.Apply() end
 

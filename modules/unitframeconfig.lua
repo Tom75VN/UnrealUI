@@ -372,7 +372,11 @@ local PLAYER_TOGGLES = {
   { key = "energyTick", textKey = "UF_ENERGY_TICK", column = 1, row = 0,
     get = function() return U.GetUnitFramePowerTick("energyTick") end,
     set = function(value) U.SetUnitFramePowerTick("energyTick", value) end },
-  { key = "healPredict", textKey = "UF_MOVER_INCOMING_HEALS", column = 0, row = 1,
+  { key = "tickAtFull", textKey = "UF_TICK_AT_FULL", column = 0, row = 1,
+    width = CONTENT_WIDTH - 20,
+    get = function() return U.GetUnitFramePowerTick("tickAtFull") end,
+    set = function(value) U.SetUnitFramePowerTick("tickAtFull", value) end },
+  { key = "healPredict", textKey = "UF_MOVER_INCOMING_HEALS", column = 0, row = 2,
     get = function()
       return type(U.GetHealPredictSetting) == "function" and
              U.GetHealPredictSetting("enabled")
@@ -382,7 +386,7 @@ local PLAYER_TOGGLES = {
         U.SetHealPredictSetting("enabled", value)
       end
     end },
-  { key = "portrait", textKey = "UF_MOVER_PORTRAIT", column = 0, row = 2,
+  { key = "portrait", textKey = "UF_MOVER_PORTRAIT", column = 0, row = 3,
     modernOnly = true,
     get = function()
       return type(U.GetPortraitEnabled) == "function" and
@@ -393,8 +397,8 @@ local PLAYER_TOGGLES = {
         U.SetPortraitEnabled("player", value)
       end
     end },
-  { key = "portrait3d", textKey = "UF_MOVER_PORTRAIT_3D", column = 1, row = 1,
-    modernRow = 2,
+  { key = "portrait3d", textKey = "UF_MOVER_PORTRAIT_3D", column = 1, row = 2,
+    modernRow = 3,
     get = function()
       return type(U.GetPortrait3D) == "function" and
              U.GetPortrait3D("player")
@@ -652,7 +656,8 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
   local raidStyle = type(U.PartyRaidStyleAvailable) == "function" and
                     U.PartyRaidStyleAvailable()
   local portraitRows = ModernPortraits() and 1 or 0
-  local portraitOffset = (portraitRows + (raidStyle and 1 or 0)) * ROW_PITCH
+  -- The leading 1 is the horizontal switch.
+  local portraitOffset = (1 + portraitRows + (raidStyle and 1 or 0)) * ROW_PITCH
 
   BuildHealthTextControls(frame, pad, contentTop, widgets, controls,
                           "UnrealUIPartyFrameMover")
@@ -689,6 +694,20 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
   controls.partyPets = pets
   table.insert(widgets, pets)
 
+  local horizontal = U.CreateCheckbox(frame, {
+    name = "UnrealUIPartyFrameMoverHorizontal",
+    text = U.L("UF_PARTY_HORIZONTAL"),
+    textWidth = contentWidth - 20,
+    value = U.GetUnitFramePartySetting("partyHorizontal"),
+    onChange = function(value)
+      U.SetUnitFramePartySetting("partyHorizontal", value)
+    end,
+  })
+  horizontal.SetPoint("TOPLEFT", frame, "TOPLEFT", pad,
+                      contentTop - 2 * ROW_PITCH)
+  controls.partyHorizontal = horizontal
+  table.insert(widgets, horizontal)
+
   if ModernPortraits() then
     local portrait = U.CreateCheckbox(frame, {
       name = "UnrealUIPartyFrameMoverPortrait",
@@ -700,7 +719,7 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
       end,
     })
     portrait.SetPoint("TOPLEFT", frame, "TOPLEFT", pad,
-                      contentTop - 2 * ROW_PITCH)
+                      contentTop - 3 * ROW_PITCH)
     controls.portrait = portrait
     table.insert(widgets, portrait)
   end
@@ -718,7 +737,7 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
     end,
   })
   portrait3d.SetPoint("TOPLEFT", frame, "TOPLEFT", pad,
-                      contentTop - 2 * ROW_PITCH -
+                      contentTop - 3 * ROW_PITCH -
                       (ModernPortraits() and ROW_PITCH or 0))
   controls.portrait3d = portrait3d
   table.insert(widgets, portrait3d)
@@ -734,7 +753,7 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
       end,
     })
     raid.SetPoint("TOPLEFT", frame, "TOPLEFT", pad,
-                  contentTop - (3 + portraitRows) * ROW_PITCH)
+                  contentTop - (4 + portraitRows) * ROW_PITCH)
     controls.partyRaidStyle = raid
     table.insert(widgets, raid)
   end
@@ -874,6 +893,8 @@ local function BuildPartyPanel(frame, contentTop, contentWidth)
     RefreshHealthTextControls(controls)
     controls.partyPlayer.SetValue(U.GetUnitFramePartySetting("partyPlayer"))
     controls.partyPets.SetValue(U.GetUnitFramePartySetting("partyPets"))
+    controls.partyHorizontal.SetValue(
+      U.GetUnitFramePartySetting("partyHorizontal"))
     if controls.partyIconSize then
       controls.partyIconSize.SetValue(U.GetAuraSetting("partyIconSize"))
     end
@@ -1078,7 +1099,7 @@ function UFC:OnInit()
       return PARTY_LAYOUT.height + HEALTH_SECTION_HEIGHT +
              PARTY_ICON_SLIDER_HEIGHT +
              (sizes and PARTY_LAYOUT.sizeHeight or 0) +
-             ((ModernPortraits() and 1 or 0) + (raidStyle and 1 or 0)) *
+             (1 + (ModernPortraits() and 1 or 0) + (raidStyle and 1 or 0)) *
              ROW_PITCH
     end,
     build = BuildPartyPanel,

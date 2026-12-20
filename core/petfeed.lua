@@ -124,8 +124,16 @@ function F.Eating()
   return false
 end
 
+-- Only a hunter's pet has happiness; the client still answers for a warlock's
+-- imp, so the class decides.
+local function HunterPet()
+  local _, class = Read("UnitClass", "player")
+  return class == "HUNTER"
+end
+
 -- The pet could be fed now: out, alive, below Happy, nobody fighting.
 function F.Hungry()
+  if not HunterPet() then return false end
   if not Truthy(Read("UnitExists", "pet")) then return false end
   if Truthy(Read("UnitIsDead", "pet")) then return false end
   if Truthy(Read("UnitAffectingCombat", "player")) or
@@ -197,7 +205,7 @@ function F.AutoStep(food)
   local now = GetTime()
   -- Food is saved: feeding starts when the pet is unhappy (it would run away
   -- at last), goes on until it is happy, then stops until unhappy again.
-  local happiness = tonumber((Read("GetPetHappiness")))
+  local happiness = HunterPet() and tonumber((Read("GetPetHappiness"))) or nil
   if happiness == 1 then
     F.autoFeeding = true
   elseif not happiness or happiness >= 3 then

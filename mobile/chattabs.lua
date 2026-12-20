@@ -20,6 +20,9 @@
 -- height: above it when there is room, else over its top lines.
 --
 -- Tap a tab to open it, tap the open tab for its filter, "+" adds a tab.
+-- "Channels" opens the joined channels: a tab shows all of them, or only those
+-- in its `chans` (channel key -> name). A numbered channel's line is kept as
+-- "channel:<key>", read from its "[1. General - Zone]" prefix.
 -- Renaming is left out: an addon EditBox may not raise the phone keyboard
 -- (mobile.editbox_onscreen_keyboard); a tab is named after its filter.
 --
@@ -38,6 +41,7 @@ local TB = {
   head = 0,           -- slot of the newest message
   count = 0,
   idKind = nil,       -- message id -> kind, built on first use
+  idNumber = {},      -- message id -> channel number, for CHANNEL1..n
   tabs = {},          -- tab buttons, by index
   unread = {},        -- tab index -> true while it holds unseen messages
   cats = {
@@ -121,13 +125,70 @@ function TB.Active()
   return saved and saved.tab or 1, saved
 end
 
+function TB.TabShows(tab, kind)
+  if tab.cats[kind] then return true end
+  if not tab.cats.channel or string.sub(kind or "", 1, 8) ~= "channel:" then
+    return false
+  end
+  local chans = tab.chans
+  return (not chans or chans[string.sub(kind, 9)]) and true or false
+end
+
 -- True when tab `index` shows `kind`; everything before the tabs are loaded.
 function TB.Shows(index, kind)
   if kind == "history" then return true end -- the mark under restored lines
   local saved = TB.Saved()
   if not saved then return true end
   local tab = saved.tabs[index]
-  return tab and tab.cats[kind] and true or false
+  return tab and TB.TabShows(tab, kind) or false
+end
+
+-- Numbered channels ------------------------------------------------------------
+
+-- "General - Elwynn Forest" -> "general", "General": the same channel in every
+-- zone.
+function TB.ChannelKey(name)
+  if type(name) ~= "string" then return nil end
+  name = string.gsub(name, "%s+%-%s+.*$", "")
+  name = string.gsub(name, "^%s+", "")
+  name = string.gsub(name, "%s+$", "")
+  if name == "" then return nil end
+  return string.lower(name), name
+end
+
+-- The joined channels, as { id, key, name } in the client's order.
+function TB.Joined()
+  local list = {}
+  if type(GetChannelList) ~= "function" then return list end
+  local got = { pcall(GetChannelList) }
+  if not got[1] then return list end
+  local seen, n = {}, nil
+  for n = 2, table.getn(got) - 1 do
+    local id, raw = got[n], got[n + 1]
+    if tonumber(id) and type(raw) == "string" and not tonumber(raw) then
+      local key, name = TB.ChannelKey(raw)
+      if key and not seen[key] then
+        seen[key] = true
+        table.insert(list, { id = tonumber(id), key = key, name = name })
+      end
+    end
+  end
+  return list
+end
+
+-- A channel line's kind with its channel, else plain "channel".
+function TB.ChannelKind(text, id)
+  local _, _, name = string.find(text, "%[%d+%.%s*([^%]|]+)%]")
+  local number = not name and id and TB.idNumber[id]
+  if number then
+    local list, n = TB.Joined(), nil
+    for n = 1, table.getn(list) do
+      if list[n].id == number then name = list[n].name end
+    end
+  end
+  local key = TB.ChannelKey(name)
+  if key then return "channel:" .. key end
+  return "channel"
 end
 
 -- Message kinds ----------------------------------------------------------------
@@ -156,7 +217,14 @@ function TB.BuildIds()
   for n = 1, table.getn(TB.cats) do
     for t = 1, table.getn(TB.cats[n].types) do TB.MapId(TB.cats[n].types[t]) end
   end
-  for n = 1, TB.channels do TB.MapId("CHANNEL" .. n) end
+  TB.idNumber = {}
+  for n = 1, TB.channels do
+    TB.MapId("CHANNEL" .. n)
+    if type(GetChatTypeIndex) == "function" then
+      local ok, id = pcall(GetChatTypeIndex, "CHANNEL" .. n)
+      if ok and tonumber(id) then TB.idNumber[tonumber(id)] = n end
+    end
+  end
   if type(ChatTypeInfo) == "table" then
     local key, info
     for key, info in pairs(ChatTypeInfo) do
@@ -240,7 +308,12 @@ function TB.Restore()
     TB.head, TB.count = 0, 0
     for n = 1, count do
       e = saved[n]
-      if H.Valid(e) then TB.Keep(e.kind or "system", e.text, e.r, e.g, e.b) end
+      if H.Valid(e) then
+        -- Lines saved before the per-channel filter carry no channel yet.
+        local kind = e.kind or "system"
+        if kind == "channel" then kind = TB.ChannelKind(e.text) end
+        TB.Keep(kind, e.text, e.r, e.g, e.b)
+      end
     end
     TB.Keep("history", M.L("CHAT_HISTORY_MARK"), 1, 0.82, 0)
     for n = 1, table.getn(early) do
@@ -261,6 +334,7 @@ function TB.OnMessage(frame, text, r, g, b, id, hold)
     return TB.inner(frame, text, r, g, b, id, hold)
   end
   local kind = TB.Kind(id)
+  if kind == "channel" then kind = TB.ChannelKind(text, id) end
   TB.Keep(kind, text, r, g, b, id, hold)
   -- Before the tabs are loaded, TB.Restore saves them.
   local H = TB.History()
@@ -324,7 +398,7 @@ function TB.MarkUnread(saved, active, kind)
   local n
   for n = 1, table.getn(saved.tabs) do
     local tab = saved.tabs[n]
-    if n ~= active and not TB.unread[n] and tab.cats[kind] then
+    if n ~= active and not TB.unread[n] and TB.TabShows(tab, kind) then
       TB.unread[n] = true
       TB.dirty = true
     end
@@ -346,10 +420,15 @@ function TB.ChannelTab()
   for key, on in pairs(tab.cats) do
     if on and TB.channelTypes[key] then C.shows[TB.channelTypes[key]] = true end
   end
-  -- Numbered channels are one kind here: the first joined one.
-  if C.shows.CHANNEL and type(GetChannelList) == "function" then
-    local ok, id = pcall(GetChannelList)
-    if ok and tonumber(id) then C.channel = tonumber(id) end
+  -- The first joined channel the tab shows.
+  if C.shows.CHANNEL then
+    local list, n = TB.Joined(), nil
+    for n = 1, table.getn(list) do
+      if not tab.chans or tab.chans[list[n].key] then
+        C.channel = list[n].id
+        break
+      end
+    end
   end
   return true
 end
@@ -370,7 +449,13 @@ function TB.Name(index, tab)
   if index == 1 then return M.L("CHAT_TAB_GENERAL") end
   local labels, n = {}, nil
   for n = 1, table.getn(TB.cats) do
-    if tab.cats[TB.cats[n].key] then table.insert(labels, TB.CatLabel(TB.cats[n].key)) end
+    local key = TB.cats[n].key
+    if tab.cats[key] and key == "channel" and tab.chans then
+      local _, name
+      for _, name in pairs(tab.chans) do table.insert(labels, name) end
+    elseif tab.cats[key] then
+      table.insert(labels, TB.CatLabel(key))
+    end
   end
   local count = table.getn(labels)
   if count == 0 then return M.L("CHAT_TAB_NEW") end
@@ -416,14 +501,51 @@ function TB.RemoveTab(index)
   TB.ApplyChannel()
 end
 
+function TB.Changed(index)
+  if index == TB.Active() then TB.Replay() end
+  TB.PaintFilter()
+  TB.Layout(true)
+end
+
 function TB.Toggle(index, key)
-  local active, saved = TB.Active()
+  local _, saved = TB.Active()
   local tab = saved and saved.tabs[index]
   if not tab then return end
   tab.cats[key] = not tab.cats[key] or nil
-  if index == active then TB.Replay() end
-  TB.PaintFilter()
-  TB.Layout(true)
+  TB.Changed(index)
+end
+
+-- One channel of the tab, or every channel when `entry` is nil. `list` is what
+-- the channel page shows.
+function TB.ToggleChannel(index, entry, list)
+  local _, saved = TB.Active()
+  local tab = saved and saved.tabs[index]
+  if not tab then return end
+  local on = tab.cats.channel
+  if not entry then
+    if on and not tab.chans then tab.cats.channel = nil else tab.cats.channel = true end
+    tab.chans = nil
+  else
+    local chans, n = {}, nil
+    if on and tab.chans then
+      local key, name
+      for key, name in pairs(tab.chans) do chans[key] = name end
+    elseif on then
+      for n = 1, table.getn(list) do chans[list[n].key] = list[n].name end
+    end
+    if chans[entry.key] then chans[entry.key] = nil else chans[entry.key] = entry.name end
+    local all = true
+    for n = 1, table.getn(list) do
+      if not chans[list[n].key] then all = false end
+    end
+    if not next(chans) then
+      tab.cats.channel, tab.chans = nil, nil
+    else
+      tab.cats.channel = true
+      if all then tab.chans = nil else tab.chans = chans end
+    end
+  end
+  TB.Changed(index)
 end
 
 -- Drawing --------------------------------------------------------------------
@@ -745,6 +867,8 @@ function TB.Panel()
   local cellWidth = (width - 2 * pad - gap * (columns - 1)) / columns
   local rows = math.ceil(table.getn(TB.cats) / columns)
   local gridTop = pad + 56 * k
+  panel.grid = { columns = columns, rows = rows, width = cellWidth, height = cellHeight,
+    gap = gap, pad = pad, top = gridTop, k = k }
   local height = gridTop + rows * cellHeight + (rows - 1) * gap + 24 * k + 56 * k + pad
   panel:SetWidth(width)
   panel:SetHeight(height)
@@ -775,27 +899,30 @@ function TB.Panel()
   if M.padClose then M.padClose.Add(close) end
 
   panel.rows = {}
+  panel.chanRows = {}
   local n
   for n = 1, table.getn(TB.cats) do
     local key = TB.cats[n].key
-    local row = TB.Button(panel, "Row_Normal", cellHeight, TB.CatLabel(key), TB.dim,
-      function() TB.Toggle(TB.editing, key) end)
-    row:SetWidth(cellWidth)
-    row:SetHeight(cellHeight)
-    local column = math.mod(n - 1, columns)
-    local line = math.floor((n - 1) / columns)
-    row:SetPoint("TOPLEFT", panel, "TOPLEFT", pad + column * (cellWidth + gap),
-      -(gridTop + line * (cellHeight + gap)))
-    row.label:ClearAllPoints()
-    row.label:SetPoint("LEFT", row, "LEFT", 16 * k, 0)
-    row.check = row:CreateTexture(nil, "OVERLAY")
-    row.check:SetTexture(M.uiArt.Path("Status_Green_Check"))
-    row.check:SetWidth(24 * k)
-    row.check:SetHeight(24 * k)
-    row.check:SetPoint("RIGHT", row, "RIGHT", -14 * k, 0)
+    local row = TB.Cell(panel, n, function()
+      if key == "channel" then
+        TB.page = "channel"
+        TB.PaintFilter()
+      else
+        TB.Toggle(TB.editing, key)
+      end
+    end)
     row.key = key
     panel.rows[n] = row
   end
+
+  panel.back = TB.Button(panel, "Button_Dark", 56 * k, M.L("CHAT_TAB_BACK"), TB.light,
+    function()
+      TB.page = nil
+      TB.PaintFilter()
+    end)
+  panel.back:SetWidth(220 * k)
+  panel.back:SetHeight(56 * k)
+  panel.back:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", pad, pad)
 
   panel.delete = TB.Button(panel, "Button_Dark", 56 * k, M.L("CHAT_TAB_DELETE"), TB.light,
     function() TB.RemoveTab(TB.editing) end)
@@ -812,27 +939,105 @@ function TB.Panel()
   return panel
 end
 
+-- Cell `n` of the filter grid, with its check mark.
+function TB.Cell(panel, n, onClick)
+  local g = panel.grid
+  local k = g.k
+  local row = TB.Button(panel, "Row_Normal", g.height, "", TB.dim, onClick)
+  row:SetWidth(g.width)
+  row:SetHeight(g.height)
+  local column = math.mod(n - 1, g.columns)
+  local line = math.floor((n - 1) / g.columns)
+  row:SetPoint("TOPLEFT", panel, "TOPLEFT", g.pad + column * (g.width + g.gap),
+    -(g.top + line * (g.height + g.gap)))
+  row.label:ClearAllPoints()
+  row.label:SetPoint("LEFT", row, "LEFT", 16 * k, 0)
+  row.check = row:CreateTexture(nil, "OVERLAY")
+  row.check:SetTexture(M.uiArt.Path("Status_Green_Check"))
+  row.check:SetWidth(24 * k)
+  row.check:SetHeight(24 * k)
+  row.check:SetPoint("RIGHT", row, "RIGHT", -14 * k, 0)
+  return row
+end
+
+function TB.PaintCell(panel, row, label, on)
+  local k = panel.grid.k
+  TB.Fit(row.label, label, math.floor(19 * k + 0.5), panel.grid.width - 58 * k)
+  TB.SetSlices(row.face, on and "Row_Selected" or "Row_Normal")
+  TB.Color(row.label, on and TB.gold or TB.dim)
+  if on then row.check:Show() else row.check:Hide() end
+  row:Show()
+end
+
+-- The channel page: "All channels", the joined ones, then any the tab still
+-- names but the character has left.
+function TB.PaintChannels(panel, tab)
+  local list = TB.Joined()
+  if tab.chans then
+    local seen, n, key, name = {}, nil, nil, nil
+    for n = 1, table.getn(list) do seen[list[n].key] = true end
+    for key, name in pairs(tab.chans) do
+      if not seen[key] then table.insert(list, { key = key, name = name }) end
+    end
+  end
+  panel.channels = list
+  local cells = panel.grid.columns * panel.grid.rows
+  local shown = math.min(table.getn(list) + 1, cells)
+  local n
+  for n = 1, shown do
+    local row = panel.chanRows[n]
+    if not row then
+      local slot = n - 1
+      row = TB.Cell(panel, n, function()
+        TB.ToggleChannel(TB.editing, slot > 0 and panel.channels[slot] or nil,
+          panel.channels)
+      end)
+      panel.chanRows[n] = row
+    end
+    local entry = n > 1 and list[n - 1]
+    local on = tab.cats.channel
+    if entry then
+      on = on and (not tab.chans or tab.chans[entry.key])
+    else
+      on = on and not tab.chans
+    end
+    TB.PaintCell(panel, row, entry and entry.name or M.L("CHAT_TAB_CHANNEL_ALL"),
+      on and true or false)
+  end
+  for n = shown + 1, table.getn(panel.chanRows) do panel.chanRows[n]:Hide() end
+end
+
 function TB.PaintFilter()
   local panel = TB.panel
   local _, saved = TB.Active()
   local tab = saved and TB.editing and saved.tabs[TB.editing]
   if not panel or not tab then return end
-  panel.title:SetText(TB.Name(TB.editing, tab))
+  local page = TB.page == "channel"
   local n
-  for n = 1, table.getn(panel.rows) do
-    local row = panel.rows[n]
-    local on = tab.cats[row.key] and true or false
-    TB.SetSlices(row.face, on and "Row_Selected" or "Row_Normal")
-    TB.Color(row.label, on and TB.gold or TB.dim)
-    if on then row.check:Show() else row.check:Hide() end
+  if page then
+    panel.title:SetText(TB.CatLabel("channel"))
+    panel.hint:SetText(M.L("CHAT_TAB_CHANNEL_HINT"))
+    for n = 1, table.getn(panel.rows) do panel.rows[n]:Hide() end
+    TB.PaintChannels(panel, tab)
+    panel.back:Show()
+  else
+    panel.title:SetText(TB.Name(TB.editing, tab))
+    panel.hint:SetText(M.L("CHAT_TAB_FILTER_HINT"))
+    for n = 1, table.getn(panel.chanRows) do panel.chanRows[n]:Hide() end
+    for n = 1, table.getn(panel.rows) do
+      local row = panel.rows[n]
+      TB.PaintCell(panel, row, TB.CatLabel(row.key), tab.cats[row.key] and true or false)
+    end
+    panel.back:Hide()
   end
-  if TB.editing > 1 then panel.delete:Show() else panel.delete:Hide() end
+  if not page and TB.editing > 1 then panel.delete:Show() else panel.delete:Hide() end
 end
 
 function TB.OpenFilter(index)
   local panel = TB.Panel()
   if not panel then return end
   TB.editing = index
+  TB.page = nil
   TB.PaintFilter()
   panel:Show()
 end

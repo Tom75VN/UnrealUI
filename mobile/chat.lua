@@ -499,7 +499,8 @@ end
 -- The spell slots, by name: they sit where the input goes, and their parent's
 -- alpha is not relied on.
 chat.slotPrefixes = { "ActionButton", "BonusActionButton" }
-chat.slotNames = { "NearestTargetButton", "JumpButton", "UnrealUIMobileHudArc" }
+chat.slotNames = { "NearestTargetButton", "JumpButton", "DiabloDiveButton",
+  "UnrealUIMobileHudArc" }
 
 function chat.Fade(frame)
   local _, alpha = Call(frame, "GetAlpha")
@@ -539,7 +540,7 @@ function chat.IsHudName(name)
   if type(name) ~= "string" then return false end
   return (string.find(name, "ActionButton%d") or string.find(name, "^UnrealUI")
     or string.find(name, "^Minimap") or name == "JumpButton"
-    or name == "NearestTargetButton") and true or false
+    or name == "NearestTargetButton" or name == "DiabloDiveButton") and true or false
 end
 
 -- The map ignores alpha, so minimap.lua closes it as its own toggle does.

@@ -293,10 +293,26 @@ end
 -- The player's values are saved apart from the bindings (under `key`) and
 -- written back with them. A CVar the client does not expose is left alone,
 -- and never holds the bindings back.
+-- "Left stick" setting (user 2026-12-17): free = 1, the client's touch stick
+-- style (runs where the stick points, camera relative, body turns; exe help
+-- string, not seen in game).
 binds.cvars = {
-  { name = "gamepadFreeMovement", key = "freeMovement", value = "0" },
+  { name = "gamepadFreeMovement", key = "freeMovement", value = "0",
+    Value = function() return binds.StickFree() and "1" or "0" end },
   { name = "gamepadInvertY", key = "invertY", value = "1" },
 }
+
+-- Left stick scheme, saved in UnrealUIGamepadDB.stickFree (nil = keyboard).
+function binds.StickFree()
+  return binds.Store().stickFree == true
+end
+
+-- While the bar is bound the CVar follows at once; otherwise on the next bind.
+function binds.SetStickFree(value)
+  local store = binds.Store()
+  store.stickFree = value and true or nil
+  if store.original then binds.CVars(true) end
+end
 
 function binds.CVars(on)
   local store = binds.Store()
@@ -307,8 +323,9 @@ function binds.CVars(on)
     if ok and current ~= nil then
       current = tostring(current)
       if on then
+        local want = cvar.Value and cvar.Value() or cvar.value
         if store[cvar.key] == nil then store[cvar.key] = current end
-        if current ~= cvar.value then Call("SetCVar", cvar.name, cvar.value) end
+        if current ~= want then Call("SetCVar", cvar.name, want) end
       elseif store[cvar.key] ~= nil then
         if current ~= store[cvar.key] then
           Call("SetCVar", cvar.name, store[cvar.key])

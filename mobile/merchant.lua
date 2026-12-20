@@ -255,6 +255,32 @@ function mc.Conceal(concealed)
   end
 end
 
+-- The client rewrites its rows on each sale or buyback; the throttled refresh
+-- hid their names and prices up to 0.1 s late, so they flashed on screen (user
+-- report 2026-12-20). Concealed again inside the client's own update.
+function mc.AfterNativeUpdate()
+  if not mc.nativePoints then return end
+  local frame = M.G("MerchantFrame")
+  if not frame then return end
+  mc.MoveAway()
+  mc.NativeText(frame, 0)
+end
+
+mc.nativeUpdates = { "MerchantFrame_Update", "MerchantFrame_UpdateMerchantInfo",
+                     "MerchantFrame_UpdateBuybackInfo" }
+
+function mc.HookNative()
+  if type(hooksecurefunc) ~= "function" then return end
+  mc.hooked = mc.hooked or {}
+  local i
+  for i = 1, table.getn(mc.nativeUpdates) do
+    local name = mc.nativeUpdates[i]
+    if not mc.hooked[name] and type(M.G(name)) == "function" then
+      mc.hooked[name] = pcall(hooksecurefunc, name, mc.AfterNativeUpdate)
+    end
+  end
+end
+
 -- ---------------------------------------------------------------------------
 -- Rows
 -- ---------------------------------------------------------------------------
@@ -435,6 +461,7 @@ function mc.PaintChrome()
     if mc.amountShown ~= shown or mc.amount:GetText() ~= shown then
       mc.amountShown = shown
       mc.amount:SetText(shown)
+      mc.CenterAmount(shown)
     end
   end
   if mc.amount.EnableMouse and mc.amountMouse ~= not buyback then
@@ -811,15 +838,41 @@ function mc.BuildAmount(box)
     label:SetPoint("CENTER", box, "CENTER", 0, 0)
     return label
   end
-  edit:SetPoint("CENTER", box, "CENTER", 0, 0)
-  edit:SetWidth(60 * k)
-  edit:SetHeight(size * 1.6)
   bw.EditFont(edit, size)
-  pcall(edit.SetJustifyH, edit, "CENTER")
   pcall(edit.SetMaxLetters, edit, string.len(tostring(mc.maxQuantity)))
   pcall(edit.SetAutoFocus, edit, false)
   pcall(edit.ClearFocus, edit)
+  pcall(edit.SetScript, edit, "OnEnterPressed", mc.EndAmount)
+  pcall(edit.SetScript, edit, "OnEscapePressed", mc.EndAmount)
+  mc.amountBox, mc.amountSize, mc.amountX = box, size, nil
+  mc.amountMeasure = bw.Text(box, mc.font.tool + 2, bw.light)
+  mc.amountMeasure:SetPoint("CENTER", box, "CENTER", 0, 0)
+  mc.amountMeasure:SetAlpha(0)
+  -- The edit box starts at the digits, so the rest of the box focuses it too.
+  box:EnableMouse(true)
+  box:SetScript("OnMouseDown", function()
+    if mc.amountMouse then pcall(edit.SetFocus, edit) end
+  end)
   return edit
+end
+
+-- The client draws an EditBox's text at its top
+-- (widgets.editbox_text_top_drawn) and SetJustifyH is not relied on, so the
+-- box itself is placed where the digits belong: the middle of its art.
+function mc.CenterAmount(value)
+  local measure = mc.amountMeasure
+  if not measure then return end
+  local k = bw.k
+  measure:SetText(value)
+  local width = 76 * k
+  local x = math.max(0, math.floor((width - bw.TextWidth(measure)) / 2))
+  if x == mc.amountX then return end
+  mc.amountX = x
+  local y = (50 * k - mc.amountSize) / 2
+  mc.amount:ClearAllPoints()
+  mc.amount:SetPoint("TOPLEFT", mc.amountBox, "TOPLEFT", x, -y)
+  mc.amount:SetWidth(width - x)
+  mc.amount:SetHeight(50 * k - y)
 end
 
 function mc.AmountFocused()
@@ -833,6 +886,13 @@ end
 function mc.ReleaseAmount()
   mc.amountFocus = nil
   if mc.amount and mc.amount.ClearFocus then pcall(mc.amount.ClearFocus, mc.amount) end
+end
+
+-- Enter or Escape in the quantity box: keep the number typed, stop typing.
+function mc.EndAmount()
+  mc.PollAmount()
+  mc.ReleaseAmount()
+  mc.PaintChrome()
 end
 
 -- Follows the digits typed into the quantity box (polled with the search box).
@@ -851,14 +911,23 @@ function mc.PollAmount()
     end
     return
   end
-  mc.amountFocus = true
   local ok, text = pcall(edit.GetText, edit)
   if not ok or type(text) ~= "string" then return end
+  if not mc.amountFocus then
+    mc.amountFocus = true
+    -- Emptied on focus: the digits typed replace the number, not extend it.
+    if text == mc.amountShown then
+      pcall(edit.SetText, edit, "")
+      mc.CenterAmount("")
+      return
+    end
+  end
   local digits = string.gsub(text, "%D", "")
   local n = tonumber(digits)
   if n then n = math.max(1, math.min(n, mc.MaxQuantity())) end
   local shown = n and tostring(n) or ""
   if shown ~= text then pcall(edit.SetText, edit, shown) end
+  mc.CenterAmount(shown)
   if n and n ~= mc.quantity then
     mc.quantity = n
     mc.PaintChrome()
@@ -1014,6 +1083,7 @@ end
 -- ---------------------------------------------------------------------------
 function mc.Open()
   if not mc.built then mc.Build() end
+  mc.HookNative()
   mc.Conceal(true)
   mc.tab, mc.selected, mc.quantity, mc.offset = "merchant", nil, 1, 0
   mc.ClearSearch()

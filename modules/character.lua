@@ -179,19 +179,24 @@ end
 -- GetPetHappiness's second and third returns (damage %, loyalty rate) and
 -- GetPetFoodTypes are OFFICIAL_CLIENT_DOCUMENTATION / vanilla-shaped, not
 -- runtime-verified; each is tonumber/type guarded.
+-- Only a hunter's pet has happiness: the client still answers for a
+-- warlock's imp (1, 75, -10), so the player's class decides.
+function petSummary.Happiness()
+  local ok, _, token = pcall(UnitClass, "player")
+  if not ok or token ~= "HUNTER" then return nil end
+  local getHappiness = G("GetPetHappiness")
+  if type(getHappiness) ~= "function" then return nil end
+  local okRead, a, b, c = pcall(getHappiness)
+  if not okRead then return nil end
+  return tonumber(a), tonumber(b), tonumber(c)
+end
+
 function petSummary.ShowTooltip()
   local icon = petSummary.icon
   local tip = G("GameTooltip")
   if not icon or not tip then return end
 
-  local happiness, damage, loyaltyRate
-  local getHappiness = G("GetPetHappiness")
-  if type(getHappiness) == "function" then
-    local ok, a, b, c = pcall(getHappiness)
-    if ok then
-      happiness, damage, loyaltyRate = tonumber(a), tonumber(b), tonumber(c)
-    end
-  end
+  local happiness, damage, loyaltyRate = petSummary.Happiness()
   local title = happiness and G("PET_HAPPINESS" .. happiness)
   if type(title) ~= "string" then return end
 
@@ -490,12 +495,7 @@ function petSummary.Refresh()
   end
 
   -- These reads are documented by this client but remain runtime-unverified.
-  local getHappiness = G("GetPetHappiness")
-  local happiness
-  if type(getHappiness) == "function" then
-    local ok, value = pcall(getHappiness)
-    if ok then happiness = tonumber(value) end
-  end
+  local happiness = petSummary.Happiness()
 
   local cell = happiness and M.petHappiness.cells[happiness]
   petSummary.iconVisible = cell and true or false
@@ -512,6 +512,7 @@ function petSummary.Refresh()
     if not object or not object.GetText then return nil end
     local ok, value = pcall(object.GetText, object)
     if ok and type(value) == "string" and value ~= "" then return value end
+    return nil
   end
   local stockLevel = G("PetLevelText")
   local stockLoyalty = G("PetLoyaltyText")

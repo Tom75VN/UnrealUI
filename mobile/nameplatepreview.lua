@@ -139,7 +139,10 @@ function np.RefreshPreviewPlate(overlay)
   np.RefreshColors(overlay, p.kind, p.name)
   np.RefreshTotem(overlay, p.name)
   local fraction = p.fraction or 1
-  if not np.HideHealth(overlay, p.kind, p.name, fraction < 1) then
+  local hideBar = np.HideHealth(overlay, p.kind, p.name, fraction < 1)
+  np.RefreshText(overlay, hideBar and cfg.hideNameLevel and
+                          np.HideByType(overlay, p.kind, p.name))
+  if not hideBar then
     overlay.health:Show()
     np.SetFill(overlay, fraction)
     local text = ""

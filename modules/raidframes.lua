@@ -1424,17 +1424,20 @@ local function LayoutParty()
   local geo = rf.partyGeo
   local list = ReadPartyRoster()
   local count = table.getn(list)
+  local across = type(U.PartyHorizontal) == "function" and U.PartyHorizontal()
   local m
   for m = 1, count do
     local cell = PartyCell(m)
     cell:ClearAllPoints()
-    cell:SetPoint("TOPLEFT", root, "TOPLEFT", 0, -(m - 1) * geo.height)
+    cell:SetPoint("TOPLEFT", root, "TOPLEFT", across and (m - 1) * geo.width or 0,
+                  across and 0 or -(m - 1) * geo.height)
     Assign(cell, list[m])
   end
   HidePool(party.cells, count + 1)
   party.count = count
-  root:SetWidth(geo.width)
-  root:SetHeight((count > 0 and count or 1) * geo.height)
+  local cells = count > 0 and count or 1
+  root:SetWidth((across and cells or 1) * geo.width)
+  root:SetHeight((across and 1 or cells) * geo.height)
   root:Show()
 
   if type(U.RelayoutPartyBlock) == "function" then U.RelayoutPartyBlock() end
@@ -1448,6 +1451,9 @@ function U.RaidPartyFootprint()
   local geo = rf.partyGeo
   local count = rf.party.count
   if count < 1 then count = PARTY_MEMBERS + 1 end
+  if type(U.PartyHorizontal) == "function" and U.PartyHorizontal() then
+    return count * geo.width, geo.height
+  end
   return geo.width, count * geo.height
 end
 

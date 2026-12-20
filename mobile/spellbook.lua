@@ -1952,7 +1952,8 @@ function SB:DrawAssign(spell)
   if pick and pick.slot and not free then self.pick, pick = nil, nil end
   local noArc = free or pick ~= nil
   local browse = free and not pick
-  local fixed = pick and pick.action
+  -- A swipe slot (swipeslots.lua) is one spell of its own: no page either.
+  local fixed = pick and (pick.action or pick.swipe)
   if pick and pick.slot then self.slot = pick.slot end
   Show(self.pageText, not browse and not fixed)
   Show(self.slotText, not browse)
@@ -1989,7 +1990,8 @@ function SB:DrawAssign(spell)
   else
     self:PlaceBrackets()
   end
-  self:DrawEditButton(noArc)
+  -- A swipe slot was opened from the HUD, not Edit Mode: no way back there.
+  self:DrawEditButton(noArc and not (pick and pick.swipe))
   local hint = "MOBILE_SPELLBOOK_HINT"
   if browse then hint = "MOBILE_SPELLBOOK_FREE_HINT"
   elseif pick then hint = "MOBILE_SPELLBOOK_PICK_HINT" end
@@ -2001,7 +2003,11 @@ function SB:DrawAssign(spell)
   if browse then return end
   local action = self:CurrentAction()
   local slotLine
-  if fixed then
+  if pick and pick.swipe then
+    local name = pick.swipe.get()
+    slotLine = name and L("MOBILE_SPELLBOOK_NAMED_FILLED", pick.label or "", name)
+      or L("MOBILE_SPELLBOOK_NAMED_EMPTY", pick.label or "")
+  elseif fixed then
     local name = SB.ActionIcon(action) and SB.ActionName(action)
     slotLine = name and L("MOBILE_SPELLBOOK_NAMED_FILLED", pick.label or "", name)
       or L("MOBILE_SPELLBOOK_NAMED_EMPTY", pick.label or "")
@@ -2082,6 +2088,11 @@ function SB:Assign()
     if slot and can then Call("TogglePetAutocast", slot) end
     return
   end
+  if self.pick and self.pick.swipe then
+    self.pick.swipe.set(spell.name)
+    self.assigns = self.assigns + 1
+    return
+  end
   local action = self:CurrentAction()
   Call("ClearCursor")
   Call("PickupSpell", spell.index, SB.BookType())
@@ -2091,6 +2102,10 @@ function SB:Assign()
 end
 
 function SB:ClearSlot()
+  if self.pick and self.pick.swipe then
+    self.pick.swipe.set(nil)
+    return
+  end
   local action = self:CurrentAction()
   if not SB.ActionIcon(action) then return end
   Call("ClearCursor")
@@ -2192,7 +2207,7 @@ function SB:Close()
   -- button's anchor selected again.
   local back = self.pick
   self.pick = nil
-  if back then SB.OpenEditMode(back.mover) end
+  if back and not back.swipe then SB.OpenEditMode(back.mover) end
 end
 
 function SB.OpenEditMode(mover)
@@ -2208,12 +2223,16 @@ end
 -- From Edit Mode (hudarc.lua arc.Pick): the book for one button, as
 -- { slot = HUD slot 1-10, mover } or { action = action slot, label, mover }
 -- (an extra button, hudpins.lua). Assign or closing returns to Edit Mode.
+-- Or { swipe = { get(), set(name) }, label }: one swipe slot of a HUD button
+-- (swipeslots.lua), a spell name of its own; closing goes back to the game.
 function SB:Pick(spec)
   if type(spec) ~= "table" then return false end
   local slot, action = tonumber(spec.slot), tonumber(spec.action)
-  if not action and (not slot or slot < 1 or slot > 10) then return false end
+  local swipe = type(spec.swipe) == "table" and spec.swipe or nil
+  if swipe then slot, action = nil, nil end
+  if not swipe and not action and (not slot or slot < 1 or slot > 10) then return false end
   self.pick = { slot = not action and slot or nil, action = action,
-    label = spec.label, mover = spec.mover }
+    label = spec.label, mover = spec.mover, swipe = swipe }
   if slot and not action then
     self.slot = slot
     -- The HUD's page (kept by "Tap to keep spell page", pagebuttons.lua):

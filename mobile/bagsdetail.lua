@@ -16,6 +16,9 @@
 -- A carried piece of gear that takes an enchant, for a player with Enchanting,
 -- gets an "Enchant" row after "Add to action bar".
 --
+-- Gear that shows on the character, bag or bank, gets a "Try on" row: the 3D
+-- preview (dressup.lua) stands in for the panel until it is closed.
+--
 -- A carried item's last row is "Drop": it asks, then destroys the item (the
 -- whole stack).
 --
@@ -29,7 +32,9 @@
 -- docked bag, with Buy (or Buy back) and Link as its actions. At a banker
 -- (bank.lua) the panel also opens for bank items, and Use reads "Deposit" or
 -- "Withdraw". While a letter is written (mail.lua) Use reads "Attach", and in a
--- trade (trade.lua) "Offer".
+-- trade (trade.lua) "Offer". At a guild banker (guildbank.lua) a guild item's
+-- Use reads "Withdraw" and its Move goes to a guild or bag slot; an Inventory
+-- item's Use reads "Deposit".
 --
 -- Text is read from a private scanner tooltip and wrapped here: this client
 -- has no FontString:GetStringHeight. Text too long to sit above the buttons
@@ -79,6 +84,17 @@ function dt.Banked(e)
   return e and e.kind ~= "saved" and bw.InBank(e.bag) and true or false
 end
 
+-- A guild bank slot (guildbank.lua).
+function dt.Guild(e)
+  return e and e.kind == "guild" and true or false
+end
+
+-- Use puts this carried item into the open guild bank.
+function dt.GuildDeposit(e)
+  return e and e.slot and not e.kind and not e.equipTo and e.bag >= 0 and e.bag <= 4 and
+         M.guildBank and M.guildBank.IsOpen() and true or false
+end
+
 -- Use moves this item to the other side while the bank window is open.
 function dt.Transfers(e)
   return e and e.slot and not e.kind and not e.equipTo and e.bag ~= bw.keyring and
@@ -124,6 +140,7 @@ function dt.Link()
     return ok and type(link) == "string" and link ~= "" and link or nil
   end
   if e.kind == "saved" then return e.item.l end
+  if dt.Guild(e) then return M.guildBank.ItemLink(e.tab, e.slot) end
   if e.kind == "bag" then
     local ok, link = M.CallGlobal("GetInventoryItemLink", "player",
                                   M.BagInventorySlot(e.bag))
@@ -207,6 +224,7 @@ end
 
 function dt.Arm(tip, e)
   if e.kind == "saved" then return dt.ArmLink(tip, e.item.l) end
+  if dt.Guild(e) then return dt.ArmLink(tip, dt.Link()) end
   -- The main bank pane: its item by link.
   if e.bag == -1 then return dt.ArmLink(tip, dt.Link()) end
   if dt.Vendor(e) then
@@ -272,7 +290,7 @@ function dt.Quality(link)
   local quality
   if e.kind == "saved" then
     quality = e.item.q
-  elseif e.slot and not dt.Vendor(e) then
+  elseif e.slot and not dt.Vendor(e) and not dt.Guild(e) then
     local _, _, _, read = M.ContainerSlotInfo(e.bag, e.slot)
     quality = read
   end
@@ -546,9 +564,16 @@ function dt.SetRows(block, rows, x, y, width, most)
   return count > 0 and view or 0
 end
 
+-- Whether the 3D preview (dressup.lua) is up.
+function dt.Previewing()
+  local preview = M.dressUp and M.dressUp.panel
+  return preview and preview:IsShown() and true or false
+end
+
 -- A finger on the panel or the comparison scrolls their text, not the item list
--- under them.
+-- under them; with the preview up it turns the character only.
 function dt.Covers(x, y)
+  if dt.Previewing() then return true end
   local cp = M.compare and M.compare.panel
   return M.scroll.Over(dt.panel, x, y) or (cp and M.scroll.Over(cp.frame, x, y))
          or false
@@ -564,7 +589,7 @@ function dt.Anchor()
   local top = dt.top or dt.fits[1].top
   panel:ClearAllPoints()
   -- A bank item's panel lies over the docked bag, beside the bank.
-  if dt.Vendor(dt.entry) or dt.Banked(dt.entry) then
+  if dt.Vendor(dt.entry) or dt.Banked(dt.entry) or dt.Guild(dt.entry) then
     panel:SetPoint("TOPLEFT", bw.frame, "TOPLEFT", 22 * k, -top * k)
   elseif bw.Saved().left and not bw.docked then
     panel:SetPoint("TOPLEFT", bw.frame, "TOPRIGHT", 10 * k, -top * k)
@@ -581,7 +606,7 @@ end
 -- over its text (user report 2026-12-06: Duskwood merchant, the panel's stats
 -- under the Inventory tabs). The window's strata follows its owner on Dock and
 -- Undock and may reach the panel's children, hence the walk and the re-apply.
-dt.strata = "DIALOG"
+dt.strata = "TOOLTIP"
 
 function dt.Restrata(frame, depth)
   if not frame or depth > 8 then return end
@@ -603,12 +628,13 @@ end
 -- under a bag item), and a tap on the shade closes the panel.
 function dt.PaintShade()
   local docked, merchant, bank, mail = bw.docked, M.merchant, M.bankWindow, M.mailWindow
-  local trade = M.tradeWindow
+  local trade, guild = M.tradeWindow, M.guildBank
   if not (dt.entry and dt.panel and docked and
           ((merchant and docked.owner == merchant.frame) or
            (bank and docked.owner == bank.frame) or
            (mail and docked.owner == mail.frame) or
-           (trade and docked.owner == trade.frame))) then
+           (trade and docked.owner == trade.frame) or
+           (guild and docked.owner == guild.frame))) then
     if dt.veil then dt.veil:Hide() end
     return
   end
@@ -622,7 +648,8 @@ function dt.PaintShade()
     dark:SetAlpha(dt.shade)
     dark:SetAllPoints(dt.veil)
   end
-  local over = (dt.Vendor(dt.entry) or dt.Banked(dt.entry)) and bw.frame or docked.owner
+  local over = (dt.Vendor(dt.entry) or dt.Banked(dt.entry) or dt.Guild(dt.entry)) and bw.frame
+               or docked.owner
   local inset = dt.shadeInset * k
   dt.veil:ClearAllPoints()
   dt.veil:SetPoint("TOPLEFT", over, "TOPLEFT", inset, -inset)
@@ -761,6 +788,9 @@ function dt.Build()
                          M.L("MOBILE_CHARACTER_ENCHANT"), "Star", dt.Enchant)
   dt.drop = bw.Button(panel, dt.width - dt.pad * 2, dt.buttonHeight,
                       M.L("BAGS_DETAIL_DROP"), "Trash", dt.Drop)
+  -- Gear that shows on the character: one full-width row.
+  dt.tryOn = bw.Button(panel, dt.width - dt.pad * 2, dt.buttonHeight,
+                       M.L("BAGS_DETAIL_TRY_ON"), "Search", dt.TryOn)
 end
 
 -- The item text under its name, wrapped into the rows dt.SetRows draws.
@@ -806,6 +836,9 @@ function dt.Held(vendorRow)
     held = e.stack
   elseif e.kind == "saved" then
     held = e.item.c
+  elseif dt.Guild(e) then
+    local _
+    _, held = M.guildBank.ItemInfo(e.tab, e.slot)
   elseif e.slot then
     local _
     _, held = M.ContainerSlotInfo(e.bag, e.slot)
@@ -836,11 +869,23 @@ function dt.Layout(lines)
 
   -- What the price row and the buttons below need is kept free.
   local vendorRow = dt.Vendor(dt.entry)
+  -- Add to bar, Enchant and Try on: a row each, or two to a row when tight.
+  local wide = {}
+  local function Want(button, key, wanted)
+    if wanted and not vendorRow then
+      table.insert(wide, { button = button, key = key })
+    else
+      button:Hide()
+    end
+  end
+  Want(dt.toBar, "BAGS_DETAIL_ADD_TO_BAR", dt.barRow and dt.toBarRow)
+  Want(dt.enchant, "MOBILE_CHARACTER_ENCHANT", dt.barRow and dt.enchantRow)
+  Want(dt.tryOn, "BAGS_DETAIL_TRY_ON", dt.tryOnRow)
+  local wides = table.getn(wide)
   local lineCount = vendorRow and 1 or
                     2 + (dt.poisonRow and 1 or 0) + (dt.feedRow and 1 or 0) +
-                    (dt.barRow and 1 or 0) + (dt.toBarRow and 1 or 0) +
-                    (dt.enchantRow and 1 or 0) + (dt.stackSize and 1 or 0)
-  local canPair = not vendorRow and dt.toBarRow and dt.enchantRow
+                    (dt.barRow and 1 or 0) + wides + (dt.stackSize and 1 or 0)
+  local canPair = wides > 1
   local stack = dt.Held(vendorRow)
   local auction = UnrealUI.auctionPrice.Get(dt.Link(), stack)
   local rows = dt.Rows(lines, inner)
@@ -885,11 +930,6 @@ function dt.Layout(lines)
     button:SetHeight(fit.button * k)
     button:SetPoint("TOPLEFT", panel, "TOPLEFT", (pad + column * (dt.half + 12)) * k,
                     -(y + line * (fit.button + fit.gap)) * k)
-  end
-  -- Add to bar and Enchant: the whole row, or half of a shared one.
-  local function Wide(button, key)
-    button:SetWidth((paired and dt.half or inner) * k)
-    button.SetText(M.L(key))
   end
   local own = { dt.use, dt.move, dt.favorite }
   for i = 1, table.getn(own) do
@@ -936,21 +976,16 @@ function dt.Layout(lines)
   end
   local barRow = not vendorRow and dt.barRow
   local line = first + 2
-  if barRow and dt.toBarRow then
-    dt.toBar:Show()
-    Wide(dt.toBar, "BAGS_DETAIL_ADD_TO_BAR")
-    Put(dt.toBar, 0, line)
-    if not paired then line = line + 1 end
-  else
-    dt.toBar:Hide()
-  end
-  if barRow and dt.enchantRow then
-    dt.enchant:Show()
-    Wide(dt.enchant, "MOBILE_CHARACTER_ENCHANT")
-    Put(dt.enchant, paired and 1 or 0, line)
-    line = line + 1
-  else
-    dt.enchant:Hide()
+  for i = 1, wides do
+    local button = wide[i].button
+    -- Paired, an odd last one still takes the whole row.
+    local second = paired and math.mod(i, 2) == 0
+    local half = paired and (second or i < wides)
+    button:Show()
+    button:SetWidth((half and dt.half or inner) * k)
+    button.SetText(M.L(wide[i].key))
+    Put(button, second and 1 or 0, line)
+    if not half or second then line = line + 1 end
   end
   local splitting = not vendorRow and dt.stackSize
   local parts = { dt.minus, dt.box, dt.plus, dt.split }
@@ -989,6 +1024,8 @@ function dt.Refresh()
     e.stack = held
   elseif e.kind == "saved" then
     texture, held = bw.bank.Icon(e.item), e.item.c
+  elseif dt.Guild(e) then
+    texture, held = M.guildBank.ItemInfo(e.tab, e.slot)
   elseif e.kind == "bag" then
     local ok, icon = M.CallGlobal("GetInventoryItemTexture", "player",
                                   M.BagInventorySlot(e.bag))
@@ -1003,8 +1040,10 @@ function dt.Refresh()
   end
   local favorite = link and M.IsFavoriteLink(link)
   local vendor = M.MerchantOpen()
-  local equip = e.slot and e.kind ~= "saved" and dt.Equippable(link)
+  local guild = dt.Guild(e)
+  local equip = e.slot and e.kind ~= "saved" and not guild and dt.Equippable(link)
   local transfer = dt.Transfers(e)
+  local guildDeposit = dt.GuildDeposit(e)
   local mails = dt.Mails(e)
   local trades = dt.Trades(e)
   local poison = dt.Poison(e)
@@ -1014,31 +1053,35 @@ function dt.Refresh()
   local CI = M.characterItems
   local enchant = dt.Barable(e) and link and CI and CI.PartFor(link) and CI.EnchantEntry() and true or false
   local feed = dt.Barable(e) and UnrealUI.PetEats(link)
-  local state = tostring(feed) .. tostring(enchant) .. tostring(held) .. tostring(favorite) .. tostring(vendor) .. tostring(equip)
+  local tryOn = not dt.Vendor(e) and M.dressUp and M.dressUp.ItemId(link) and true or false
+  local state = tostring(tryOn) .. tostring(feed) .. tostring(enchant) .. tostring(held) .. tostring(favorite) .. tostring(vendor) .. tostring(equip)
                 .. tostring(transfer) .. tostring(mails) .. tostring(trades)
+                .. tostring(guildDeposit)
                 .. tostring(poison) .. tostring(mainHand) .. tostring(offHand)
   if dt.shownTexture and dt.state == state then return end
   dt.state = state
   dt.shownTexture, dt.shownLink = texture, link
 
   dt.art:SetTexture(texture)
-  local rim = not bw.Saved().noRims and bw.quality[dt.Quality(link) or 0]
+  local rim = bw.RimColor(link, dt.Quality(link), e.kind == "saved" and e.item.k)
   if rim then
     dt.rim:SetVertexColor(rim[1], rim[2], rim[3])
     dt.rim:Show()
   else
     dt.rim:Hide()
   end
-  local item = e.slot and e.kind ~= "saved"
+  local item = e.slot and e.kind ~= "saved" and not guild
   -- An equipped bag's first button takes it off.
   local removable = e.kind == "bag" and e.bag > 0
   dt.use.SetText(M.L(removable and "BAGS_REMOVE"
+    or guild and "BANK_WITHDRAW"
+    or guildDeposit and "BANK_DEPOSIT"
     or transfer and (dt.Banked(e) and "BANK_WITHDRAW" or "BANK_DEPOSIT")
     or mails and "MAILBOX_ATTACH"
     or trades and "TRADE_OFFER"
     or vendor and not e.equipTo and "BAGS_FAVORITE_SELL_ACCEPT"
     or equip and "BAGS_DETAIL_EQUIP" or "BAGS_DETAIL_USE"))
-  dt.use.SetOn(item or removable)
+  dt.use.SetOn(item or removable or (guild and M.guildBank.CanWithdrawItems(e.tab)))
   dt.link.SetOn(link)
   dt.move.SetOn(e.kind ~= "saved")
   dt.favorite.SetText(M.L(favorite and "BAGS_DETAIL_UNFAVORITE" or "BAGS_DETAIL_FAVORITE"))
@@ -1052,11 +1095,12 @@ function dt.Refresh()
   dt.toBarRow = dt.barRow and (dt.Slottable(link) or UnrealUI.IsPetFood(link))
   dt.enchantRow = enchant
   dt.enchant.SetOn(true)
+  dt.tryOnRow = tryOn
   dt.stackSize = dt.Stacked(e)
   if dt.stackSize then dt.PaintSplit() end
   local lines = dt.Lines()
   -- "Use" goes when it would do nothing; the other labels always act.
-  dt.useRow = removable or transfer or mails or trades or equip or
+  dt.useRow = removable or guild or guildDeposit or transfer or mails or trades or equip or
               (vendor and not e.equipTo) or not item or dt.Usable(e, link, lines)
   dt.Layout(lines)
   dt.Compare(link, lines)
@@ -1066,12 +1110,18 @@ end
 -- bag window.
 function dt.Compare(link, lines)
   local cp = M.compare and M.compare.panel
-  if not cp then return end
+  -- It would draw over the 3D preview.
+  if not cp or dt.Previewing() then return end
   cp.Show(dt.panel, link, lines, bw.Saved().left and not bw.docked
           and not dt.Vendor(dt.entry) and not dt.Banked(dt.entry))
 end
 
 function dt.Close()
+  -- The item is gone or the window closes: its preview with it.
+  if M.dressUp then
+    M.dressUp.done = nil
+    M.dressUp.Hide()
+  end
   if dt.panel then dt.panel:Hide() end
   if dt.veil then dt.veil:Hide() end
   if not dt.entry then return end
@@ -1104,7 +1154,7 @@ function dt.Toggle(entry)
     return
   end
   dt.Open({ kind = entry.kind, bag = entry.bag, slot = entry.slot, item = entry.item,
-            equipTo = entry.equipTo })
+            equipTo = entry.equipTo, tab = entry.tab })
 end
 
 -- `kind`: "merchant" or "buyback". Only while the bag is docked and shown.
@@ -1131,10 +1181,36 @@ end
 -- ---------------------------------------------------------------------------
 -- Actions
 -- ---------------------------------------------------------------------------
+-- The 3D preview stands in for the panel and the comparison until it closes.
+function dt.TryOn()
+  local link = dt.Link()
+  if not (link and M.dressUp) then return end
+  local color = bw.quality[dt.Quality(link) or 1]
+  if not M.dressUp.Open(link, color, dt.Unhide) then return end
+  dt.panel:Hide()
+  local cp = M.compare and M.compare.panel
+  if cp then cp.Hide() end
+end
+
+function dt.Unhide()
+  if not dt.entry then return end
+  dt.state, dt.touch = nil, nil
+  dt.Refresh()
+  if dt.entry then
+    dt.Raise()
+    dt.panel:Show()
+  end
+end
+
 function dt.Use()
   local e, link = dt.entry, dt.Link()
   if e and e.kind == "bag" then
     bw.RemoveBag(e.bag)
+    return
+  end
+  if e and dt.Guild(e) then
+    dt.Close()
+    M.guildBank.Withdraw(e)
     return
   end
   if not e or not e.slot or e.kind then return end
@@ -1142,6 +1218,11 @@ function dt.Use()
   if e.equipTo then
     dt.Close()
     bw.EquipBag(e, e.equipTo)
+    return
+  end
+  if dt.GuildDeposit(e) then
+    dt.Close()
+    M.guildBank.Deposit(e)
     return
   end
   if dt.Transfers(e) then
@@ -1394,6 +1475,10 @@ function dt.Move()
   local e = dt.entry
   if not e or e.kind == "saved" then return end
   dt.Close()
+  if dt.Guild(e) then
+    M.guildBank.StartMove(e)
+    return
+  end
   bw.StartMove(e)
 end
 

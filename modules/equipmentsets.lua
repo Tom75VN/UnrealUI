@@ -595,7 +595,10 @@ function ES.MoveIn(run, slot, want, source)
   if source.bag then H.PickupContainerSlot(source.bag, source.slot)
   else ES.Call("PickupInventoryItem", source.inv) end
   if not H.CursorHasItem() then return ES.Fail(run, slot, "pickup") end
-  if not ES.CursorFits(slot) then
+  -- CursorCanGoInSlot is documented to name only an item's first slot: false
+  -- for the second trinket or ring, so the equip location decides first.
+  if not ES.CanGoIn(source.link or source.item, slot) and
+     not ES.CursorFits(slot) then
     ES.PutBack(source)
     return ES.Fail(run, slot, "does not fit")
   end

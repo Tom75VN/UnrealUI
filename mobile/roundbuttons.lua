@@ -511,6 +511,10 @@ end
 round.native = {
   { name = "JumpButton", path = TEXTURES .. "hud-jump", key = "hud-jump" },
   { name = "NearestTargetButton", path = TEXTURES .. "hud-target", key = "hud-target" },
+  -- The client's swim Dive button (placed by hudarc.lua): its square "active"
+  -- highlight turns round and its "Dive" caption goes, as Jump has none.
+  { name = "DiabloDiveButton", path = TEXTURES .. "hud-dive", key = "hud-dive",
+    active = "DiabloDiveButtonActive", label = "DiabloDiveButtonLabel" },
 }
 round.nativeState = {}
 round.nativePushedShade = 0.65   -- the icon darkens while held
@@ -543,6 +547,8 @@ function round.StyleNative(entry)
     round.nativeState[entry.name] = st
   end
 
+  if entry.label then Call(Global(entry.label), "Hide") end
+
   -- A held button draws its pushed texture instead of the normal one, so both
   -- carry the icon (a see-through overlay there made it vanish on press).
   local normal, newNormal = round.NativeArt(button, entry, "Normal")
@@ -559,6 +565,15 @@ function round.StyleNative(entry)
     return
   end
   st.size, st.scale = size, scale
+  local active = entry.active and Global(entry.active)
+  if active then
+    -- Direct: Call pads nil arguments, which blanks a texture here.
+    active:SetTexture(round.checkedPath)
+    active:ClearAllPoints()
+    active:SetPoint("CENTER", button, "CENTER", 0, 0)
+    active:SetWidth(size)
+    active:SetHeight(size)
+  end
   local S = size * round.iconShare
   local disc = S * round.ringDisc
   st.ring:SetWidth(S)

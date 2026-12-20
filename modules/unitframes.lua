@@ -1420,7 +1420,8 @@ function classicNative.Outline(anchor, id)
          (bottom - dy) / scale - halfHeight, (top + dy) / scale - halfHeight
 end
 
--- The same for the party block: its members stack from its top-left corner.
+-- The same for the party block: its members run down, or right, from its
+-- top-left corner.
 function classicNative.PartyOutline(block, first, last)
   if not classicNative.partyActive then return nil end
   local left, right, bottom, top = classicNative.ArtExtent(first, "party")
@@ -1434,8 +1435,12 @@ function classicNative.PartyOutline(block, first, last)
   local blockBottom = classicNative.Dimension(block, "GetBottom")
   -- How far the last member's row ends above the block's own bottom edge.
   local spare = math.max(0, lastBottom - blockBottom)
+  -- And how far right of the block's left edge it starts (horizontal block).
+  local across = math.max(0, classicNative.Dimension(last, "GetLeft") * ratio -
+                             classicNative.Dimension(block, "GetLeft"))
   return left / scale - rowWidth / 2,
-         right / scale + rowWidth / 2 - classicNative.Dimension(block, "GetWidth"),
+         right / scale + rowWidth / 2 + across -
+           classicNative.Dimension(block, "GetWidth"),
          bottom / scale - rowHeight / 2 - spare,
          top / scale - rowHeight / 2
 end
@@ -2793,9 +2798,11 @@ local function ApplyHappinessIndicator(frame)
     return
   end
 
+  -- Only a hunter's pet has happiness: the client still answers for a
+  -- warlock's imp (1, 75, -10; MuMu 2026-12-08), so the class decides.
   local band = nil
   local fn = ResolveApiFn("GetPetHappiness")
-  if fn then
+  if fn and UnitClassToken("player") == "HUNTER" then
     local ok, value = pcall(fn)
     if ok then band = tonumber(value) end
   end
@@ -3967,7 +3974,8 @@ end
 -- Keep the subsystem on one table so this already-large Lua chunk stays well
 -- under the client's silent 200-local failure limit.
 local powerTick = {
-  defaults = { manaTick = true, energyTick = true, comboAnchor = "player" },
+  defaults = { manaTick = true, energyTick = true, tickAtFull = false,
+               comboAnchor = "player" },
   mode = nil,
   lastPower = nil,
   badTick = nil,
@@ -4009,14 +4017,18 @@ end
 -- The player's own power-tick settings, reachable from outside this file so the
 -- Unit Frames page and the contextual panel beside the player mover
 -- (modules/unitframeconfig.lua) write through one path rather than each poking
--- the stored table. key is "manaTick" or "energyTick".
+-- the stored table. key is "manaTick", "energyTick" or "tickAtFull".
 function U.GetUnitFramePowerTick(key)
-  if key ~= "manaTick" and key ~= "energyTick" then return nil end
+  if key ~= "manaTick" and key ~= "energyTick" and key ~= "tickAtFull" then
+    return nil
+  end
   return powerTick.Config()[key] and true or false
 end
 
 function U.SetUnitFramePowerTick(key, value)
-  if key ~= "manaTick" and key ~= "energyTick" then return end
+  if key ~= "manaTick" and key ~= "energyTick" and key ~= "tickAtFull" then
+    return
+  end
   powerTick.Config()[key] = value and true or false
   powerTick.ApplySettings()
   if type(U.RefreshUnitFrameSettingsViews) == "function" then
@@ -4155,8 +4167,13 @@ function powerTick.Sample()
   powerTick.lastPower = current
   local maximum = ApiNumber("UnitManaMax", "player")
   if maximum and maximum > 0 and current >= maximum then
-    powerTick.Stop()
-    return
+    if not mode or not powerTick.Config().tickAtFull then
+      powerTick.Stop()
+      return
+    end
+    -- A full bar gets no gains to synchronise on: a cycle already running
+    -- keeps its phase, otherwise an unsynchronised one starts.
+    if not powerTick.startAt then powerTick.Start(2) end
   end
   if not previous or not mode then return end
   local diff = current - previous
@@ -4305,6 +4322,8 @@ end
 
 function powerTick.ApplySettings()
   powerTick.SetMode()
+  -- A full bar sends no power events, so sample once for tickAtFull.
+  powerTick.Request()
 end
 
 -- Health/power bar colours are user-configurable (settings tab below); values
@@ -6176,7 +6195,7 @@ end
 -- instead of over a rectangle sized for a layout that is not on screen.
 -- ---------------------------------------------------------------------------
 local PARTY_DEFAULTS = { partyPets = false, partyPlayer = true,
-                         partyRaidStyle = false }
+                         partyRaidStyle = false, partyHorizontal = false }
 
 -- Same "unitframes" store the colour settings use -- U.ModuleConfig only fills
 -- in the keys of the defaults table it is handed, so the two views never
@@ -6211,6 +6230,11 @@ end
 
 function U.PartyAnchorFrame()
   return frames[PARTY_ANCHOR]
+end
+
+-- Read by modules/auras.lua and modules/raidframes.lua.
+function U.PartyHorizontal()
+  return PartyConfig().partyHorizontal and true or false
 end
 
 -- Party unit tokens stay populated with the player's raid subgroup. In a raid
@@ -6257,6 +6281,82 @@ local function PartyPlayerShown()
   return ApiTruth("GetPartyMember", 1) and true or false
 end
 
+-- Horizontal block: each member opens a column, its pet stays under it and the
+-- aura lines (modules/auras.lua) go between the two.
+UF.partyColumns = {}
+
+-- Measures the columns, in the rows' own units. Returns their part of the
+-- layout's shape string and the height the aura lines take under a row.
+function UF.MeasurePartyColumns(player)
+  local auraDepth, auraWidth = 0, 0
+  if type(U.PartyAuraFootprint) == "function" then
+    auraDepth, auraWidth = U.PartyAuraFootprint(frames["party1"])
+  end
+  -- Modern WoW hangs its HoT column outside the row (modules/hots.lua).
+  local hotWidth = type(U.PartyHotSideWidth) == "function" and
+                   U.PartyHotSideWidth() or 0
+  local shape, i = ":H" .. auraDepth, nil
+  for i = 0, PARTY_COUNT do
+    local column = UF.partyColumns[i] or {}
+    UF.partyColumns[i] = column
+    local member = frames[i == 0 and PARTY_PLAYER_ID or ("party" .. i)]
+    if i == 0 and not player then member = nil end
+    column.frame = member
+    if member then
+      local width = classicNative.Dimension(member, "GetWidth")
+      if classicNative.partyActive then
+        -- The client's art is wider than the anchor it is centred on.
+        local left, right = classicNative.ArtExtent(member, "party")
+        local scale = classicNative.Dimension(member, "GetEffectiveScale")
+        if left and scale > 0 then
+          width = math.max(width, (left + right) / scale)
+        end
+      end
+      column.width = math.max(width, auraWidth) + hotWidth
+      column.height = classicNative.Dimension(member, "GetHeight")
+      -- `modern`'s square portrait hangs left of its row.
+      column.lead = 0
+      local box = member.portrait
+      if box and box.uuiSquare3D and not box.uuiSquareRight and
+         model3d.PortraitEnabled(member) then
+        column.lead = classicNative.Dimension(box, "GetWidth") - U.BorderSize()
+      end
+      shape = shape .. ":" .. column.width .. "," .. column.height .. "," ..
+              column.lead
+    end
+  end
+  return shape, auraDepth
+end
+
+-- Places the measured columns; returns the block's width and height.
+function UF.PlacePartyColumns(anchor, shown, auraDepth, border)
+  local width, height, i = 0, 0, nil
+  for i = 0, PARTY_COUNT do
+    local column = UF.partyColumns[i]
+    local member = column.frame
+    if member then
+      local x = 0
+      if width > 0 then x = width + PARTY_GAP + column.lead end
+      member:ClearAllPoints()
+      member:SetPoint("TOPLEFT", anchor, "TOPLEFT", x, 0)
+      width = x + column.width
+      local bottom = column.height
+      local pet = shown[i] and frames["partypet" .. i]
+      if pet then
+        local dressed = pet.uuiModernWow and tonumber(pet.uuiModernWow.height)
+        local y = column.height + auraDepth
+        -- Flat rows share one outline unit when nothing sits between them.
+        if auraDepth == 0 and not dressed then y = y - border end
+        pet:ClearAllPoints()
+        pet:SetPoint("TOPLEFT", anchor, "TOPLEFT", x, -y)
+        bottom = y + (dressed or FrameHeight(pet.spec))
+      end
+      height = math.max(height, bottom)
+    end
+  end
+  return width, height
+end
+
 -- Recomputed every scheduler tick, so it has to be cheap when nothing moved:
 -- the pass builds a short shape string and returns before touching a frame
 -- unless that string changed.
@@ -6290,6 +6390,13 @@ LayoutParty = function(force)
   end
   if raid then
     shape = shape .. ":R" .. tostring(raidWidth) .. "x" .. tostring(raidHeight)
+  end
+  local horizontal = not raid and U.PartyHorizontal()
+  local auraDepth = 0
+  if horizontal then
+    local columns
+    columns, auraDepth = UF.MeasurePartyColumns(player)
+    shape = shape .. columns
   end
   if not force and shape == partyLayoutShape then return end
   partyLayoutShape = shape
@@ -6329,61 +6436,76 @@ LayoutParty = function(force)
     end
   end
 
-  -- The player's row first, so the members below it keep their own order. It
-  -- carries no pet row of its own: the player's pet already has a frame and a
-  -- mover of its own.
-  if playerRow then
-    playerRow.uuiDisabled = not player
-    if player then
-      playerRow:ClearAllPoints()
-      playerRow:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
-      offset = FrameHeight(playerRow.spec)
-      if FrameWidth(playerRow.spec) > width then
-        width = FrameWidth(playerRow.spec)
+  if horizontal then
+    if playerRow then
+      playerRow.uuiDisabled = not player
+      if not player then SetFrameShown(playerRow, false) end
+    end
+    for i = 1, PARTY_COUNT do
+      local pet = frames["partypet" .. i]
+      if pet then
+        pet.uuiDisabled = not shown[i]
+        if not shown[i] then SetFrameShown(pet, false) end
       end
-    else
-      SetFrameShown(playerRow, false)
     end
-  end
-
-  for i = 1, PARTY_COUNT do
-    local member = frames["party" .. i]
-    local pet = frames["partypet" .. i]
-
-    if member then
-      -- Not "i > 1": the first member also needs the gap when the player's own
-      -- row is sitting above it.
-      if offset > 0 then offset = offset + PARTY_GAP end
-      member:ClearAllPoints()
-      member:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -offset)
-      offset = offset + FrameHeight(member.spec)
-      if FrameWidth(member.spec) > width then width = FrameWidth(member.spec) end
-    end
-
-    if pet then
-      pet.uuiDisabled = not shown[i]
-      local dressed = pet.uuiModernWow and tonumber(pet.uuiModernWow.height)
-      if shown[i] and dressed then
-        -- modern-wow dresses the pet row in its own small canvas, whose drawn
-        -- height has nothing to do with the flat spec's 14-unit bar. Stacked
-        -- by what is drawn, flush under the member's art (no flat outline to
-        -- overlap), so it cannot run into the next member.
-        pet:ClearAllPoints()
-        pet:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -offset)
-        -- `dressed` is the pet's own height before its frame scale, the same
-        -- units as `offset`.
-        offset = offset + dressed
-        if FrameWidth(pet.spec) > width then width = FrameWidth(pet.spec) end
-      elseif shown[i] then
-        -- Overlapped by one border unit, the same trick the stacked bars
-        -- inside a single frame use: without it the member's bottom outline
-        -- and the pet's top outline draw as one 2-unit band.
-        pet:ClearAllPoints()
-        pet:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -(offset - border))
-        offset = offset + FrameHeight(pet.spec) - border
-        if FrameWidth(pet.spec) > width then width = FrameWidth(pet.spec) end
+    width, offset = UF.PlacePartyColumns(anchor, shown, auraDepth, border)
+  else
+    -- The player's row first, so the members below it keep their own order. It
+    -- carries no pet row of its own: the player's pet already has a frame and a
+    -- mover of its own.
+    if playerRow then
+      playerRow.uuiDisabled = not player
+      if player then
+        playerRow:ClearAllPoints()
+        playerRow:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
+        offset = FrameHeight(playerRow.spec)
+        if FrameWidth(playerRow.spec) > width then
+          width = FrameWidth(playerRow.spec)
+        end
       else
-        SetFrameShown(pet, false)
+        SetFrameShown(playerRow, false)
+      end
+    end
+
+    for i = 1, PARTY_COUNT do
+      local member = frames["party" .. i]
+      local pet = frames["partypet" .. i]
+
+      if member then
+        -- Not "i > 1": the first member also needs the gap when the player's own
+        -- row is sitting above it.
+        if offset > 0 then offset = offset + PARTY_GAP end
+        member:ClearAllPoints()
+        member:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -offset)
+        offset = offset + FrameHeight(member.spec)
+        if FrameWidth(member.spec) > width then width = FrameWidth(member.spec) end
+      end
+
+      if pet then
+        pet.uuiDisabled = not shown[i]
+        local dressed = pet.uuiModernWow and tonumber(pet.uuiModernWow.height)
+        if shown[i] and dressed then
+          -- modern-wow dresses the pet row in its own small canvas, whose drawn
+          -- height has nothing to do with the flat spec's 14-unit bar. Stacked
+          -- by what is drawn, flush under the member's art (no flat outline to
+          -- overlap), so it cannot run into the next member.
+          pet:ClearAllPoints()
+          pet:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -offset)
+          -- `dressed` is the pet's own height before its frame scale, the same
+          -- units as `offset`.
+          offset = offset + dressed
+          if FrameWidth(pet.spec) > width then width = FrameWidth(pet.spec) end
+        elseif shown[i] then
+          -- Overlapped by one border unit, the same trick the stacked bars
+          -- inside a single frame use: without it the member's bottom outline
+          -- and the pet's top outline draw as one 2-unit band.
+          pet:ClearAllPoints()
+          pet:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -(offset - border))
+          offset = offset + FrameHeight(pet.spec) - border
+          if FrameWidth(pet.spec) > width then width = FrameWidth(pet.spec) end
+        else
+          SetFrameShown(pet, false)
+        end
       end
     end
   end
@@ -6468,6 +6590,10 @@ function U.SetUnitFramePartySetting(key, value)
   end
   ApplyPartyLayout()
   if type(U.ApplyRaidPartyStyle) == "function" then U.ApplyRaidPartyStyle() end
+  -- The party aura lines move under or beside their rows.
+  if key == "partyHorizontal" and type(U.ApplyAuras) == "function" then
+    U.ApplyAuras()
+  end
   if type(U.RefreshUnitFrameSettingsViews) == "function" then
     U.RefreshUnitFrameSettingsViews()
   end
@@ -6638,6 +6764,17 @@ local function BuildUnitFramePartySettings(parent, y, width)
   petToggle.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 54)
   table.insert(widgets, petToggle)
 
+  local horizontalToggle = U.CreateCheckbox(parent, {
+    name = "UnrealUISettingsPartyHorizontal",
+    text = U.L("UF_PARTY_HORIZONTAL"),
+    value = U.GetUnitFramePartySetting("partyHorizontal"),
+    onChange = function(value)
+      U.SetUnitFramePartySetting("partyHorizontal", value)
+    end,
+  })
+  horizontalToggle.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 78)
+  table.insert(widgets, horizontalToggle)
+
   -- Every theme, while modules/raidframes.lua loaded (U.PartyRaidStyleAvailable).
   local raidToggle
   if U.PartyRaidStyleAvailable() then
@@ -6649,14 +6786,14 @@ local function BuildUnitFramePartySettings(parent, y, width)
         U.SetUnitFramePartySetting("partyRaidStyle", value)
       end,
     })
-    raidToggle.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 78)
+    raidToggle.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 102)
     table.insert(widgets, raidToggle)
   end
 
   -- Party buff/debuff icon size, in percent of the built size (user request,
   -- 2026-10-26); modules/auras.lua owns it. It also sizes the party HoTs and
   -- the raid-style column's icons.
-  local sliderY = y - (raidToggle and 124 or 100)
+  local sliderY = y - (raidToggle and 148 or 124)
   local iconSize
   if type(U.AuraPartyIconSizeLimits) == "function" then
     local min, max, step = U.AuraPartyIconSizeLimits()
@@ -6677,6 +6814,7 @@ local function BuildUnitFramePartySettings(parent, y, width)
   local function Refresh()
     playerToggle.SetValue(U.GetUnitFramePartySetting("partyPlayer"))
     petToggle.SetValue(U.GetUnitFramePartySetting("partyPets"))
+    horizontalToggle.SetValue(U.GetUnitFramePartySetting("partyHorizontal"))
     if raidToggle then
       raidToggle.SetValue(U.GetUnitFramePartySetting("partyRaidStyle"))
     end
@@ -7208,10 +7346,22 @@ local function BuildUnitFrameGeneralSettings(parent, y, width)
   energyTick.SetPoint("TOPLEFT", parent, "TOPLEFT", U.SETTINGS_COLUMN_X, y - 26)
   table.insert(widgets, energyTick)
 
+  local tickAtFull = U.CreateCheckbox(parent, {
+    name = "UnrealUISettingsTickAtFull",
+    text = U.L("UF_TICK_AT_FULL"),
+    textWidth = U.SETTINGS_PAGE_WIDTH - 26,
+    value = U.GetUnitFramePowerTick("tickAtFull"),
+    onChange = function(value)
+      U.SetUnitFramePowerTick("tickAtFull", value)
+    end,
+  })
+  tickAtFull.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 52)
+  table.insert(widgets, tickAtFull)
+
   local comboHeader = U.CreateSectionHeader(parent, {
     text = U.L("UF_COMBO_POINTS_HEADER"),
     width = width or U.SETTINGS_PAGE_WIDTH,
-    y = y - 56,
+    y = y - 82,
   })
   -- Section headers are composite controls, so give this one the same
   -- visibility contract as other settings widgets. Rogues configure this in
@@ -7242,7 +7392,7 @@ local function BuildUnitFrameGeneralSettings(parent, y, width)
       U.SetComboPointAnchor(value)
     end,
   })
-  comboAnchor.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 82)
+  comboAnchor.SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y - 108)
   table.insert(widgets, comboAnchor)
 
   -- The incoming-heal segment applies to every frame this module draws, not
@@ -7253,7 +7403,7 @@ local function BuildUnitFrameGeneralSettings(parent, y, width)
   local refreshHeal
   if type(U.BuildHealPredictSettings) == "function" then
     local healWidgets
-    healWidgets, refreshHeal = U.BuildHealPredictSettings(parent, y - 122,
+    healWidgets, refreshHeal = U.BuildHealPredictSettings(parent, y - 148,
                                                           width or U.SETTINGS_PAGE_WIDTH)
     local n
     for n = 1, table.getn(healWidgets) do
@@ -7290,6 +7440,7 @@ local function BuildUnitFrameGeneralSettings(parent, y, width)
     exactVitals.SetValue(U.GetExactVitals())
     manaTick.SetValue(U.GetUnitFramePowerTick("manaTick"))
     energyTick.SetValue(U.GetUnitFramePowerTick("energyTick"))
+    tickAtFull.SetValue(U.GetUnitFramePowerTick("tickAtFull"))
     local class = UnitClassToken("player")
     local supported = class == "DRUID"
     comboHeader.uuiSetShown(supported)

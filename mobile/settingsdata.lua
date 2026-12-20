@@ -122,6 +122,32 @@ end
 
 SD.MICRO = SD.MOBILE .. "micro-icons"
 
+-- Unreal addons ----------------------------------------------------------------------
+
+-- The General page's list of the Unreal addons (modules/addonlist.lua), installed
+-- or not, then how to install them.
+function SD.AddonItems(items)
+  local list = SD.U.addonList
+  if not list then return end
+  local known = list.Installed(list.LIST[1].folder) ~= nil
+  table.insert(items, { kind = "section", text = SD.UL("ADDONS_TITLE"),
+    note = known and list.CountText() or nil })
+  local n
+  for n = 1, table.getn(list.LIST) do
+    local addon = list.LIST[n]
+    local installed = list.Installed(addon.folder)
+    local row = { kind = "info", title = addon.name, desc = SD.UL(addon.note) }
+    if installed ~= nil then
+      row.status = SD.UL(installed and "ADDONS_INSTALLED" or "ADDONS_NOT_INSTALLED")
+      row.color = installed and list.GREEN or nil
+      row.icon = installed and list.ICON_INSTALLED or list.ICON_MISSING
+    end
+    table.insert(items, row)
+  end
+  table.insert(items, { kind = "info", title = SD.UL("ADDONS_HOWTO"),
+    desc = SD.UL("ADDONS_NOTE") })
+end
+
 -- Categories -----------------------------------------------------------------------
 
 function SD.GeneralItems()
@@ -174,6 +200,7 @@ function SD.GeneralItems()
     get = function() return U.GetThemeStyle() end,
     set = function(value) U.SetThemeStyle(value) end,
   })
+  SD.AddonItems(items)
   return items
 end
 
@@ -190,6 +217,14 @@ function SD.InterfaceItems()
       if mm and type(mm.Apply) == "function" then pcall(mm.Apply, true) end
     end,
   })
+  if SD.M.minimap and SD.M.minimap.Coords then
+    table.insert(items, {
+      kind = "toggle", key = "minimapCoords",
+      title = SD.L("SET_MINIMAP_COORDS"), desc = SD.L("SET_MINIMAP_COORDS_HINT"),
+      get = function() return SD.M.minimap.Coords() end,
+      set = function(value) SD.M.minimap.SetCoords(value) end,
+    })
+  end
   if SD.M.minimap and SD.M.minimap.Use24 then
     table.insert(items, {
       kind = "choice", style = "segments", key = "clockFormat",
@@ -277,6 +312,14 @@ function SD.InterfaceItems()
     get = function() return SD.M.pageButtons.TapMode() end,
     set = function(value) SD.M.pageButtons.SetTapMode(value) end,
   })
+  if SD.M.swipeSlots then
+    table.insert(items, {
+      kind = "toggle", key = "swipeSlots",
+      title = SD.L("SET_SWIPE_SLOTS"), desc = SD.L("SET_SWIPE_SLOTS_HINT"),
+      get = function() return SD.M.swipeSlots.Enabled() end,
+      set = function(value) SD.M.swipeSlots.SetEnabled(value) end,
+    })
+  end
   if SD.M.chat and SD.M.chat.FullEnabled then
     table.insert(items, {
       kind = "toggle", key = "chatFullScreen",
@@ -336,6 +379,21 @@ function SD.InterfaceItems()
         SD.M.gamepadBar.SetMainPage(value ~= "main" and value or nil)
       end,
     })
+    -- Left stick: strafe (keyboard scheme) or free, as the touch stick
+    -- (gamepadbinds.lua binds.cvars).
+    local padBinds = SD.M.gamepadBinds
+    if padBinds and padBinds.SetStickFree then
+      table.insert(items, {
+        kind = "choice", style = "segments", key = "padStick",
+        title = SD.L("SET_PAD_STICK"), desc = SD.L("SET_PAD_STICK_HINT"),
+        options = {
+          { value = "keys", text = SD.L("SET_PAD_STICK_KEYS") },
+          { value = "free", text = SD.L("SET_PAD_STICK_FREE") },
+        },
+        get = function() return padBinds.StickFree() and "free" or "keys" end,
+        set = function(value) padBinds.SetStickFree(value == "free") end,
+      })
+    end
   end
   if SD.M.cameraStick then
     table.insert(items, {
@@ -345,6 +403,15 @@ function SD.InterfaceItems()
       set = function(value)
         SD.Store("minimap")   -- makes sure UnrealUIMobileDB exists
         SD.M.cameraStick.SetEnabled(value)
+      end,
+    })
+    table.insert(items, {
+      kind = "toggle", key = "cameraStickReverse", needs = "cameraStick",
+      title = SD.L("SET_CAMERA_STICK_REVERSE"), desc = SD.L("SET_CAMERA_STICK_REVERSE_HINT"),
+      get = function() return SD.M.cameraStick.Reversed() end,
+      set = function(value)
+        SD.Store("minimap")   -- makes sure UnrealUIMobileDB exists
+        SD.M.cameraStick.SetReversed(value)
       end,
     })
   end
@@ -709,6 +776,7 @@ function SD.NameplateItems()
   SD.NpToggle(items, "hideFriendlyPlayer", "NP_HIDE_FRIENDLY_PLAYER")
   SD.NpToggle(items, "keepHealthTarget", "NP_KEEP_TARGET")
   SD.NpToggle(items, "keepHealthDamaged", "NP_KEEP_DAMAGED")
+  SD.NpToggle(items, "hideNameLevel", "NP_HIDE_NAME_LEVEL")
 
   Section("NP_HEADER_TOTEMS")
   SD.NpToggle(items, "hideTotemHealth", "NP_HIDE_TOTEM_HEALTH")

@@ -2,10 +2,10 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.17.2
+## Version: 0.18.0
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
-## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB
+## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB, UnrealUIMailDB
 ## SavedVariablesPerCharacter: UnrealUIProfileDB, UnrealUIFavoriteDB, UnrealUIBankCountDB, UnrealUIBankCacheDB, UnrealUIEquipmentSetDB, UnrealUIMobileDB, UnrealUIChatHistoryDB
 
 core\startupstyle.lua
@@ -67,6 +67,10 @@ core\weapons.lua
 # The glow trail behind the finger (mobile) or the cursor (desktop).
 core\cursortrail.lua
 core\config.lua
+# Name suggestions for the Send Mail "To" field; both clients.
+core\namecomplete.lua
+# Bulk send queue: one letter per ticked bag item; both clients.
+core\bulkmail.lua
 # Action bar auto-fill (new abilities and ranks); both clients.
 core\autorank.lua
 core\profileshare.lua
@@ -156,6 +160,9 @@ modules\addons.lua
 modules\logout.lua
 # One-time login reminder to like UnrealUI in the launcher.
 modules\supportpopup.lua
+# One-time Unreal Warfront window when Warfront is not installed; both clients.
+modules\addonlist.lua
+modules\warfrontpromo.lua
 modules\minimap.lua
 modules\minimapgroup.lua
 modules\durabilityframe.lua
@@ -312,6 +319,10 @@ modules\friends.lua
 modules\merchant.lua
 modules\trainer.lua
 modules\mail.lua
+# Desktop: name suggestions under its "To" field (core\namecomplete.lua).
+modules\mailcomplete.lua
+# Desktop: the bulk send panel beside Send Mail (core\bulkmail.lua).
+modules\mailbulk.lua
 # The quest giver's Modern WoW design for QuestFrame and GossipFrame (the
 # `questdialog` surface): entry points only, bound and called by
 # modules\gossip.lua and modules\quest.lua.
@@ -354,18 +365,23 @@ mobile\chattabslocale.lua
 mobile\chattabs.lua
 mobile\quickactions.lua
 mobile\quickpicker.lua
+mobile\quickextras.lua
 mobile\quickmove.lua
 mobile\professions.lua
 mobile\bagslocale.lua
+mobile\swipeslotslocale.lua
 mobile\bagscore.lua
 mobile\bags.lua
 mobile\bagsdrag.lua
 mobile\bagscategories.lua
 mobile\bagsdetail.lua
+mobile\dressup.lua
 mobile\barpicker.lua
 mobile\compare.lua
 mobile\bagsmenu.lua
 mobile\bank.lua
+mobile\guildbank.lua
+mobile\guildbanksort.lua
 # The merchant window; docks the Inventory above beside it.
 mobile\merchantlocale.lua
 mobile\merchant.lua
@@ -434,6 +450,7 @@ mobile\padglow.lua
 mobile\quickpad.lua
 mobile\hudarc.lua
 mobile\hudextra.lua
+mobile\swipeslots.lua
 # Extra spell buttons added in Edit Mode, each on its own action slot.
 mobile\hudpins.lua
 # Bar layout: free mode's action bars 1-5, set as on desktop.
@@ -457,6 +474,8 @@ mobile\durability.lua
 mobile\breathbar.lua
 # Logout, quit and resurrect popups in the mobile frame style.
 mobile\popups.lua
+# The Unreal Warfront window in the mobile frame style.
+mobile\warfrontpromo.lua
 # The flight master's map in the mobile design, with unrealMap's world art.
 mobile\taxi.lua
 mobile\nameplates.lua

@@ -103,6 +103,8 @@ local defaults = {
   hideEnemyNpc       = false,
   hideEnemyPlayer    = false,
   hideNeutralNpc     = false,
+  -- Also hides name, level and guild where an option above hides the bar.
+  hideNameLevel      = false,
   hideFriendlyNpc    = false,
   hideFriendlyPlayer = false,
   keepHealthTarget   = true,  -- exceptions to the above
@@ -996,7 +998,7 @@ function style.IsCritter(name)
 end
 
 -- Icon mode: the totem's icon in place of the plate. The name, level, health
--- text and bar step aside (style.HideHealth hides the bar); the raid mark,
+-- text and bar step aside (style.RefreshText, style.HideHealth); the raid mark,
 -- cast bar and combo points keep working.
 function style.RefreshTotem(overlay, name)
   local icon = cfg.totemIcons and style.TotemIcon(name) or nil
@@ -1004,22 +1006,30 @@ function style.RefreshTotem(overlay, name)
 
   -- The name: showName (user request, 2026-10-20), and never beside a totem
   -- icon.
-  local showName = cfg.showName and not overlay.totemShown
-  if overlay.name and showName ~= overlay.cache.nameShown then
-    overlay.cache.nameShown = showName
-    if showName then overlay.name:Show() else overlay.name:Hide() end
-  end
-
   if (icon or false) == overlay.cache.totem then return end
   overlay.cache.totem = icon or false
   local texture = overlay.totemIcon
   if icon then
     texture:SetTexture(icon)
     texture:Show()
-    if overlay.level then overlay.level:Hide() end
   else
     texture:Hide()
-    if overlay.level then overlay.level:Show() end
+  end
+end
+
+-- Name and level, after style.RefreshTotem and the health bar decision. hidden:
+-- the hideNameLevel option applies to this plate.
+function style.RefreshText(overlay, hidden)
+  overlay.textHidden = hidden and true or false
+  local shown = not overlay.totemShown and not overlay.textHidden
+  local showName = shown and cfg.showName and true or false
+  if overlay.name and showName ~= overlay.cache.nameShown then
+    overlay.cache.nameShown = showName
+    if showName then overlay.name:Show() else overlay.name:Hide() end
+  end
+  if overlay.level and shown ~= overlay.cache.levelShown then
+    overlay.cache.levelShown = shown
+    if shown then overlay.level:Show() else overlay.level:Hide() end
   end
 end
 
@@ -1028,6 +1038,11 @@ function style.HideHealth(overlay, unitType, name, damaged)
   if cfg.keepHealthTarget and overlay.isTarget then return false end
   if cfg.keepHealthDamaged and damaged then return false end
   if cfg.hideTotemHealth and style.TotemIcon(name) then return true end
+  return style.HideByType(overlay, unitType, name)
+end
+
+-- The critter and unit-type "hide health bar" options alone.
+function style.HideByType(overlay, unitType, name)
   if cfg.hideCritterHealth and style.IsCritter(name) then return true end
   local keys = style.HIDE_KEY[unitType]
   if not keys then return false end
@@ -1334,6 +1349,7 @@ function style.RefreshGuild(overlay, name)
     local _, known = U.PlayerInfo(name)
     guild = known
   end
+  if overlay.textHidden then guild = nil end
   local offset = style.BelowOffset(overlay, false)
   local own = guild and type(U.PlayerGuild) == "function" and
               U.PlayerGuild() == guild
@@ -1995,7 +2011,10 @@ function style.RefreshPreviewPlate(overlay)
   style.RefreshTotem(overlay, name)
 
   local perc = p.health
-  if style.HideHealth(overlay, p.unitType, name, perc < 100) then
+  local hideBar = style.HideHealth(overlay, p.unitType, name, perc < 100)
+  style.RefreshText(overlay, hideBar and cfg.hideNameLevel and
+                             style.HideByType(overlay, p.unitType, name))
+  if hideBar then
     overlay.health:Hide()
     if overlay.healthText then overlay.healthText:SetText("") end
   else
@@ -2498,8 +2517,11 @@ local function RefreshPlate(overlay)
 
   -- Health
   local value, minimum, maximum = ReadHealth(overlay)
-  if value and not style.HideHealth(overlay, unitType, name,
-                                    value < maximum) then
+  local hideBar = style.HideHealth(overlay, unitType, name,
+                                   value and value < maximum)
+  style.RefreshText(overlay, hideBar and cfg.hideNameLevel and
+                             style.HideByType(overlay, unitType, name))
+  if value and not hideBar then
     overlay.health:Show()
     overlay.health:SetMinMaxValues(minimum, maximum)
     overlay.health:SetValue(value)

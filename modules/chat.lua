@@ -260,6 +260,42 @@ local function EnforceSavedGeometry()
   end
 end
 
+-- The client lays the chat out again as each message arrives (user report
+-- 2026-12-17: it flashed between its place and ours; fixed on mobile first,
+-- mobile/chat.lua). The 0.15s poll alone leaves the native place on screen
+-- until the next pass, so our place is put back inside the client's own
+-- SetPoint / SetWidth / SetHeight call, before the frame is drawn.
+local HOOK_METHODS = { "SetPoint", "SetWidth", "SetHeight", "SetAllPoints" }
+local holding = false
+
+local function OnClientLayout()
+  if holding or dragging or enforceStopped or not frame then return end
+  if U.PerfDisabled and U.PerfDisabled("chat") then return end
+  -- Unlocked, native tab dragging owns the frame.
+  if not ChatIsLocked() then return end
+
+  local width, height, left, bottom = SavedGeometry()
+  if not width then return end
+  if not GeometryDrifted(width, height, left, bottom) then return end
+
+  -- Our own SetPoint / SetWidth / SetHeight come back through these hooks.
+  holding = true
+  ApplyGeometry(width, height, left, bottom)
+  holding = false
+end
+
+local function HookClientLayout()
+  if not frame or frame.unrealUIHeld or type(hooksecurefunc) ~= "function" then
+    return
+  end
+  frame.unrealUIHeld = true
+  for i = 1, #HOOK_METHODS do
+    if frame[HOOK_METHODS[i]] then
+      pcall(hooksecurefunc, frame, HOOK_METHODS[i], OnClientLayout)
+    end
+  end
+end
+
 local function CaptureCurrentGeometry()
   if dragging or not frame then return false end
 
@@ -929,6 +965,7 @@ function Chat:OnEnable()
   U.ApplyChatAppearance()
   RestoreSavedGeometry()
   restorePasses = config and config.resized and RESTORE_PASSES or 0
+  HookClientLayout()
   positionWasUnlocked = not ChatIsLocked()
   lastGripShown = nil
   UpdateLockVisibility()

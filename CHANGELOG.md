@@ -4,6 +4,67 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-20
+
+### Added
+
+- Mailbox: tick several bag items and send them all, with the total cost shown first.
+- Mailbox: type the start of a name in "To" and pick it from the suggestions.
+- Warfront: a window presents Unreal Warfront now and then until you install it.
+- Game Settings: a button to get Unreal Warfront, hidden once it is installed.
+- Game Settings: the General page lists the Unreal addons and which are installed.
+- Party frames: "Show party frames horizontally" option lines them up side by side (off).
+- Minimap: "Player coordinates on the minimap" option shows where you are (off).
+- Nameplates: "Also hide name and level" option where health bars are hidden (off).
+- Unit frames: "Keep tick when the bar is full" option for mana and energy (off).
+
+#### Mobile
+
+- Guild bank: new window in the bank's style, with search, Sort, Stack, logs and your Inventory beside it.
+- Spell buttons: slide from a spell to open four more around it, release to cast.
+- Camera stick: "Reverse camera stick" option makes pushing down move the camera down (off).
+- Chat tabs: tap "Channels" to choose which channels a tab shows, like Trade only.
+- Quick Menu: new buttons to focus or unfocus your target, and to mount or dismount.
+- Swimming: the Dive button sits beside Jump in the same round style, instead of over Target.
+- Bags and bank: tap gear, then "Try on" to see your character wearing it in 3D.
+
+#### Gamepad
+
+- Settings: "Left stick" option runs where you point, like the touch stick (Strafe).
+
+### Changed
+
+#### Mobile
+
+- World map: the Layers menu groups its options by addon, with each addon's icon.
+- Quick Menu: Social & System buttons are reordered, with Main Menu and Edit Mode higher up.
+- Edit Mode: buffs and debuffs now move and scale separately.
+
+### Fixed
+
+- Character: gear sets and slot arrows could not fill the second trinket or ring slot.
+- Experience bar: an empty bar stayed on screen at level 60.
+- Professions: rogues had no button to open Poisons and craft them.
+- Pet frame: warlock pets showed a happiness face they don't have.
+
+#### Desktop
+
+- Chat: the chat flickered between its default and saved place as new messages arrived.
+- Character: an error popup appeared when opening the pet tab.
+- Character: the pet tab showed a happiness face for warlock pets.
+- Merchant: an "Error moneyType not set" popup appeared when opening a vendor.
+- Action bars: AZERTY keys & é " ' ( - è _ ç à did nothing on a new character.
+
+#### Mobile
+
+- Edit mode: the world tooltip ignored its moved anchor and stayed in place.
+- World map: the back arrow sometimes failed to leave the displayed map.
+- Merchant: a typed quantity was added after the "1" instead of replacing it.
+- Merchant: item names and prices flashed on the left when selling or buying back.
+- Bags: the tooltip of a world unit covered the bag window.
+- Bags and bank: quest items had no colored border.
+- Merchant: the quantity number was not centered in its box.
+
 ## [0.17.2] - 2026-12-16
 
 ### Added

@@ -1195,6 +1195,12 @@ end
 function U.ApplyHotIndicators()
   ApplyIndicators()
 end
+
+-- Room the HoT column outside a party row takes (horizontal party block).
+function U.PartyHotSideWidth()
+  if not SideRow() or not U.GetHotSetting("enabled") then return 0 end
+  return SideGap() + IconSize()
+end
 -- ---------------------------------------------------------------------------
 -- Diagnostic
 --

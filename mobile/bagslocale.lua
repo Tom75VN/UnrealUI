@@ -56,6 +56,7 @@ UnrealUIMobile.AddStrings("enUS", {
   BAGS_DETAIL_MACROS_FULL = "No free character macro.",
   BAGS_DETAIL_BAR_HIDDEN = "The action bar is not shown.",
   BAGS_DETAIL_DROP = "Drop",
+  BAGS_DETAIL_TRY_ON = "Try on",
   BAGS_DETAIL_DROP_CONFIRM = "Drop %s?",
   BAGS_BAR_PICK_TITLE = "Tap an action bar slot",
   BAGS_DELETE_CONFIRM_ONE = "Delete %d grey item?",
@@ -121,6 +122,12 @@ UnrealUIMobile.AddStrings("enUS", {
   BANK_STACK_NOTHING = "No bank stacks to merge.",
   BANK_STACK_FAILED = "Bank merging stopped: an item did not move. Nothing was lost.",
   BANK_STACK_NOSTAGE = "Some main bank stacks need one free slot in a bank bag to merge. Free a slot and try again.",
+  GUILDBANK_SORT_DONE = "Guild bank tab sorted.",
+  GUILDBANK_SORT_NOTHING = "This guild bank tab is already sorted.",
+  GUILDBANK_SORT_FAILED = "Guild bank sorting stopped: an item did not move.",
+  GUILDBANK_STACK_DONE = "Guild bank stacks merged.",
+  GUILDBANK_STACK_NOTHING = "No stacks to merge in this guild bank tab.",
+  GUILDBANK_STACK_FAILED = "Guild bank merging stopped: an item did not move.",
 })
 
 UnrealUIMobile.AddStrings("frFR", {
@@ -172,6 +179,7 @@ UnrealUIMobile.AddStrings("frFR", {
   BAGS_DETAIL_MACROS_FULL = "Aucune macro de personnage libre.",
   BAGS_DETAIL_BAR_HIDDEN = "La barre d'action n'est pas affichee.",
   BAGS_DETAIL_DROP = "Jeter",
+  BAGS_DETAIL_TRY_ON = "Essayer",
   BAGS_DETAIL_DROP_CONFIRM = "Jeter %s ?",
   BAGS_BAR_PICK_TITLE = "Touchez un emplacement de la barre d'action",
   BAGS_DELETE_CONFIRM_ONE = "Supprimer %d objet gris ?",
@@ -237,6 +245,12 @@ UnrealUIMobile.AddStrings("frFR", {
   BANK_STACK_NOTHING = "Aucune pile a fusionner dans la banque.",
   BANK_STACK_FAILED = "Fusion de la banque interrompue : un objet n'a pas bouge. Rien n'a ete perdu.",
   BANK_STACK_NOSTAGE = "Certaines piles de la banque principale ont besoin d'un emplacement libre dans un sac de banque. Liberez-en un et reessayez.",
+  GUILDBANK_SORT_DONE = "Onglet de la banque de guilde trie.",
+  GUILDBANK_SORT_NOTHING = "Cet onglet de la banque de guilde est deja trie.",
+  GUILDBANK_SORT_FAILED = "Tri de la banque de guilde interrompu : un objet n'a pas bouge.",
+  GUILDBANK_STACK_DONE = "Piles de la banque de guilde fusionnees.",
+  GUILDBANK_STACK_NOTHING = "Aucune pile a fusionner dans cet onglet de la banque de guilde.",
+  GUILDBANK_STACK_FAILED = "Fusion de la banque de guilde interrompue : un objet n'a pas bouge.",
 })
 
 UnrealUIMobile.AddStrings("ruRU", {
@@ -288,6 +302,7 @@ UnrealUIMobile.AddStrings("ruRU", {
   BAGS_DETAIL_MACROS_FULL = "Нет свободного макроса персонажа.",
   BAGS_DETAIL_BAR_HIDDEN = "Панель команд не показана.",
   BAGS_DETAIL_DROP = "Выбросить",
+  BAGS_DETAIL_TRY_ON = "Примерить",
   BAGS_DETAIL_DROP_CONFIRM = "Выбросить %s?",
   BAGS_BAR_PICK_TITLE = "Коснитесь ячейки панели команд",
   BAGS_DELETE_CONFIRM_ONE = "Удалить %d серый предмет?",
@@ -355,6 +370,12 @@ UnrealUIMobile.AddStrings("ruRU", {
   BANK_STACK_NOTHING = "В банке нечего объединять.",
   BANK_STACK_FAILED = "Объединение в банке остановлено: предмет не переместился. Ничего не потеряно.",
   BANK_STACK_NOSTAGE = "Для объединения некоторых стопок основного банка нужна одна свободная ячейка в банковской сумке. Освободите ячейку и повторите.",
+  GUILDBANK_SORT_DONE = "Вкладка гильдейского банка отсортирована.",
+  GUILDBANK_SORT_NOTHING = "Эта вкладка гильдейского банка уже отсортирована.",
+  GUILDBANK_SORT_FAILED = "Сортировка гильдейского банка остановлена: предмет не переместился.",
+  GUILDBANK_STACK_DONE = "Стопки в гильдейском банке объединены.",
+  GUILDBANK_STACK_NOTHING = "В этой вкладке гильдейского банка нечего объединять.",
+  GUILDBANK_STACK_FAILED = "Объединение в гильдейском банке остановлено: предмет не переместился.",
 })
 
 UnrealUIMobile.AddStrings("zhCN", {
@@ -406,6 +427,7 @@ UnrealUIMobile.AddStrings("zhCN", {
   BAGS_DETAIL_MACROS_FULL = "没有空闲的角色宏。",
   BAGS_DETAIL_BAR_HIDDEN = "动作条未显示。",
   BAGS_DETAIL_DROP = "丢弃",
+  BAGS_DETAIL_TRY_ON = "试穿",
   BAGS_DETAIL_DROP_CONFIRM = "确定丢弃 %s 吗？",
   BAGS_BAR_PICK_TITLE = "点击一个动作条格子",
   BAGS_DELETE_CONFIRM_ONE = "确定删除 %d 件灰色物品吗？",
@@ -471,4 +493,10 @@ UnrealUIMobile.AddStrings("zhCN", {
   BANK_STACK_NOTHING = "银行中没有可合并的堆叠。",
   BANK_STACK_FAILED = "银行合并已停止：有物品未能移动。没有丢失任何东西。",
   BANK_STACK_NOSTAGE = "部分银行主栏位的堆叠需要银行背包中有一个空格才能合并。请空出一格后再试。",
+  GUILDBANK_SORT_DONE = "公会银行标签已整理。",
+  GUILDBANK_SORT_NOTHING = "此公会银行标签已经是整理好的。",
+  GUILDBANK_SORT_FAILED = "公会银行整理已停止：有物品未能移动。",
+  GUILDBANK_STACK_DONE = "公会银行堆叠已合并。",
+  GUILDBANK_STACK_NOTHING = "此公会银行标签中没有可合并的堆叠。",
+  GUILDBANK_STACK_FAILED = "公会银行合并已停止：有物品未能移动。",
 })

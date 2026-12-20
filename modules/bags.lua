@@ -990,6 +990,8 @@ local function EnsureSlot(bag, slot, parent)
   if type(stockClick) == "function" then
     button:SetScript("OnClick", function(a1, a2, a3, a4, a5,
                                           a6, a7, a8, a9)
+      -- While ticking items for bulk send, a click does nothing else.
+      if U.TryBulkMailClick and U.TryBulkMailClick(bag, slot) then return end
       if rogueClick and U.TryRoguePoisonClick(bag, slot, a1, a2) then return end
       if favoriteClick and U.TryBagFavoriteClick(bag, slot, a1, a2) then return end
 
@@ -1142,6 +1144,20 @@ local function UpdateSlotAppearance(bag, slot)
 
   -- A cache hit keeps the same item, so only a changed slot is re-matched.
   search.Paint(button, link)
+  if U.bulkMail and U.bulkMail.on then
+    U.SetItemSlotMailTick(button, U.bulkMail.IsPicked(bag, slot))
+  end
+end
+
+-- Redraws the bulk send ticks (modules/mailbulk.lua).
+function U.PaintBagMailTicks()
+  local bag, bagSlots
+  for bag, bagSlots in pairs(slots) do
+    local slot, button
+    for slot, button in pairs(bagSlots) do
+      U.SetItemSlotMailTick(button, U.bulkMail.IsPicked(bag, slot))
+    end
+  end
 end
 
 local function InvalidateSlotCache()

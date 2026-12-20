@@ -582,11 +582,18 @@ function cam.Suppress()
       local catch = cam.steering and (cam.catching or settling)
       -- A catching move is the finger's distance from the wrong centre: the
       -- client's handler does not get it (it would jolt the turn).
-      if onMove and not catch then onMove(a, b, c, d, e) end
+      local kept = Kept()
+      if onMove and not catch then
+        -- The camera stick may reverse its up / down (camerastick.lua).
+        if kept then
+          M.cameraStick.Forward(onMove, a, b, c, d, e)
+        else
+          onMove(a, b, c, d, e)
+        end
+      end
       if M.moveStick and M.moveStick.blankPath then
         Call(native, "SetCursorTexture", M.moveStick.blankPath)
       end
-      local kept = Kept()
       if kept then pcall(M.cameraStick.OnMove, angle, magnitude) end
       if catch then
         cam.catches = cam.catches + 1

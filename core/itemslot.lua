@@ -909,6 +909,47 @@ function U.SetItemSlotFavorite(button, favorite)
   pcall(layer.Show, layer)
 end
 
+-- The tick on an item chosen for bulk send (core/bulkmail.lua): an accent wash
+-- over the slot and an accent-filled checked square. Created on first use.
+function U.SetItemSlotMailTick(button, ticked)
+  if not button then return end
+  local layer = button.uuiMailTick
+  if not ticked then
+    if layer then pcall(layer.Hide, layer) end
+    return
+  end
+  if not layer then
+    local ok
+    ok, layer = pcall(CreateFrame, "Frame", nil, button)
+    if not ok or not layer then return end
+    pcall(layer.SetAllPoints, layer, button)
+    pcall(layer.EnableMouse, layer, false)
+    local levelOk, level = pcall(button.GetFrameLevel, button)
+    if levelOk and tonumber(level) then
+      pcall(layer.SetFrameLevel, layer, level + 16)
+    end
+    local accent = M.color.accent
+    local wash = layer:CreateTexture(nil, "BACKGROUND")
+    wash:SetTexture(M.texture.plain)
+    wash:SetVertexColor(accent[1], accent[2], accent[3], 0.25)
+    wash:SetAllPoints(layer)
+    local box = layer:CreateTexture(nil, "ARTWORK")
+    box:SetTexture(M.texture.plain)
+    box:SetVertexColor(accent[1], accent[2], accent[3], 1)
+    box:SetWidth(14)
+    box:SetHeight(14)
+    box:SetPoint("TOPLEFT", layer, "TOPLEFT", 1, -1)
+    local check = layer:CreateTexture(nil, "OVERLAY")
+    check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    check:SetWidth(18)
+    check:SetHeight(18)
+    check:SetPoint("CENTER", box, "CENTER", 0, 0)
+    button.uuiMailTick = layer
+  end
+  pcall(layer.SetAlpha, layer, 1)
+  pcall(layer.Show, layer)
+end
+
 -- Retail's junk-sale marker, shared by every bag theme. A raised child keeps
 -- it above the stock item icon and themed slot rim without taking mouse input.
 local function EnsureJunkCoin(button)

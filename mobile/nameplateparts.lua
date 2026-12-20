@@ -362,7 +362,7 @@ function np.RefreshGuild(overlay, name)
     guild = known
     own = guild and type(U.PlayerGuild) == "function" and U.PlayerGuild() == guild
   end
-  if guild == "" then guild = nil end
+  if guild == "" or overlay.textHidden then guild = nil end
   local offset = np.BelowOffset(overlay, false)
   local key = guild and (guild .. "|" .. offset .. (own and "|own" or "")) or "none"
   if key == overlay.cache.guild then return end
@@ -486,20 +486,13 @@ function np.RefreshTotem(overlay, name)
   local cfg = np.Config()
   local icon = cfg.totemIcons and np.TotemIcon(name) or nil
   overlay.totemShown = icon and true or false
-  local showName = cfg.showName and not overlay.totemShown
-  if showName ~= overlay.cache.nameShown then
-    overlay.cache.nameShown = showName
-    if showName then overlay.name:Show() else overlay.name:Hide() end
-  end
   if (icon or false) == overlay.cache.totem then return end
   overlay.cache.totem = icon or false
   if icon then
     overlay.totemIcon:SetTexture(icon)
     overlay.totemIcon:Show()
-    overlay.level:Hide()
   else
     overlay.totemIcon:Hide()
-    overlay.level:Show()
   end
 end
 
@@ -516,6 +509,12 @@ function np.HideHealth(overlay, kind, name, damaged)
   if cfg.keepHealthTarget and overlay.isTarget then return false end
   if cfg.keepHealthDamaged and damaged then return false end
   if cfg.hideTotemHealth and np.TotemIcon(name) then return true end
+  return np.HideByType(overlay, kind, name)
+end
+
+-- The critter and unit-type "hide health bar" options alone.
+function np.HideByType(overlay, kind, name)
+  local cfg = np.Config()
   if cfg.hideCritterHealth and np.IsCritter(name) then return true end
   local keys = np.HIDE_KEY[kind]
   if not keys then return false end
