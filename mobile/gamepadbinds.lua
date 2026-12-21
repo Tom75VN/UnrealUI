@@ -40,6 +40,8 @@
 -- client refuses to read it, it is left alone and the pet bar is off.
 -- With RT held too (ctx.auto) every button is unbound, as with the Quick Menu,
 -- and gamepadbar.lua toggles the pet action's autocast from the press.
+-- LB + RT with stances (ctx.stance) is the stance bar: LB's layer is cleared
+-- and no slot button is bound; gamepadbar.lua casts from the press.
 -- Start is unbound (the client's is the Game Menu): gamepadbar.lua opens the
 -- quick menu from the press (user 2026-12-05). While that menu is open every
 -- button and layer is unbound (ctx.menu): quickpad.lua drives the menu.
@@ -249,6 +251,8 @@ function binds.Wanted(hold, ctx)
   end
   local original = binds.Store().original
   local basic = binds.Basic()
+  -- Stance bar: RT's presses cast, so nothing else may be bound under them.
+  local stance = ctx and ctx.stance
   local rewrite = binds.byPress[hold]
   local base, lt, pet = {}, {}, {}
   local n
@@ -263,12 +267,12 @@ function binds.Wanted(hold, ctx)
     -- Without a pet LB + LT repeats the LT layer, whatever it holds.
     pet[id] = (ctx and ctx.pet) and ("BONUSACTIONBUTTON" .. n) or lt[id]
   end
-  if rewrite then
+  if rewrite and not stance then
     -- RT / RB: slot buttons unbound, the bar fires them. On the page that
     -- carries the main actions A, X and B are those instead; L3 / R3 stay
     -- slots.
     if hold == basic then binds.FillBasic(base, ctx, ctx and ctx.esc) end
-  else
+  elseif not stance then
     base.LS, base.RS = "TOGGLEAUTORUN", original.base.RS or nil
     if basic == "" then
       binds.FillBasic(base, ctx, ctx and ctx.esc)
@@ -281,8 +285,9 @@ function binds.Wanted(hold, ctx)
   base.LBTAP = "TARGETNEARESTFRIEND"
   -- LT + RT: the LT layer covers every slot, whatever the base holds.
   if hold == "LT+RT" then base = nil end
-  return base, { LT = lt, LB = (ctx and ctx.sit) and binds.hud or binds.friendly,
-    ["LB+LT"] = pet }
+  local lb = (ctx and ctx.sit) and binds.hud or binds.friendly
+  if stance then lb = {} end
+  return base, { LT = lt, LB = lb, ["LB+LT"] = pet }
 end
 
 -- Stick CVars held while the bar is bound (user 2026-12-05).
@@ -483,7 +488,13 @@ function binds.Sync(bound, hold, ctx)
   -- The main actions page is part of the group: changing it rewrites all.
   local group = binds.Group(hold, basic) .. "@" .. basic
   -- The Quick Menu is a group of its own: entering or leaving it rewrites all.
-  if ctx and ctx.menu then group = "menu" elseif ctx and ctx.auto then group = "auto" end
+  if ctx and ctx.menu then
+    group = "menu"
+  elseif ctx and ctx.auto then
+    group = "auto"
+  elseif ctx and ctx.stance then
+    group = "stance"
+  end
   local want = bound and ("on" .. group .. ":" .. binds.ContextKey(hold, ctx)) or "off"
   if want == binds.done then return end
   local now = GetTime()

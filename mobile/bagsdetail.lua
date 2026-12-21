@@ -57,8 +57,9 @@ dt.priceLine = 28
 dt.buttonHeight = 58
 -- Tried in turn until the whole item text fits above the buttons: `top` is the
 -- panel's offset under the window's top, `button` and `gap` size the button
--- rows, `pair` puts Add to bar and Enchant on one row (player report
--- 2026-12-11: a chest piece showed no stats).
+-- rows, `pair` pairs Add to bar, Enchant, Try on and Drop even when a label
+-- has to shrink for it (player report 2026-12-11: a chest piece showed no
+-- stats). Otherwise only labels that fit half the width share a row.
 dt.fits = {
   { top = 112, button = 58, gap = 12 },
   { top = 8, button = 58, gap = 12 },
@@ -260,7 +261,7 @@ function dt.ReadLines(tip, e)
       table.insert(lines, line)
     end
   end
-  return lines
+  return UnrealUI.itemSets.Extend(tip, lines)
 end
 
 -- Effect lines ("Use:", "Equip:", "Chance on hit:") are green in game; the
@@ -811,15 +812,40 @@ function dt.Rows(lines, inner)
   return rows
 end
 
+-- Whether a button's label fits half the panel without shrinking.
+function dt.Compact(button, key)
+  button:SetWidth(dt.half * bw.k)
+  button.SetText(M.L(key))
+  return button.label.uuiPx >= bw.FontSize(button.label.uuiSize)
+end
+
+-- The rows of `wide`, one button or two each, in order. `all` pairs any two.
+function dt.Pair(wide, all)
+  local rows = {}
+  local i, n = 1, table.getn(wide)
+  while i <= n do
+    local a, b = wide[i], wide[i + 1]
+    if b and (all or (a.compact and b.compact)) then
+      table.insert(rows, { a, b })
+      i = i + 2
+    else
+      table.insert(rows, { a })
+      i = i + 1
+    end
+  end
+  return rows
+end
+
 -- The first of dt.fits that holds `need` text rows starting at `y`, else the
 -- last: the fit, its button rows' height and the text rows it holds. `extra`
--- is what a second price line takes.
-function dt.Fit(need, y, buttonRows, canPair, extra)
+-- is what a second price line takes, `pairedRows` the button rows a fit with
+-- `pair` needs.
+function dt.Fit(need, y, buttonRows, pairedRows, extra)
   local fit, buttons, rows
   local i
   for i = 1, table.getn(dt.fits) do
     fit = dt.fits[i]
-    local count = buttonRows - ((fit.pair and canPair) and 1 or 0)
+    local count = fit.pair and pairedRows or buttonRows
     buttons = count * fit.button + (count - 1) * fit.gap
     local room = bw.height - fit.top - y - (44 + extra + buttons + dt.pad + 24)
     rows = math.max(3, math.floor(room / dt.lineHeight))
@@ -869,11 +895,12 @@ function dt.Layout(lines)
 
   -- What the price row and the buttons below need is kept free.
   local vendorRow = dt.Vendor(dt.entry)
-  -- Add to bar, Enchant and Try on: a row each, or two to a row when tight.
+  -- Add to bar, Enchant, Try on, Drop: two to a row where the labels allow.
   local wide = {}
   local function Want(button, key, wanted)
     if wanted and not vendorRow then
-      table.insert(wide, { button = button, key = key })
+      table.insert(wide, { button = button, key = key,
+                           compact = dt.Compact(button, key) })
     else
       button:Hide()
     end
@@ -881,17 +908,18 @@ function dt.Layout(lines)
   Want(dt.toBar, "BAGS_DETAIL_ADD_TO_BAR", dt.barRow and dt.toBarRow)
   Want(dt.enchant, "MOBILE_CHARACTER_ENCHANT", dt.barRow and dt.enchantRow)
   Want(dt.tryOn, "BAGS_DETAIL_TRY_ON", dt.tryOnRow)
-  local wides = table.getn(wide)
-  local lineCount = vendorRow and 1 or
-                    2 + (dt.poisonRow and 1 or 0) + (dt.feedRow and 1 or 0) +
-                    (dt.barRow and 1 or 0) + wides + (dt.stackSize and 1 or 0)
-  local canPair = wides > 1
+  -- Last, away from the buttons tapped often. Any item carried in the bags.
+  Want(dt.drop, "BAGS_DETAIL_DROP", dt.barRow)
+  local single, tight = dt.Pair(wide), dt.Pair(wide, true)
+  local ownRows = vendorRow and 1 or
+                  2 + (dt.poisonRow and 1 or 0) + (dt.feedRow and 1 or 0)
+  local splitRows = (not vendorRow and dt.stackSize) and 1 or 0
   local stack = dt.Held(vendorRow)
   local auction = UnrealUI.auctionPrice.Get(dt.Link(), stack)
   local rows = dt.Rows(lines, inner)
-  local fit, buttons, maxRows = dt.Fit(table.getn(rows), y, lineCount, canPair,
-                                      auction and dt.priceLine or 0)
-  local paired = canPair and fit.pair
+  local fit, buttons, maxRows = dt.Fit(table.getn(rows), y,
+    ownRows + splitRows + table.getn(single),
+    ownRows + splitRows + table.getn(tight), auction and dt.priceLine or 0)
   dt.top = fit.top
   dt.Anchor()
   y = y + dt.SetRows(dt.text, rows, pad, y, inner, maxRows) + 8
@@ -901,16 +929,8 @@ function dt.Layout(lines)
   dt.rule:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -(pad - 8) * k, -y * k)
   y = y + 34
 
-  local sell = M.ItemSellPrice(dt.Link())
-  dt.vendor:ClearAllPoints()
-  dt.vendor:SetPoint("LEFT", panel, "TOPLEFT", pad * k, -y * k)
-  dt.vendor:SetText(M.L(sell and "BAGS_DETAIL_VENDOR" or "BAGS_DETAIL_NO_VENDOR"))
-  if sell then
-    dt.money.Set(sell * stack, "LEFT", panel, "TOPLEFT",
-                 pad * k + bw.TextWidth(dt.vendor) + 12 * k, -y * k, true)
-  else
-    dt.money.Hide()
-  end
+  dt.priceY = y
+  dt.PaintPrice()
   y = y + dt.priceLine
   if auction then
     dt.auction:ClearAllPoints()
@@ -974,19 +994,7 @@ function dt.Layout(lines)
     Put(dt.move, 0, first + 1)
     Put(dt.favorite, 1, first + 1)
   end
-  local barRow = not vendorRow and dt.barRow
   local line = first + 2
-  for i = 1, wides do
-    local button = wide[i].button
-    -- Paired, an odd last one still takes the whole row.
-    local second = paired and math.mod(i, 2) == 0
-    local half = paired and (second or i < wides)
-    button:Show()
-    button:SetWidth((half and dt.half or inner) * k)
-    button.SetText(M.L(wide[i].key))
-    Put(button, second and 1 or 0, line)
-    if not half or second then line = line + 1 end
-  end
   local splitting = not vendorRow and dt.stackSize
   local parts = { dt.minus, dt.box, dt.plus, dt.split }
   for i = 1, table.getn(parts) do
@@ -999,12 +1007,17 @@ function dt.Layout(lines)
     Put(dt.split, 1, line)
     line = line + 1
   end
-  -- Last, away from the buttons tapped often. Any item carried in the bags.
-  if barRow then
-    dt.drop:Show()
-    Put(dt.drop, 0, line)
-  else
-    dt.drop:Hide()
+  local below = fit.pair and tight or single
+  for i = 1, table.getn(below) do
+    local row = below[i]
+    for n = 1, table.getn(row) do
+      local button = row[n].button
+      button:Show()
+      button:SetWidth((row[2] and dt.half or inner) * k)
+      button.SetText(M.L(row[n].key))
+      Put(button, n - 1, line)
+    end
+    line = line + 1
   end
   panel:SetHeight((y + buttons + pad) * k)
 end
@@ -1169,9 +1182,41 @@ function dt.ShowsVendor(kind, index)
   return e and e.kind == kind and e.index == index and true or false
 end
 
--- On while the merchant window's own Buy is.
+-- A merchant row: what the chosen quantity costs, red when the money is short
+-- (as in the list). Any other item: what a vendor pays for the stack.
+function dt.PaintPrice()
+  local label, copper, short
+  if dt.Vendor(dt.entry) then
+    local row = M.merchant.Entry(dt.entry.index)
+    label = "BAGS_DETAIL_PRICE"
+    copper = row and row.price * M.merchant.quantity
+    short = copper and copper > M.merchant.Money()
+  else
+    local sell = M.ItemSellPrice(dt.Link())
+    label = sell and "BAGS_DETAIL_VENDOR" or "BAGS_DETAIL_NO_VENDOR"
+    copper = sell and sell * dt.Held()
+  end
+  local k, pad, y = bw.k, dt.pad, dt.priceY
+  dt.vendor:ClearAllPoints()
+  dt.vendor:SetPoint("LEFT", dt.panel, "TOPLEFT", pad * k, -y * k)
+  dt.vendor:SetText(M.L(label))
+  if not copper then
+    dt.money.Hide()
+    return
+  end
+  local n
+  for n = 1, 3 do bw.Color(dt.money.parts[n].text, short and M.merchant.red or bw.light) end
+  dt.money.Set(copper, "LEFT", dt.panel, "TOPLEFT",
+               pad * k + bw.TextWidth(dt.vendor) + 12 * k, -y * k, true)
+end
+
+-- Follows the merchant window: Buy is on while its own is, the price follows
+-- its quantity.
 function dt.PaintBuy()
-  if dt.buy and dt.Vendor(dt.entry) then dt.buy.SetOn(M.merchant.CanBuy()) end
+  if dt.buy and dt.Vendor(dt.entry) then
+    dt.buy.SetOn(M.merchant.CanBuy())
+    dt.PaintPrice()
+  end
 end
 
 function dt.CloseVendor()
@@ -1261,9 +1306,7 @@ function dt.Use()
   Run()
 end
 
--- An armor kit, a stone, an oil or a lure waits for the worn item it goes on:
--- the bag fades and the Character window asks which (characterpick.lua; user
--- request 2026-12-09). A docked bag fades with its owner.
+-- An armor kit, stone, oil or lure opens the worn gear picker.
 function dt.PickGear(texture, link)
   local picker = M.gearPicker
   if not picker then return end
@@ -1272,7 +1315,8 @@ function dt.PickGear(texture, link)
   picker.Start({
     texture = texture, name = link, set = picker.SetFor(link),
     title = M.L("MOBILE_CHARACTER_PICK_TITLE"),
-    hide = docked and docked.owner or bw.frame,
+    bags = not docked and bw or nil,
+    fade = docked and docked.owner or nil,
   })
 end
 

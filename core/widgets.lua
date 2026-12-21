@@ -3858,6 +3858,8 @@ function U.ShowConfirm(options)
   if dialog.text then dialog.text:Show() end
   dialog.accept:Show()
   dialog.cancel:Show()
+  -- Mobile (mobile/popups.lua): over every window.
+  if U.RaiseDialog then pcall(U.RaiseDialog, dialog, dialog.accept) end
 
   if money then
     dialog.priceReadout:SetAmount(money)

@@ -16,7 +16,7 @@
 --     covers the native frame and side panel.
 --   * Round controls on the right: layers (only once another addon adds a
 --     layer; unrealMap's fog of war is not here), locate, +, -.
---   * A drag hint bottom centre.
+--   * Touch gesture hints bottom centre.
 --
 -- Client constraints (knowledge.json):
 --   * map.worldmap_child_render_user_confirmed: map chrome is built from
@@ -67,6 +67,7 @@ M.layout = {
   hintY = 79,            -- centre, from the bottom edge
   hintIcon = 93,         -- design 58, doubled then -20%
   hintGap = -16,         -- icon to text; the art has ~25 px clear on its right
+  hintSpacing = 14,      -- between hints, before the next icon's clear left edge
   -- Continent and zone menu under the pill (two-column dropdown reference).
   menuGap = 4,           -- pill to menu rim
   menuRim = 0.55,        -- rim art, units per texel of setting-ui (MENU_TEXTURE)
@@ -109,12 +110,11 @@ local CRUMB = {
 local HEADER_FRAME = { sheet = 512, rows = 128, cap = 64, raise = 0 }
 
 -- Drag hint shadow sheet (512x128): its half-opacity core spans x 109-411,
--- y 35-99 (measured alpha); the rest is feather. The core is fitted to the
--- drag icon's ink (x 30-92, y 33-93 of its 128 px sheet) and the label, plus
--- a pad.
+-- y 35-99 (measured alpha); the rest is feather. The core covers the visible
+-- artwork of both 128 px icons and their labels.
 local HINT_SHADOW = {
   sheet = 512, rows = 128, left = 109, right = 411, top = 35, bottom = 99,
-  icon = 128, inkLeft = 30, inkTop = 33, inkBottom = 93, padX = 12, padY = 6,
+  icon = 128, inkLeft = 30, inkTop = 32, inkBottom = 95, padX = 12, padY = 6,
 }
 
 -- The square red close X of the popup button atlas (512x2048), as on the
@@ -322,6 +322,9 @@ local function OpenZoneAt(continent, u, v)
 end
 
 local function OnMapFocus()
+  -- The zoom's touch surface took the touch (mobile/worldmapzoom.lua, pinch):
+  -- nothing above the map did, and the real cursor never moved there.
+  if W.ZoomTouchFocus and W.ZoomTouchFocus() then return true end
   if type(GetMouseFocus) ~= "function" then return true end
   local ok, focus = pcall(GetMouseFocus)
   if not ok or type(focus) ~= "table" or type(focus.GetName) ~= "function" then return false end
@@ -360,7 +363,7 @@ local function OnMapTap(touch)
   if M.menuOpen or OnControl(touch.x, touch.y) then return end
   -- A control, the menu or a drag had it, or the map changed meanwhile.
   local zoom = W.zoomState
-  if zoom and (zoom.dragging or zoom.gliding) then return end
+  if zoom and (zoom.dragging or zoom.gliding or zoom.pinched) then return end
   if touch.key ~= MapKey() or not OnMapFocus() then return end
   -- Only the world and continent maps open a map on a tap.
   local continent, zone = Current(GetCurrentMapContinent), Current(GetCurrentMapZone)
@@ -827,23 +830,32 @@ local function BuildHint(root, s, level)
   hint:SetFrameLevel(level)
   -- Mouse off: the map under it keeps its touches.
   pcall(hint.EnableMouse, hint, false)
-  local icon = Texture(hint, "ARTWORK", MEDIA .. "drag")
-  if icon then
-    icon:SetWidth(size)
-    icon:SetHeight(size)
-    icon:SetPoint("LEFT", hint, "LEFT", 0, 0)
-  end
-  local width = size
-  local label = Font(hint, "GameFontHighlight")
-  if label then
-    label:SetPoint("LEFT", hint, "LEFT", size + layout.hintGap * s, 0)
-    label:SetText(L("MOBILE_MAP_HINT"))
-    width = width + layout.hintGap * s + TextWidth(label)
+  local gestures = {
+    { "drag", "MOBILE_MAP_HINT" },
+    { "pinch", "MOBILE_MAP_PINCH_HINT" },
+  }
+  local width = 0
+  for i = 1, table.getn(gestures) do
+    local gesture = gestures[i]
+    local icon = Texture(hint, "ARTWORK", MEDIA .. gesture[1])
+    if icon then
+      icon:SetWidth(size)
+      icon:SetHeight(size)
+      icon:SetPoint("LEFT", hint, "LEFT", width, 0)
+    end
+    width = width + size
+    local label = Font(hint, "GameFontHighlight")
+    if label then
+      width = width + layout.hintGap * s
+      label:SetPoint("LEFT", hint, "LEFT", width, 0)
+      label:SetText(L(gesture[2]))
+      width = width + TextWidth(label)
+    end
+    if i < table.getn(gestures) then width = width + layout.hintSpacing * s end
   end
   hint:SetWidth(width)
   hint:SetPoint("CENTER", root, "BOTTOM", 0, layout.hintY * s)
 
-  -- Translucent underlay: its core covers the icon's ink and the label.
   local shadow = Texture(hint, "BACKGROUND", MEDIA .. "drag-shadow")
   if shadow then
     local art = HINT_SHADOW

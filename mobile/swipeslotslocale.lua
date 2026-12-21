@@ -6,9 +6,6 @@
 if not UnrealUIMobile then return end
 
 UnrealUIMobile.AddStrings("enUS", {
-  SWIPE_SLOTS_CANCEL = "Slide onto a spell, or release to close",
-  SWIPE_SLOTS_CHOOSE = "Release to choose a spell",
-  SWIPE_SLOTS_CHANGE = "Release to change",
   SWIPE_SLOTS_COMBAT = "Swipe spells can be changed out of combat.",
   SWIPE_SLOTS_UP = "Swipe up",
   SWIPE_SLOTS_RIGHT = "Swipe right",
@@ -19,9 +16,6 @@ UnrealUIMobile.AddStrings("enUS", {
 })
 
 UnrealUIMobile.AddStrings("frFR", {
-  SWIPE_SLOTS_CANCEL = "Glissez sur un sort, ou relachez pour fermer",
-  SWIPE_SLOTS_CHOOSE = "Relachez pour choisir un sort",
-  SWIPE_SLOTS_CHANGE = "Relachez pour changer",
   SWIPE_SLOTS_COMBAT = "Les sorts de glissement se changent hors combat.",
   SWIPE_SLOTS_UP = "Glisser vers le haut",
   SWIPE_SLOTS_RIGHT = "Glisser vers la droite",
@@ -32,9 +26,6 @@ UnrealUIMobile.AddStrings("frFR", {
 })
 
 UnrealUIMobile.AddStrings("ruRU", {
-  SWIPE_SLOTS_CANCEL = "Проведите к заклинанию или отпустите, чтобы закрыть",
-  SWIPE_SLOTS_CHOOSE = "Отпустите, чтобы выбрать заклинание",
-  SWIPE_SLOTS_CHANGE = "Отпустите, чтобы изменить",
   SWIPE_SLOTS_COMBAT = "Заклинания свайпа меняются вне боя.",
   SWIPE_SLOTS_UP = "Свайп вверх",
   SWIPE_SLOTS_RIGHT = "Свайп вправо",
@@ -45,9 +36,6 @@ UnrealUIMobile.AddStrings("ruRU", {
 })
 
 UnrealUIMobile.AddStrings("zhCN", {
-  SWIPE_SLOTS_CANCEL = "滑到技能上，或松开以关闭",
-  SWIPE_SLOTS_CHOOSE = "松开以选择技能",
-  SWIPE_SLOTS_CHANGE = "松开以更换",
   SWIPE_SLOTS_COMBAT = "滑动技能只能在战斗外更换。",
   SWIPE_SLOTS_UP = "向上滑动",
   SWIPE_SLOTS_RIGHT = "向右滑动",

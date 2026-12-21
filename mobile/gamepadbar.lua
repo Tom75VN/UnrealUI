@@ -6,6 +6,7 @@
 -- basic actions of WoW Forever's default bar and four D-pad spells; holding
 -- LT, RT, RB or LT + RT shows that spell page (bindings: gamepadbinds.lua).
 -- A tap of RB targets the nearest enemy (LB's tap is a binding).
+-- LB + LT is the pet bar, LB + RT the stances / forms.
 --
 -- Two states. bar.bound: a controller is connected and the setting is on, so
 -- the pad bindings and four-page wrapping apply, touching or not (the first
@@ -35,6 +36,7 @@ local bar = {
   legendHeight = 20,
   lift = 16,            -- slots and shoulders up, off the help line (bar units)
   slotGlyph = 32,       -- button glyph at a slot's top right (Forever units)
+  rowGlyph = 25.5,      -- glyphs over a page number, and LB + RT over the forms slot
   pages = 4,
   strips = 5,           -- pieces of a round icon (roundbuttons.lua round.Rect)
   iconShare = 0.92,     -- round icon / ring: its edge stays under the metal
@@ -60,7 +62,8 @@ local bar = {
   bound = false,
   active = false,
   -- B / X / LB+RB+A context (bar.ReadContext, gamepadbinds.lua Wanted).
-  ctx = { esc = false, attack = false, sit = false, pet = false, auto = false },
+  ctx = { esc = false, attack = false, sit = false, pet = false, auto = false,
+    forms = false, stance = false },
   castUntil = 0,        -- a cast runs until (SPELLCAST_* events)
   channelUntil = 0,
   melee = false,        -- melee auto attack on (PLAYER_ENTER / LEAVE_COMBAT)
@@ -235,6 +238,8 @@ bar.help = {
     { "X", key = "GAMEPAD_PET" }, { "B", key = "GAMEPAD_TOT" },
     { "Y", key = "GAMEPAD_RAID_MARK" },
     { "LT", key = "GAMEPAD_PET_BAR", pet = true } },
+  -- LB + RT: the icons say it all.
+  stance = {},
   -- LB + LT with a pet: slots 1-3 are the same for every pet.
   pet = { { "A", key = "GAMEPAD_PET_ATTACK" }, { "DD", key = "GAMEPAD_PET_FOLLOW" },
     { "X", key = "GAMEPAD_PET_STAY" }, { "RT", key = "GAMEPAD_PET_AUTOCAST" } },
@@ -272,7 +277,8 @@ end
 bar.queries = { "GetActionTexture", "IsUsableAction", "IsActionInRange",
   "IsCurrentAction", "IsAutoRepeatAction", "IsConsumableAction",
   "GetActionCount", "GetActionCooldown", "GetPetActionInfo",
-  "GetPetActionCooldown", "GetPetActionsUsable" }
+  "GetPetActionCooldown", "GetPetActionsUsable", "GetShapeshiftFormInfo",
+  "GetShapeshiftFormCooldown" }
 bar.api = {}
 
 function bar.Resolve()
@@ -373,12 +379,13 @@ end
 -- in the background one button per frame (bar.Warm). Turning a page hides one
 -- container and shows another: no icon is re-textured in that frame (user
 -- 2026-12-05: LT, RT and RB pages hitched when they appeared). Views: 0 =
--- nothing held, 1-4 = the held pages, 5 = the pet bar (LB + LT); -1 (friendly
--- bar) has none.
+-- nothing held, 1-4 = the held pages, 5 = the pet bar (LB + LT), 6 = the
+-- stances (LB + RT); -1 (friendly bar) has none.
 
 bar.views = {}
-bar.viewCount = 6
+bar.viewCount = 7
 bar.petView = 5
+bar.stanceView = 6
 bar.fixedPath = {}
 
 -- The icon regions of one button inside a view: pieces for a round slot, one
@@ -490,6 +497,7 @@ end
 function bar.ViewKey()
   if bar.Friendly() then return -1 end
   if bar.Pet() then return bar.petView end
+  if bar.Stance() then return bar.stanceView end
   return bar.holdPage[bar.shown] or 0
 end
 
@@ -500,7 +508,7 @@ function bar.ViewSlot(key, index)
   if key == 0 then return binds.MainSlot(bar.layout[index].id) end
   -- The pet bar has no action slots: the client's BONUSACTIONBUTTON bindings
   -- fire its actions (CastPetAction is protected, modules/petbar.lua).
-  if key == bar.petView then return nil end
+  if key == bar.petView or key == bar.stanceView then return nil end
   if key < 1 then return nil end
   -- The page that carries the main actions: its A / X / Y / B are those, not
   -- slots (its old slots keep their spells, hidden and unused).
@@ -575,12 +583,15 @@ function bar.Paint(key, index)
   end
   bar.Fit(set, bar.buttons[index])
   local slot = bar.ViewSlot(key, index)
-  local path, idle, off
+  local path, idle, off, castable
   if slot then
     local _, texture = Query("GetActionTexture", slot)
     if type(texture) == "string" then path = texture end
   elseif key == bar.petView then
     path = bar.PetIcon(index)
+  elseif key == bar.stanceView then
+    local texture, _, can = bar.FormInfo(bar.FormIndex(bar.layout[index].id))
+    path, castable = texture, can
   elseif key < bar.petView then
     -- No slot: a main action (key 0 without a main actions page; else only
     -- the A / X / Y / B of the page that carries them), or L3 / R3 with
@@ -610,6 +621,7 @@ function bar.Paint(key, index)
     local info = bar.ctx.auto and bar.PetInfo(index)
     if not bar.PetUsable() or (info and not info.allowed) then r, g, b = 0.4, 0.4, 0.4 end
   end
+  if key == bar.stanceView and path and not castable then r, g, b = 0.4, 0.4, 0.4 end
   if idle then r, g, b = 0.45, 0.45, 0.45 end
   if not slot and key == bar.BasicView() and index == bar.xIndex and bar.flashOn then
     r, g, b = 1, 0.35, 0.35
@@ -678,6 +690,8 @@ function bar.Warm()
   if i > bar.viewCount * count then i = 1 end
   bar.warmAt = i
   local key = math.floor((i - 1) / count)
+  -- A class without stances never pays for their view.
+  if key == bar.stanceView and not bar.ctx.forms then return end
   if key ~= bar.viewKey then bar.Paint(key, i - key * count) end
 end
 
@@ -867,11 +881,13 @@ function bar.FollowBurst(button)
     button.uuiDown and -2 * bar.scale or 0)
 end
 
-function bar.Cooldown(button, slot, pet)
+function bar.Cooldown(button, slot, pet, form)
   local text = ""
-  if slot or pet then
+  if slot or pet or form then
     local _, start, duration, enable
-    if pet then
+    if form then
+      _, start, duration, enable = Query("GetShapeshiftFormCooldown", form)
+    elseif pet then
       _, start, duration, enable = Query("GetPetActionCooldown", pet)
     else
       _, start, duration, enable = Query("GetActionCooldown", slot)
@@ -940,6 +956,13 @@ function bar.Refresh(index)
     current = info and (info.active or info.auto) and true or false
     petCooldown = index
   end
+  -- Stance bar: the stance in force is checked.
+  local formCooldown
+  if key == bar.stanceView and path then
+    formCooldown = bar.FormIndex(button.spec.id)
+    local _, active = bar.FormInfo(formCooldown)
+    current = active
+  end
   if outOfRange ~= button.uuiOutOfRange then
     button.uuiOutOfRange = outOfRange
     button.glyph:SetVertexColor(1, outOfRange and 0.2 or 1, outOfRange and 0.2 or 1)
@@ -952,7 +975,7 @@ function bar.Refresh(index)
     button.uuiCountText = count
     button.count:SetText(count)
   end
-  bar.Cooldown(button, path and slot or nil, petCooldown)
+  bar.Cooldown(button, path and slot or nil, petCooldown, formCooldown)
   bar.PaintFriendly(button, friendly and bar.friendly[button.spec.id])
 end
 
@@ -1244,6 +1267,68 @@ function bar.ToggleAutocast(id)
   end
 end
 
+-- Stance bar (LB + RT) ---------------------------------------------------------------
+--
+-- With stances, forms, auras, Stealth or a hunter's aspects, holding LB and RT
+-- shows them in the page's slot order (A = the first). RT is no client layer: the press casts,
+-- with LB's layer cleared meanwhile (gamepadbinds.lua).
+
+-- The stance button `id` stands for, or nil.
+function bar.FormIndex(id)
+  local slots = bar.M.gamepadBinds.slots
+  local n
+  for n = 1, table.getn(slots) do
+    if slots[n] == id then return n end
+  end
+  return nil
+end
+
+-- Stance `index`: texture, whether in force, whether it can be cast; nil when
+-- there is none. GetShapeshiftFormInfo: texture, name, isActive, isCastable
+-- (documented, not runtime-verified; an unread castable counts as yes).
+function bar.FormInfo(index)
+  if not index then return nil end
+  local aspects = bar.Aspects()
+  if aspects then return aspects.PadInfo(index) end
+  local ok, texture, _, active, castable = Query("GetShapeshiftFormInfo", index)
+  if not ok or type(texture) ~= "string" or texture == "" then return nil end
+  return texture, Truthy(active), castable == nil or Truthy(castable)
+end
+
+-- A hunter has no forms (GetNumShapeshiftForms is 0): the spellbook's aspects
+-- stand in (aspectbar.lua), whatever "Show aspect bar" says for the HUD.
+function bar.Aspects()
+  local aspects = bar.M.aspectBar
+  if aspects and aspects.IsHunter() and aspects.list[1] then return aspects end
+  return nil
+end
+
+function bar.HasForms()
+  if bar.Aspects() then return true end
+  local _, count = Api("GetNumShapeshiftForms")
+  return (tonumber(count) or 0) > 0
+end
+
+-- LB + RT held with stances: their bar is drawn.
+function bar.Stance()
+  return bar.lb and bar.ctx.forms and bar.shown == "RT" and true or false
+end
+
+-- CastShapeshiftForm is documented "Not protected"; on the stance in force it
+-- leaves it.
+function bar.CastForm(id)
+  local index = bar.FormIndex(id)
+  if not bar.FormInfo(index) then return end
+  local aspects = bar.Aspects()
+  if aspects then
+    aspects.Cast(aspects.list[index])
+  else
+    local fn = U.G("CastShapeshiftForm")
+    if type(fn) == "function" then pcall(fn, index) end
+  end
+  bar.dirty = true
+end
+
 -- Held pages -----------------------------------------------------------------------
 
 function bar.Select(page)
@@ -1337,6 +1422,8 @@ function bar.Turn(full)
   bar.ctx.sit = bar.lb and apply == "RB" or false
   -- LB + LT + RT with a pet: its buttons toggle autocast (bar.ToggleAutocast).
   bar.ctx.auto = bar.lb and apply == "LT+RT" and bar.ctx.pet and true or false
+  -- LB + RT with stances: its buttons cast them (bar.CastForm).
+  bar.ctx.stance = bar.lb and apply == "RT" and bar.ctx.forms and true or false
   if GetTime() >= bar.readyAt then
     bar.M.gamepadBinds.Sync(bar.bound, apply, bar.ctx)
   end
@@ -1399,6 +1486,7 @@ function bar.ReadContext()
   if not bar.bound then
     ctx.esc, ctx.attack, ctx.menu, ctx.pet, ctx.auto = false, false, false, false, false
     ctx.cancel, ctx.escMain = false, false
+    ctx.forms, ctx.stance = false, false
     return
   end
   -- The pet bar (LB + LT): its layer and the LB help line follow the pet.
@@ -1407,6 +1495,8 @@ function bar.ReadContext()
     ctx.pet = pet
     bar.helpDirty = true
   end
+  -- The stance bar (LB + RT): its slot by the D-pad follows (bar.PaintForms).
+  ctx.forms = bar.HasForms()
   local now = GetTime()
   local _, targeting = Api("SpellIsTargeting")
   -- escMain: the reasons that leave out a cast or channel. A spell on the main
@@ -1746,6 +1836,8 @@ function bar.Press(id, down)
     local slot = bar.PressSlot(id)
     if bar.ctx.auto then
       bar.ToggleAutocast(id)
+    elseif bar.ctx.stance then
+      bar.CastForm(id)
     elseif slot then
       Api("UseAction", slot)
     elseif id == "Y" and bar.lb and bar.applied == "" then
@@ -1818,8 +1910,8 @@ function bar.BuildTabs()
     local count = table.getn(ids)
     for i = 1, count do
       local glyph = tab:CreateTexture(nil, "ARTWORK")
-      glyph:SetWidth(25.5 * s)
-      glyph:SetHeight(25.5 * s)
+      glyph:SetWidth(bar.rowGlyph * s)
+      glyph:SetHeight(bar.rowGlyph * s)
       glyph:SetPoint("CENTER", bar.frame, "CENTER",
         (x + (i - (count + 1) / 2) * 26) * s, (bar.tabY + 20) * s)
       glyph.uuiId = ids[i]
@@ -1838,7 +1930,7 @@ function bar.BuildTabs()
 end
 
 function bar.PaintTabs()
-  local page = not bar.Pet() and bar.holdPage[bar.shown] or nil
+  local page = not bar.Pet() and not bar.Stance() and bar.holdPage[bar.shown] or nil
   local n
   for n = 1, table.getn(bar.tabs) do
     local tab = bar.tabs[n]
@@ -1901,6 +1993,85 @@ function bar.PaintShoulders()
   end
 end
 
+-- Stances and aspects ---------------------------------------------------------------
+--
+-- A slot at the top right of the D-pad, across from LB (user 2026-12-21, in
+-- place of a help line entry): the stance or aspect in force, greyed with none,
+-- under the LB + RT that opens their bar. Display only.
+
+bar.formSlot = { x = -17, y = 64.5, size = 30 }
+
+function bar.BuildForms()
+  local s, spec = bar.scale, bar.formSlot
+  local size = spec.size * s
+  local slot = CreateFrame("Frame", "UnrealUIMobileGamepadForms", bar.frame)
+  slot:SetWidth(size)
+  slot:SetHeight(size)
+  bar.Place(slot, spec.x, spec.y * s)
+  Call(slot, "EnableMouse", false)
+  slot:Hide()
+  local shadow = slot:CreateTexture(nil, "BACKGROUND")
+  Sized(shadow, slot, size * 88 / 64)
+  bar.SlotArt(shadow, bar.slotArt.square.shadow)
+  slot.icon = slot:CreateTexture(nil, "ARTWORK")
+  Sized(slot.icon, slot, size - 6 * s)
+  local border = slot:CreateTexture(nil, "OVERLAY")
+  Sized(border, slot, size)
+  bar.SlotArt(border, bar.slotArt.square.border)
+  -- LB + RT side by side above, sized and spaced as the page numbers' LT + RT
+  -- (user 2026-12-21: smaller than a slot's glyph).
+  local up = (spec.size + bar.rowGlyph) / 2 * s
+  local ids = { "LB", "RT" }
+  slot.glyphs = {}
+  local n
+  for n = 1, table.getn(ids) do
+    local glyph = slot:CreateTexture(nil, "OVERLAY")
+    Sized(glyph, slot, bar.rowGlyph * s, (n == 1 and -13 or 13) * s, up)
+    glyph.uuiId = ids[n]
+    bar.Glyph(glyph, ids[n])
+    slot.glyphs[n] = glyph
+  end
+  local plus = bar.Font(slot, 18)
+  plus:SetPoint("CENTER", slot, "CENTER", -1.75, up - 1.5)
+  plus:SetText("+")
+  bar.forms = slot
+end
+
+-- The icon of the stance or aspect in force, else of the first one; and whether
+-- one is in force.
+function bar.FormInForce()
+  local first
+  local n
+  for n = 1, table.getn(bar.M.gamepadBinds.slots) do
+    local texture, active = bar.FormInfo(n)
+    if not texture then break end
+    if active then return texture, true end
+    first = first or texture
+  end
+  return first, false
+end
+
+function bar.PaintForms()
+  local slot = bar.forms
+  local texture, active
+  if bar.ctx.forms then texture, active = bar.FormInForce() end
+  if not texture then
+    if slot:IsShown() then slot:Hide() end
+    return
+  end
+  if texture ~= slot.uuiPath then
+    slot.uuiPath = texture
+    slot.icon:SetTexture(texture)
+    slot.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+  end
+  local shade = active and 1 or 0.45
+  if shade ~= slot.uuiShade then
+    slot.uuiShade = shade
+    slot.icon:SetVertexColor(shade, shade, shade)
+  end
+  if not slot:IsShown() then slot:Show() end
+end
+
 -- Help line ----------------------------------------------------------------------------
 
 function bar.CommandText(command)
@@ -1920,6 +2091,7 @@ bar.helpBoxes = {}
 
 function bar.HelpHeld()
   if bar.Pet() then return bar.ctx.auto and "petauto" or "pet" end
+  if bar.Stance() then return "stance" end
   return bar.shown ~= "" and "page" or bar.Friendly() and "LB" or "none"
 end
 
@@ -2187,6 +2359,7 @@ function bar.Create()
   for n = 1, table.getn(bar.layout) do bar.Build(n) end
   bar.BuildTabs()
   bar.BuildShoulders()
+  bar.BuildForms()
 end
 
 -- "Controller buttons" setting: the family the player forces, nil for Auto.
@@ -2220,6 +2393,9 @@ function bar.SetFamily(family)
   end
   local id, glyph
   for id, glyph in pairs(bar.shoulderGlyphs) do bar.Glyph(glyph, id) end
+  for n = 1, table.getn(bar.forms.glyphs) do
+    bar.Glyph(bar.forms.glyphs[n], bar.forms.glyphs[n].uuiId)
+  end
   -- Glyphs of every help box are set again on the next refresh.
   local held, box
   for held, box in pairs(bar.helpBoxes) do box.signature = nil end
@@ -2403,6 +2579,7 @@ function bar.Update(full)
   local turned = bar.ShowView(bar.ViewKey())
   bar.PaintTabs()
   bar.PaintShoulders()
+  bar.PaintForms()
   bar.PaintHelp()
   if turned then
     bar.dirty = true
@@ -2507,6 +2684,13 @@ U.RegisterEvent("UNIT_PET", function()
   if bar.bound then bar.dirty = true end
 end)
 U.RegisterEvent("PET_BAR_UPDATE", function()
+  if bar.bound then bar.dirty = true end
+end)
+-- A stance was taken, left or learned.
+U.RegisterEvent("UPDATE_SHAPESHIFT_FORM", function()
+  if bar.bound then bar.dirty = true end
+end)
+U.RegisterEvent("UPDATE_SHAPESHIFT_FORMS", function()
   if bar.bound then bar.dirty = true end
 end)
 

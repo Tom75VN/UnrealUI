@@ -58,6 +58,10 @@ pages.step = 24
 pages.turnMin, pages.turnMax = -60, 60
 pages.sizeShare = 0.32      -- button width (user request 2026-12-01; was 0.40)
 pages.gapShare = 0.15       -- stick rim to button rim
+-- Under the chat (mobile/chat.lua, also LOW but a higher level): at their
+-- native layer the buttons drew over its text (user screenshot 2026-12-21).
+-- Still over the nameplates, which are in BACKGROUND.
+pages.strata, pages.level = "LOW", 0
 
 local function Locked()
   if type(InCombatLockdown) ~= "function" then return false end
@@ -285,7 +289,7 @@ function pages.FirstButton()
   local button = CreateFrame("Button", "UnrealUIMobilePageOne", UIParent)
   button:SetWidth(57)
   button:SetHeight(57)
-  button:SetFrameStrata("MEDIUM")
+  button:SetFrameStrata(pages.strata)
   button:EnableMouse(true)
   local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   label:SetPoint("CENTER", button, "CENTER", 0, 0)
@@ -300,7 +304,14 @@ function pages.Fade(region)
   if tonumber(alpha) ~= 0 then Call(region, "SetAlpha", 0) end
 end
 
--- `reassert` also redoes what the client could undo: native alpha and size.
+function pages.Layer(frame, level)
+  local _, strata = Call(frame, "GetFrameStrata")
+  if strata and strata ~= pages.strata then Call(frame, "SetFrameStrata", pages.strata) end
+  local _, own = Call(frame, "GetFrameLevel")
+  if tonumber(own) and tonumber(own) ~= level then Call(frame, "SetFrameLevel", level) end
+end
+
+-- `reassert` also redoes what the client could undo: native layer, alpha and size.
 -- Runs every frame (the selected page shows at once): the button, its
 -- highlight and its page are looked up once.
 function pages.Style(name, reassert)
@@ -335,6 +346,11 @@ function pages.Style(name, reassert)
     if now >= (st.backdropAt or 0) then
       st.backdropAt = now + pages.backdropPeriod
       Call(button, "SetBackdrop", nil)
+    end
+    if not Locked() then
+      pages.Layer(button, pages.level)
+      -- The tap cover stays over its own button.
+      if st.cover then pages.Layer(st.cover, pages.level + 1) end
     end
     pages.Fade(Global(name .. "Border"))
     pages.Fade(highlight)

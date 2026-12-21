@@ -108,6 +108,7 @@ np.OUTLINE_KEY = {
 
 np.registry = {}     -- native plate -> overlay
 np.order = {}
+np.watched = {}      -- dense list for the frames between full refreshes
 np.scanned = 0       -- WorldFrame children already classified
 np.seen = 0          -- highest child index ever classified (arrivals)
 np.nextSweep = 0
@@ -116,6 +117,7 @@ np.count = 0
 np.byName = {}       -- name -> reaction learned from target / mouseover
 np.isPlayer = {}     -- name -> whether the unit seen live was a player
 np.diag = { plates = 0, rejected = 0, reasons = {}, arrivals = {},
+            shows = 0, missedShows = 0, hookFailures = 0,
             failures = 0, withHealthBar = 0, refreshPasses = 0 }
 
 local function Global(name)
@@ -144,7 +146,7 @@ end
 np.Call = Call
 
 -- The same for a plate and its own parts, which last: the reader is held
--- (widgetread.lua). Plates are read on every frame, hidden pooled ones too.
+-- (widgetread.lua).
 local function Read(object, method)
   if not object then return nil end
   local fn = M.Method(object, method)
@@ -1098,6 +1100,33 @@ end
 -- ---------------------------------------------------------------------------
 -- Discovery
 -- ---------------------------------------------------------------------------
+local function WatchPlate(overlay)
+  if overlay.watchIndex then return end
+  local index = table.getn(np.watched) + 1
+  np.watched[index] = overlay
+  overlay.watchIndex = index
+end
+
+local function SleepPlate(overlay)
+  local index = overlay.watchIndex
+  if not index or overlay.pollShow then return end
+  local last = table.getn(np.watched)
+  local tail = np.watched[last]
+  np.watched[index] = tail
+  tail.watchIndex = index
+  np.watched[last] = nil
+  overlay.watchIndex = nil
+end
+
+-- A native show can precede the new unit's text. Only queue work here.
+local function HookPlateShow(plate, overlay)
+  return plate:HookScript("OnShow", function()
+    np.diag.shows = np.diag.shows + 1
+    overlay.woke = true
+    WatchPlate(overlay)
+  end)
+end
+
 function np.Adopt(frame)
   local parts = np.Classify(frame)
   if not parts then
@@ -1118,6 +1147,10 @@ function np.Adopt(frame)
   np.SetLevel(overlay, false)
   np.registry[frame] = overlay
   table.insert(np.order, overlay)
+  WatchPlate(overlay)
+  local hooked, result = pcall(HookPlateShow, frame, overlay)
+  overlay.pollShow = not hooked or result == false
+  if overlay.pollShow then np.diag.hookFailures = np.diag.hookFailures + 1 end
   np.diag.plates = np.diag.plates + 1
   np.diag.detector = parts.detector
   if parts.healthbar then np.diag.withHealthBar = np.diag.withHealthBar + 1 end
@@ -1289,11 +1322,22 @@ local function ReadHealth(overlay)
 end
 
 function np.Refresh(overlay, hasTarget, targetName)
-  local cfg = np.Config()
   local parts, plate, cache = overlay.parts, overlay.plate, overlay.cache
-  local alpha = tonumber(Read(plate, "GetAlpha")) or 1
-  if not Read(plate, "IsVisible") or alpha <= 0 then
+  overlay.woke = nil
+  local visible = Read(plate, "IsVisible")
+  if not visible then
+    SleepPlate(overlay)
+  elseif not overlay.watchIndex then
+    -- The full pass caught a show without OnShow. Keep watching this plate
+    -- every frame from now on, just as when HookScript is unavailable.
+    np.diag.missedShows = np.diag.missedShows + 1
+    overlay.pollShow = true
+    WatchPlate(overlay)
+  end
+  local alpha = visible and (tonumber(Read(plate, "GetAlpha")) or 1) or 0
+  if alpha <= 0 then
     overlay.isTarget = false
+    if np.targetOverlay == overlay then np.targetOverlay = nil end
     -- Once: the client pools its plates, so after a town or a raid most of
     -- np.order is hidden.
     if cache.visible ~= false then
@@ -1304,6 +1348,7 @@ function np.Refresh(overlay, hasTarget, targetName)
     end
     return
   end
+  local cfg = np.Config()
   if cache.visible ~= true then
     cache.visible = true
     overlay:Show()
@@ -1470,17 +1515,21 @@ function np.Invalidate()
   if np.running then np.RefreshAll() end
 end
 
--- Every frame, only plates that appeared, vanished or changed unit, so the
--- stock plate does not show for a 0.1 s refresh.
+-- Walk backwards so SleepPlate can fill a hole with the already-visited tail.
+-- An alpha-only fade can reverse without OnShow, so keep watching it.
 function np.Watch()
   local hasTarget, targetName
   local i
-  for i = 1, table.getn(np.order) do
-    local overlay = np.order[i]
+  for i = table.getn(np.watched), 1, -1 do
+    local overlay = np.watched[i]
     local visible = Read(overlay.plate, "IsVisible") and true or false
-    local changed = visible ~= overlay.cache.visible
-    if not changed and visible then
+    local changed = overlay.woke or visible ~= overlay.cache.visible
+    if visible and not overlay.cache.visible and not overlay.woke then
+      changed = (tonumber(Read(overlay.plate, "GetAlpha")) or 1) > 0
+    elseif not changed and visible then
       changed = Read(overlay.parts.name, "GetText") ~= overlay.cache.plateName
+    elseif not changed then
+      SleepPlate(overlay)
     end
     if changed then
       if hasTarget == nil then hasTarget, targetName = np.Target() end
@@ -1503,6 +1552,7 @@ function np.Diagnose()
   if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
   local diag = np.diag
   diag.time = GetTime()
+  diag.watched = table.getn(np.watched)
   diag.enabled = np.Config().enabled and true or false
   diag.configBound = np.cfgBound
   diag.theme = np.FlatTexture() and "flat" or "modern-wow"

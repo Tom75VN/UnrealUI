@@ -919,6 +919,7 @@ local function OnMouseDown(a1, a2)
   local which = a2 or U.G("arg1")
   if type(a1) == "string" then which = a1 end
   state.justDragged = false
+  state.pressed = true
   -- A press catches a gliding map.
   if state.gliding then
     state.gliding = false
@@ -951,19 +952,23 @@ local function StartGlide(window)
 end
 
 -- WorldMapButton's native OnMouseUp is the zoom in/out click; it is skipped
--- after a drag. Wrapped once, the original kept.
+-- after a drag, and on desktop for a release whose press the map never got:
+-- a right button held while the map opens zoomed out on release (user report
+-- 2026-12-20). Wrapped once, the original kept.
 local function WrapMouseUp(button)
   local ok, previous = pcall(button.GetScript, button, "OnMouseUp")
   if not ok then return end
   pcall(button.SetScript, button, "OnMouseUp", function(a1, a2, a3, a4, a5)
-    local dragged = state.dragging
-    state.down, state.dragging = false, false
+    local dragged, pressed = state.dragging, state.pressed
+    state.down, state.dragging, state.pressed = false, false, false
     if dragged then
       state.justDragged = true
       -- A glide bumps the version when it stops.
       if not StartGlide() then state.version = state.version + 1 end
       return
     end
+    -- Touch taps do not always send their press.
+    if not pressed and not U.IsMobileClient() then return end
     if previous then previous(a1, a2, a3, a4, a5) end
   end)
 end
@@ -1400,6 +1405,7 @@ function ZOOM:OnEnable()
 
   if type(U.PostHookScript) == "function" then
     U.PostHookScript(canvas, "OnMouseDown", OnMouseDown)
+    U.PostHookScript(map, "OnShow", function() state.pressed = false end)
     -- After the map's own OnUpdate, which redraws the highlight unzoomed.
     U.PostHookScript(canvas, "OnUpdate", CropHighlight)
   end

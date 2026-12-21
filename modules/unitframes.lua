@@ -5872,9 +5872,78 @@ function U.ShowUnitFrameMenu(frame, unit)
   ShowUnitMenu(frame, unit)
 end
 
--- The popup remains the client's own UnitPopup menu and action path. Only its
--- shared list chrome opts into the Retail-style background used by the Modern
--- WoW unit-frame path; Classic's native unit frames keep their native menu.
+-- Emberveil's unit-token group calls (PromoteToPartyLeader, UninviteFromParty,
+-- InviteToParty) only resolve roster tokens, so every group row of the target
+-- popup fails for "target". Bind those rows to the documented by-name calls,
+-- using the name the popup showed when it opened.
+function unitMouse.GroupCall(api, a, b)
+  local fn = U.G(api)
+  if type(fn) == "function" then
+    pcall(fn, a, b)
+  else
+    U.Debug("target menu: " .. api .. " is unavailable on this client")
+  end
+end
+
+function unitMouse.TargetInvite()
+  unitMouse.GroupCall("InviteByName", unitMouse.targetMenuName)
+end
+
+function unitMouse.TargetPromote()
+  unitMouse.GroupCall("PromoteByName", unitMouse.targetMenuName)
+end
+
+function unitMouse.TargetUninvite()
+  unitMouse.GroupCall("UninviteByName", unitMouse.targetMenuName)
+end
+
+function unitMouse.TargetAssistant()
+  unitMouse.GroupCall("PromoteToAssistant", unitMouse.targetMenuName)
+end
+
+function unitMouse.TargetDemoteAssistant()
+  unitMouse.GroupCall("DemoteAssistant", unitMouse.targetMenuName)
+end
+
+function unitMouse.TargetMasterLooter()
+  unitMouse.GroupCall("SetLootMethod", "master", unitMouse.targetMenuName)
+end
+
+unitMouse.TARGET_GROUP_ROWS = {
+  INVITE = unitMouse.TargetInvite,
+  PROMOTE = unitMouse.TargetPromote,
+  RAID_LEADER = unitMouse.TargetPromote,
+  UNINVITE = unitMouse.TargetUninvite,
+  RAID_REMOVE = unitMouse.TargetUninvite,
+  RAID_PROMOTE = unitMouse.TargetAssistant,
+  RAID_DEMOTE = unitMouse.TargetDemoteAssistant,
+  LOOT_PROMOTE = unitMouse.TargetMasterLooter,
+}
+
+function unitMouse.BindTargetGroupRows(level, _, owner)
+  if (level and level ~= 1) or not owner then return end
+  local ownerName = type(owner) == "string" and owner or owner:GetName()
+  if ownerName ~= UNIT_DROPDOWNS.target then return end
+
+  local list = U.G("DropDownList1")
+  if not list or not list:IsShown() then return end
+  local name = ApiString("UnitName", "target")
+  if not name or name == "" then return end
+  unitMouse.targetMenuName = name
+
+  local rows = unitMouse.TARGET_GROUP_ROWS
+  local count = tonumber(list.numButtons) or 32
+  for i = 1, count do
+    local row = U.G("DropDownList1Button" .. i)
+    local action = row and row.value and rows[row.value]
+    if action and row:IsShown() then
+      row.func = action
+    end
+  end
+end
+
+-- The shared list chrome opts into the Retail-style background used by the
+-- Modern WoW unit-frame path. Classic unit frames keep their native styling.
 function unitMouse.StyleMenus(modern)
   local dropdowns = U.Dropdown
   if type(dropdowns) ~= "table" or
@@ -7722,6 +7791,7 @@ function UF:OnEnable()
   elseif not nativeChrome then
     unitMouse.StyleMenus(false)
   end
+  U.PostHookGlobal("ToggleDropDownMenu", unitMouse.BindTargetGroupRows)
   unitMouse.AddPartyWhisper()
 
   frames[PARTY_ANCHOR] = BuildPartyAnchor()

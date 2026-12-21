@@ -508,7 +508,20 @@ function pop.Restore(dialog)
   end
 end
 
+-- A question lies over every window (user request 2026-12-20): the client's
+-- popups and U.ShowConfirm, at the topmost strata and over the bag window (100)
+-- and its drag ghost (400). The client's popup drew under the bag.
+pop.LEVEL = 500
+
+-- `probe`: any child frame of `dialog` (bw.SetLevel).
+function pop.Raise(dialog, probe)
+  if bw.detail then bw.detail.Restrata(dialog, 1) end
+  bw.SetLevel(pop.LEVEL, dialog, probe)
+end
+U.RaiseDialog = pop.Raise
+
 function pop.OnShow(dialog, name)
+  pcall(pop.Raise, dialog, U.G(name .. "Button1"))
   local which = dialog.which
   local entry = pop.dialogs[dialog]
   if entry then pcall(taxi.Restore, dialog, entry) end

@@ -27,7 +27,7 @@ if not qa or not round or not micro then return end
 local hud = {}
 qa.hud = hud
 
-hud.discPath = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\hud-menu-disc"
+hud.discPath = round.discPath
 hud.iconShare = 0.9   -- icon cell side / disc diameter
 hud.pitch = 82        -- reference pixels between default centres (qa.menuScreen)
 hud.buttons = {}

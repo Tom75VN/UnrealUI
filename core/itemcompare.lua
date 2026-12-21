@@ -306,6 +306,9 @@ function compare.StatMap(texts)
   local index
   for index = 1, table.getn(texts) do
     local text = texts[index]
+    -- The set block (core/itemsets.lua) ends the item's own stats.
+    local sets = UnrealUI and UnrealUI.itemSets
+    if sets and sets.headers[text] then break end
     local key, value = StatLineKey(text)
     if key and not IsIgnoredStatKey(key) then
       if map[key] == nil then

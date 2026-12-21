@@ -376,7 +376,7 @@ function AH.ReadTip(tip, method, pair)
       table.insert(lines, line)
     end
   end
-  return lines
+  return UnrealUI.itemSets.Extend(tip, lines)
 end
 
 -- Every tooltip line of an auction ("SetAuctionItem", kind, index) or a bag

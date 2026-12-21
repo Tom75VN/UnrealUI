@@ -4,6 +4,63 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-21
+
+### Added
+
+- Tooltips: set items now show their set pieces and set bonuses.
+
+#### Mobile
+
+- Trade: enchanters can "Enchant" the other player's item from the trade window.
+- World map: pinch to zoom in and out. An on-map hint shows the gesture.
+
+#### Gamepad
+
+- Stances, forms and hunter aspects: hold LB + RT, then press a button to take one.
+
+### Changed
+
+#### Mobile
+
+- Merchant: an item's panel shows what you pay for the chosen quantity, not its sell price.
+- Bags: an item's buttons sit side by side when they fit, leaving more room for its stats.
+- Swipe slots fan above and left with wider gaps. They match the button’s size and style, and the hint is gone.
+- Hidden nameplates use less processing power in crowded areas.
+- Game Settings: "Compact quest tracker" off now means a scrolling list of the zone's quests.
+
+### Fixed
+
+- Unit frames: invite, promote, remove and other group actions did nothing from the target menu.
+
+#### Desktop
+
+- World map: opening it with the right button held zoomed out on release.
+- Action bars: potions and other consumables you ran out of are now greyed out, showing 0.
+
+#### Mobile
+
+- Merchant: a typed quantity was ignored and only one was bought.
+- Merchant: reopening an item's panel reset the quantity, so its "Buy" took only one.
+- Bags: the hidden inventory could take taps meant for armor kit targets.
+- Bags: the inventory covered Enchanting when opened from an item.
+- Empty round swipe slots could turn grey.
+- Bags: "Add to action bar" could ignore your tap on a spell slot.
+- Popups: questions such as confirming an item drop no longer open behind the bag.
+- Chat: the page buttons beside the movement stick covered its text.
+- Chat: the channel list could open behind the message box.
+- The XP bar could leave a visible strip at level 60.
+
+### Removed
+
+#### Desktop
+
+- Minimap: the second arrow to your corpse; the game's own arrow still leads you back.
+
+#### Mobile
+
+- Game Settings: Unreal Quest's "Fullscreen quest journal" switch; its journal is always on.
+
 ## [0.18.0] - 2026-12-20
 
 ### Added

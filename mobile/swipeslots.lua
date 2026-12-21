@@ -39,14 +39,10 @@ local sw = {
   -- Unit offsets of each direction's slot.
   dx = { UP = 0, RIGHT = 1, DOWN = 0, LEFT = -1 },
   dy = { UP = 1, RIGHT = 0, DOWN = -1, LEFT = 0 },
-  -- Shares of the touched button's side (UIParent units).
-  openShare = 0.35,     -- slide that opens the slots and picks one
-  slotShare = 0.8,      -- a swipe slot's side
-  minSlot = 52,
-  maxSlot = 96,         -- about a small fan slot: the big one's are no bigger
+  openShare = 0.35,     -- slide needed to open, as a share of the touched button's side
   gap = 8,
-  hitShare = 0.7,
-  swallowTime = 0.5,    -- seconds the button's own use stays blocked after a release       -- a slot is picked within this share of its side
+  extraGap = 16,
+  swallowTime = 0.5,    -- seconds the button's own use stays blocked after a release
   holdTime = 1.2,       -- still on a filled slot: change it on release (out of combat)
   holdSlack = 6,        -- finger moves allowed while holding
   timeout = 15,         -- a touch with no release ends here
@@ -57,7 +53,6 @@ local sw = {
   count = 10,
   hooked = {},
   slots = {},
-  textures = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\",
 }
 sw.M.swipeSlots = sw
 
@@ -166,23 +161,23 @@ function sw.Font(parent, size)
   return fs
 end
 
--- One round slot, drawn as the fan's (roundbuttons.lua strips under a ring).
 function sw.BuildSlot(dir)
   local round = sw.M.roundButtons
   local f = CreateFrame("Frame", nil, sw.root)
   f:SetWidth(60)
   f:SetHeight(60)
-  local st = { strips = {}, inDisc = {}, plain = true,
-    disc = round and round.stripDisc or 0.958, view = round and round.ringView or 0.84 }
+  local st = { strips = {}, inDisc = {} }
+  f.empty = f:CreateTexture(nil, "BACKGROUND")
+  f.empty:SetTexture(round.discPath)
+  f.empty:SetPoint("CENTER", f, "CENTER", 0, 0)
+  f.empty:Hide()
   local n
-  for n = 1, (round and round.strips or 4) do
+  for n = 1, round.strips do
     st.strips[n] = f:CreateTexture(nil, "BACKGROUND")
   end
   st.ring = f:CreateTexture(nil, "ARTWORK")
-  st.ring:SetTexture(round and round.ringPath or (sw.textures .. "small-spell-ring"))
   st.ring:SetPoint("CENTER", f, "CENTER", 0, 0)
   f.glow = f:CreateTexture(nil, "OVERLAY")
-  f.glow:SetTexture(round and round.checkedPath or (sw.textures .. "actionbutton-checked"))
   f.glow:SetPoint("CENTER", f, "CENTER", 0, 0)
   f.glow:Hide()
   f.plus = sw.Font(f, 30)
@@ -204,44 +199,68 @@ function sw.Build()
   root:SetPoint("CENTER", UIParent, "BOTTOMLEFT", 0, 0)
   root:Hide()
   sw.root = root
-  sw.label = sw.Font(root, 18)
   local _, dir
   for _, dir in ipairs(sw.dirs) do sw.BuildSlot(dir) end
   return true
 end
 
--- Icon or "+" for a slot's spell, and its size.
-function sw.Paint(f, name, side)
+function sw.Paint(f, name, side, main, spec)
   local round = sw.M.roundButtons
   local info = sw.SpellInfo(name)
   local icon = info and info.icon
+  local st = f.st
   if f.side ~= side then
     f.side = side
     f:SetWidth(side)
     f:SetHeight(side)
-    local S = side * (round and round.iconShare or 0.846)
-    f.glow:SetWidth(S)
-    f.glow:SetHeight(S)
-    f.st.stale = true
+    local disc = side * round.iconShare * round.ringDisc
+    f.empty:SetWidth(disc)
+    f.empty:SetHeight(disc)
   end
-  if f.icon ~= (icon or "") then
-    f.icon = icon or ""
-    local n
-    for n = 1, table.getn(f.st.strips) do
-      local tex = f.st.strips[n]
+  local square = spec and round.PaintSquare(f, st, icon, spec)
+  local chrome = square and square.chrome or nil
+  local n
+  if square then
+    f.empty:Hide()
+    st.ring:Hide()
+    for n = 1, round.strips do st.strips[n]:Hide() end
+    f.glow:SetTexture(sw.U.media.modernWow.texture.actionButtonHover)
+    f.glow:SetWidth(chrome)
+    f.glow:SetHeight(chrome)
+  else
+    if st.square then
+      st.square.face:Hide()
+      st.square.icon:Hide()
+      st.square.ring:Hide()
+    end
+    if f.main ~= main then
+      f.main = main
+      st.disc = main and round.mainStripDisc or round.stripDisc
+      st.view = main and round.mainRingView or round.ringView
+      st.ring:SetTexture(main and round.mainRingPath or round.ringPath)
+      st.stale = true
+    end
+    round.Layout(f, st)
+    st.ring:Show()
+    if icon then f.empty:Hide() else f.empty:Show() end
+    for n = 1, round.strips do
+      local tex = st.strips[n]
       if icon then
         tex:SetTexture(icon)
-        tex:SetVertexColor(1, 1, 1)
+        tex:Show()
       else
-        tex:SetTexture("Interface\\Buttons\\WHITE8X8")
-        tex:SetVertexColor(0.07, 0.06, 0.05)
+        tex:Hide()
       end
     end
-    if icon then f.plus:Hide() else f.plus:Show() end
-    f.cd:SetText("")
-    f.cdText = ""
+    local diameter = side * round.iconShare
+    f.glow:SetTexture(round.checkedPath)
+    f.glow:SetWidth(diameter)
+    f.glow:SetHeight(diameter)
   end
-  if round then round.Layout(f, f.st) end
+  if icon then f.plus:Hide() else f.plus:Show() end
+  f.cd:SetText("")
+  f.cdText = ""
+  return chrome
 end
 
 -- UIParent units of the cursor and of a frame's centre and side.
@@ -271,20 +290,18 @@ function sw.Box(frame)
   local _, w = sw.Call(frame, "GetWidth")
   local _, s = sw.Call(frame, "GetEffectiveScale")
   local eff = UIParent:GetEffectiveScale()
-  if not ok or not cx or not w or not s or not eff or eff <= 0 then return nil end
+  if not ok or not cx or not w or w <= 0 or not s or s <= 0 or not eff or eff <= 0 then return nil end
   local k = s / eff
   return cx * k, cy * k, w * k
 end
 
--- Lays the four slots around the touched button, which stays in their middle
--- (user request 2026-12-20): top, right, bottom, left where they fit. Near a
--- screen edge (the big slot sits in the corner) they turn around the button,
--- then close up into an arc on the free side, a little further out so they
--- do not touch; each keeps the place nearest its own direction. A slot is
--- picked by the finger being on it, so its place may move.
+-- Start above and left of the touched button, clear of a right-hand grip.
+-- Turn the fan or change its angle when it hits a screen edge.
 sw.dirAngle = { RIGHT = 0, UP = 90, LEFT = 180, DOWN = 270 }
 sw.ccw = { "RIGHT", "UP", "LEFT", "DOWN" }
-sw.steps = { 90, 72, 60, 45, 36 }
+sw.steps = { 30, 36, 24, 45, 60, 72 }
+-- A wider fan keeps square corners clear with less thumb travel.
+sw.squareSteps = { 42, 45, 36, 30, 24, 60, 72 }
 
 function sw.Fits(cx, cy, r, centre, step, half, W, H)
   local k
@@ -296,6 +313,23 @@ function sw.Fits(cx, cy, r, centre, step, half, W, H)
   return true
 end
 
+-- Increase the gap between neighbours while the chosen fan still fits.
+function sw.Expand(cx, cy, radius, centre, step, half, W, H)
+  local best = radius
+  local limit = radius + sw.extraGap / (2 * math.sin(math.rad(step / 2)))
+  if sw.Fits(cx, cy, limit, centre, step, half, W, H) then return limit end
+  local n
+  for n = 1, 4 do
+    local r = (best + limit) / 2
+    if sw.Fits(cx, cy, r, centre, step, half, W, H) then
+      best = r
+    else
+      limit = r
+    end
+  end
+  return best
+end
+
 -- Degrees between two angles, 0-180.
 function sw.Apart(a, b)
   local d = math.mod(math.abs(a - b), 360)
@@ -303,25 +337,33 @@ function sw.Apart(a, b)
   return d
 end
 
--- centre, step, radius of the first layout that fits, or the plain one.
-function sw.Layout(cx, cy, side, slot, W, H)
+function sw.Layout(cx, cy, slot, W, H, square)
   local half = slot / 2 + 2
-  local reach = side / 2 + slot / 2 + sw.gap
-  local free = math.deg(math.atan2(H / 2 - cy, W / 2 - cx))
+  -- Allow the full diagonal when a square slot moves off the cardinal axes.
+  local separation = (square and slot * math.sqrt(2) or slot) + sw.gap
+  local steps = square and sw.squareSteps or sw.steps
+  local count = table.getn(steps)
+  local radii = {}
   local i, n
-  for i = 1, table.getn(sw.steps) do
-    local step = sw.steps[i]
-    local r = math.max(reach, (slot + sw.gap) / (2 * math.sin(math.rad(step / 2))))
-    local first = step == 90 and 135 or free
-    for n = 0, 36 do
-      local turn = math.floor((n + 1) / 2) * 5
-      if math.mod(n, 2) == 1 then turn = -turn end
-      if sw.Fits(cx, cy, r, first + turn, step, half, W, H) then
-        return first + turn, step, r
+  for i = 1, count do
+    local halfStep = math.rad(steps[i] / 2)
+    radii[i] = math.max(separation, separation / (2 * math.sin(halfStep)))
+  end
+  for n = 0, 72 do
+    local turn = math.floor((n + 1) / 2) * 5
+    if math.mod(n, 2) == 1 then turn = -turn end
+    local centre = 135 + turn
+    for i = 1, count do
+      local step, radius = steps[i], radii[i]
+      if sw.Fits(cx, cy, radius, centre, step, half, W, H) then
+        return centre, step, sw.Expand(cx, cy, radius, centre, step, half, W, H)
       end
     end
   end
-  return 135, 90, reach
+  local reach = slot + sw.gap
+  if sw.Fits(cx, cy, reach, 135, 90, half, W, H) then
+    return 135, 90, sw.Expand(cx, cy, reach, 135, 90, half, W, H)
+  end
 end
 
 function sw.Open()
@@ -329,11 +371,22 @@ function sw.Open()
   local cx, cy, side = sw.Box(t.button)
   if not cx then return false end
   local W, H = sw.Span()
-  local slot = math.min(sw.maxSlot, math.max(side * sw.slotShare, sw.minSlot))
-  local centre, step, r = sw.Layout(cx, cy, side, slot, W, H)
+  local round = sw.M.roundButtons
+  local _, buttonName = sw.Call(t.button, "GetName")
+  local main = round.index[buttonName] == 1
+  local spec = round.SquareSpec(buttonName)
+  local chrome
+  local k
+  for k = 1, table.getn(sw.dirs) do
+    local dir = sw.dirs[k]
+    chrome = sw.Paint(sw.slots[dir], sw.Get(t.slot, dir), side, main, spec)
+  end
+  local diameter = chrome or side * round.iconShare
+  local centre, step, r = sw.Layout(cx, cy, diameter, W, H, chrome ~= nil)
+  if not centre then return false end
   -- The four places counter-clockwise; the directions go round in the same
   -- order, turned so that each sits nearest its own.
-  local places, k = {}, nil
+  local places = {}
   for k = 0, 3 do places[k + 1] = centre + (k - 1.5) * step end
   local shift, best, sh
   for sh = 0, 3 do
@@ -341,23 +394,16 @@ function sw.Open()
     for k = 1, 4 do total = total + sw.Apart(places[k], sw.dirAngle[sw.ccw[math.mod(k - 1 + sh, 4) + 1]]) end
     if not best or total < best then shift, best = sh, total end
   end
-  local top = cy
   for k = 1, 4 do
     local dir = sw.ccw[math.mod(k - 1 + shift, 4) + 1]
     local f = sw.slots[dir]
     local a = math.rad(places[k])
-    sw.Paint(f, sw.Get(t.slot, dir), slot)
     f.cx, f.cy = cx + r * math.cos(a), cy + r * math.sin(a)
-    if f.cy > top then top = f.cy end
     f:ClearAllPoints()
     f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", f.cx, f.cy)
   end
-  t.hit = slot * sw.hitShare
-  -- Above the highest slot, kept off the screen's sides.
-  local margin = math.min(W / 2, 180)
-  sw.label:ClearAllPoints()
-  sw.label:SetPoint("BOTTOM", UIParent, "BOTTOMLEFT",
-    math.max(margin, math.min(W - margin, cx)), top + slot / 2 + 6)
+  t.square = chrome ~= nil
+  t.hit = diameter / 2
   t.open, t.side = true, side
   sw.root:Show()
   sw.Fade(t.button)
@@ -397,15 +443,6 @@ function sw.Unfade()
   end
 end
 
-function sw.LabelFor(dir)
-  if not dir then return sw.M.L("SWIPE_SLOTS_CANCEL") end
-  local t = sw.touch
-  local name = sw.Get(t.slot, dir)
-  if not name then return sw.M.L("SWIPE_SLOTS_CHOOSE") end
-  if t.change then return sw.M.L("SWIPE_SLOTS_CHANGE") end
-  return name
-end
-
 function sw.Light(dir)
   local t = sw.touch
   t.dir = dir
@@ -414,7 +451,6 @@ function sw.Light(dir)
     local f = sw.slots[d]
     if d == dir then f.glow:Show() else f.glow:Hide() end
   end
-  sw.label:SetText(sw.LabelFor(dir))
 end
 
 function sw.Cooldowns()
@@ -505,7 +541,13 @@ function sw.Step()
     local f = sw.slots[d]
     local hx, hy = x - f.cx, y - f.cy
     local dist = hx * hx + hy * hy
-    if dist <= t.hit * t.hit and (not best or dist < best) then dir, best = d, dist end
+    local inside
+    if t.square then
+      inside = math.abs(hx) <= t.hit and math.abs(hy) <= t.hit
+    else
+      inside = dist <= t.hit * t.hit
+    end
+    if inside and (not best or dist < best) then dir, best = d, dist end
   end
   -- Resting on a filled slot: a release then changes it.
   if dir ~= t.dir or not t.restX or math.abs(x - t.restX) > sw.holdSlack
@@ -515,7 +557,6 @@ function sw.Step()
   elseif dir and not t.change and now - t.restAt >= sw.holdTime and sw.Get(t.slot, dir)
      and not sw.InCombat() then
     t.change = true
-    sw.label:SetText(sw.LabelFor(dir))
   end
   if now - (t.cdAt or 0) >= sw.cdPeriod then
     t.cdAt = now

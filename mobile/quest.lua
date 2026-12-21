@@ -141,7 +141,7 @@ function q.ReadTip(tip, kind, index)
       table.insert(lines, { text = joined, left = text, right = right, color = color })
     end
   end
-  return lines
+  return UnrealUI.itemSets.Extend(tip, lines)
 end
 
 function q.HideInfo()

@@ -126,7 +126,7 @@ end
 -- Half the client's width, on the Edit Mode anchor; by default the whole frame
 -- art is just inside the screen top. Reasserted every pass, in case the client
 -- lays its HUD out again.
-function xp.Place(bar)
+function xp.Place(bar, capped)
   if not xp.fullWidth then
     local _, width = Call(bar, "GetWidth")
     local _, height = Call(bar, "GetHeight")
@@ -136,6 +136,7 @@ function xp.Place(bar)
   end
   local width = xp.fullWidth * xp.widthShare
   xp.Register(bar, width, xp.fullHeight)
+  if capped then return end
   Call(bar, "SetWidth", width * xp.factor)
   Call(bar, "SetHeight", xp.fullHeight * xp.factor)
   Call(bar, "ClearAllPoints")
@@ -394,6 +395,12 @@ end
 -- No XP bar at the cap, nor the client's own strip that takes its place. The
 -- anchor and the reputation bar stay.
 function xp.HideAtMaxLevel(bar)
+  local _, alpha = Call(bar, "GetAlpha")
+  if xp.cappedBar ~= bar then
+    xp.cappedBar, xp.cappedAlpha = bar, tonumber(alpha) or 1
+    Call(xp.art, "Hide")
+  end
+  if alpha ~= 0 then Call(bar, "SetAlpha", 0) end
   Call(bar, "Hide")
   Call(Global("ExhaustionTick"), "Hide")
   Call(Global("MainMenuBarMaxLevelBar"), "Hide")
@@ -405,15 +412,23 @@ end
 
 function xp.Apply()
   local bar = Global("MainMenuExpBar")
-  if not bar or not xp.Build(bar) then return end
+  if not bar then return end
+  if xp.MaxLevel() then
+    xp.HideAtMaxLevel(bar)
+    xp.Place(bar, true)
+    if xp.fullWidth then xp.Reputation(bar) end
+    return
+  end
+  if not xp.Build(bar) then return end
+  if xp.cappedBar then
+    if xp.cappedBar == bar then Call(bar, "SetAlpha", xp.cappedAlpha) end
+    Call(xp.art, "Show")
+    xp.cappedBar, xp.cappedAlpha = nil, nil
+  end
   xp.Levels(bar)
   xp.Place(bar)
   xp.Layout(bar)
   if xp.fullWidth then xp.Reputation(bar) end
-  if xp.MaxLevel() then
-    xp.HideAtMaxLevel(bar)
-    return
-  end
   Color(bar, "SetStatusBarColor", media.modernWow.xpbar.xp)
   xp.Rested(bar)
 

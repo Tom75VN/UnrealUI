@@ -525,13 +525,16 @@ function mc.Select(index)
   mc.HideTip()
   mc.CloseFilter()
   mc.ReleaseAmount()
-  -- A tap on the selected row whose panel was closed reopens it.
-  if mc.selected == index and bw.detail.ShowsVendor(mc.tab, index) then
+  -- A tap on the selected row whose panel was closed reopens it, and keeps the
+  -- quantity: a reset there made the panel's Buy take 1.
+  local same = mc.selected == index
+  local open = same and bw.detail.ShowsVendor(mc.tab, index)
+  if open then
     mc.selected = nil
   else
     mc.selected = index
   end
-  mc.quantity = 1
+  if open or not same then mc.quantity = 1 end
   mc.Refresh()
   local entry = mc.selected and mc.Entry(mc.selected)
   if entry then bw.detail.ShowVendor(mc.tab, entry.index, entry.color) end
@@ -844,6 +847,10 @@ function mc.BuildAmount(box)
   pcall(edit.ClearFocus, edit)
   pcall(edit.SetScript, edit, "OnEnterPressed", mc.EndAmount)
   pcall(edit.SetScript, edit, "OnEscapePressed", mc.EndAmount)
+  -- HasFocus never reports focus on this client, so the typed number was never
+  -- read: the focus scripts tell (widgets.editbox_scripted_search_emulator).
+  pcall(edit.SetScript, edit, "OnEditFocusGained", function() mc.typing = true end)
+  pcall(edit.SetScript, edit, "OnEditFocusLost", function() mc.typing = nil end)
   mc.amountBox, mc.amountSize, mc.amountX = box, size, nil
   mc.amountMeasure = bw.Text(box, mc.font.tool + 2, bw.light)
   mc.amountMeasure:SetPoint("CENTER", box, "CENTER", 0, 0)
@@ -876,15 +883,12 @@ function mc.CenterAmount(value)
 end
 
 function mc.AmountFocused()
-  local edit = mc.amount
-  if not edit or not edit.HasFocus then return false end
-  local ok, focus = pcall(edit.HasFocus, edit)
-  return ok and focus and true or false
+  return mc.typing and true or false
 end
 
 -- Ends typing so the box shows the real quantity again.
 function mc.ReleaseAmount()
-  mc.amountFocus = nil
+  mc.amountFocus, mc.typing = nil, nil
   if mc.amount and mc.amount.ClearFocus then pcall(mc.amount.ClearFocus, mc.amount) end
 end
 

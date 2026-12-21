@@ -99,7 +99,8 @@ function A.SetEnabled(on)
   A.Request()
 end
 
--- With a controller the gamepad bar replaces the arc: no aspect HUD icon.
+-- With a controller the gamepad bar replaces the arc: no aspect HUD icon (the
+-- aspects are on LB + RT, A.PadInfo).
 function A.PadActive()
   return M.gamepadBar and M.gamepadBar.active and true or false
 end
@@ -389,6 +390,18 @@ function A.LogKeys(active)
   A.logged = text
   if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
   UnrealUIDiagDB.mobileAspect = { buffs = buffs, aspects = spells }
+end
+
+-- Aspect `index` for the pad's stance bar (gamepadbar.lua bar.FormInfo): icon,
+-- whether in force, castable; nil past the last one. The buffs are read once a
+-- frame for all its buttons.
+function A.PadInfo(index)
+  local entry = A.list[index]
+  if not entry then return nil end
+  local now = GetTime()
+  if now ~= A.activeAt then A.activeAt, A.activeSet = now, A.Active() end
+  local key = A.Key(entry.icon)
+  return entry.icon, key and A.activeSet[key] and true or false, true
 end
 
 -- The icon of the toggle: the aspect in force, else the first one.

@@ -37,7 +37,8 @@ local PA = {
   M = UnrealUIMobile,
   U = UnrealUI,
   bar = UnrealUIMobile.gamepadBar,
-  strata = "TOOLTIP", level = 60,
+  -- Over the faded bag (TOOLTIP 100, bags.lua), under popups.
+  strata = "TOOLTIP", level = 300,
   -- Reference units (bags.lua bw.k: 1500 x 800 is the smallest screen).
   headerTop = 14, headerWidth = 1420, headerHeight = 92, icon = 68,
   cardWidth = 700, cardHeight = 206, gapX = 20, gapY = 14, cardsTop = 120,

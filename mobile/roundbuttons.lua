@@ -35,6 +35,7 @@ local TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\"
 -- fall on the ring's solid metal (measured: small 0.85-0.96, main 0.83-0.96).
 round.ringPath = TEXTURES .. "small-spell-ring"
 round.ringLargePath = TEXTURES .. "small-spell-ring-large"  -- bigger buttons
+round.discPath = TEXTURES .. "hud-menu-disc"
 round.ringDisc = 0.875
 round.mainRingPath = TEXTURES .. "main-spell-ring"
 round.stripDisc = 0.958
@@ -256,9 +257,9 @@ function round.SquareInset(name)
   return sq.inset
 end
 
-function round.DrawSquare(button, name, st, path, spec)
+function round.PaintSquare(button, st, path, spec)
   local media = UnrealUI and UnrealUI.media and UnrealUI.media.modernWow
-  if not media then return false end
+  if not media then return nil end
   local tex, geo = media.texture, media.actionBar
   local sq = st.square
   if not sq then
@@ -274,19 +275,6 @@ function round.DrawSquare(button, name, st, path, spec)
     st.square = sq
     st.tint = nil   -- the new icon takes the tint (round.Usable)
   end
-  if not sq.on then
-    sq.on = true
-    Call(button, "SetPushedTexture", tex.actionButtonHover)
-    Call(button, "SetHighlightTexture", tex.actionButtonHover)
-    Call(button, "SetCheckedTexture", tex.actionButtonHover)
-    Call(Global(name .. "Flash"), "SetTexture", round.stockFlash)
-    Call(Global(name .. "Border"), "SetTexture", tex.actionButtonHover)
-    st.ring:Hide()
-    local n
-    for n = 1, round.strips do st.strips[n]:Hide() end
-    st.stripPath = nil   -- round.Refresh draws the strips again when back
-  end
-
   -- Desktop's chrome is 5 units past a 30-unit button; kept in proportion.
   local ok, size = Call(button, "GetWidth")
   size = ok and tonumber(size) or nil
@@ -299,9 +287,8 @@ function round.DrawSquare(button, name, st, path, spec)
     if not spec.slotBackground then
       inset = math.max(0, chrome * geo.borderOpening - grow / 2)
     end
-    local key = math.floor(size * 10) .. (spec.slotBackground and "f" or "e")
-    if sq.key ~= key then
-      sq.key, sq.inset = key, inset
+    if sq.size ~= size or sq.slotBackground ~= spec.slotBackground then
+      sq.size, sq.slotBackground, sq.inset, sq.chrome = size, spec.slotBackground, inset, chrome
       sq.face:ClearAllPoints()
       sq.face:SetPoint("CENTER", button, "CENTER", 0, 0)
       sq.face:SetWidth(chrome)
@@ -322,6 +309,25 @@ function round.DrawSquare(button, name, st, path, spec)
     sq.icon:Show()
   else
     sq.icon:Hide()
+  end
+  return sq
+end
+
+function round.DrawSquare(button, name, st, path, spec)
+  local sq = round.PaintSquare(button, st, path, spec)
+  if not sq then return false end
+  if not sq.on then
+    sq.on = true
+    local hover = UnrealUI.media.modernWow.texture.actionButtonHover
+    Call(button, "SetPushedTexture", hover)
+    Call(button, "SetHighlightTexture", hover)
+    Call(button, "SetCheckedTexture", hover)
+    Call(Global(name .. "Flash"), "SetTexture", round.stockFlash)
+    Call(Global(name .. "Border"), "SetTexture", hover)
+    st.ring:Hide()
+    local n
+    for n = 1, round.strips do st.strips[n]:Hide() end
+    st.stripPath = nil   -- round.Refresh draws the strips again when back
   end
   return true
 end

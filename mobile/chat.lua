@@ -30,7 +30,7 @@ local chat = {}
 M.chat = chat
 
 chat.gap = 4                -- UIParent units between the arc and the row
-chat.strata = "LOW"         -- over the nameplates (mobile/nameplates.lua)
+chat.strata = "LOW"         -- over the nameplates and the page buttons
 chat.windows = 7
 chat.period = 0.5
 chat.scanPeriod = 5         -- looking for Reply, until it is found
@@ -631,6 +631,13 @@ function chat.PaintMenu(frame, entry)
   if tt and tt.Client() then pcall(tt.Paint, frame, entry, true) end
 end
 
+-- Raised on each show too: opened by the client's own button (windowed chat),
+-- the menu drew under the input (user screenshot).
+function chat.ShowMenu(frame, entry)
+  Call(frame, "SetFrameStrata", chat.menuStrata)
+  chat.PaintMenu(frame, entry)
+end
+
 function chat.StyleMenus()
   local n
   for n = 1, table.getn(chat.menuNames) do
@@ -640,10 +647,10 @@ function chat.StyleMenus()
       local entry = { name = name, chrome = {} }
       chat.menuArt[name] = entry
       Call(menu, "HookScript", "OnShow", function()
-        chat.PaintMenu(menu, entry)
+        chat.ShowMenu(menu, entry)
       end)
       local _, shown = Call(menu, "IsShown")
-      if shown and shown ~= 0 then chat.PaintMenu(menu, entry) end
+      if shown and shown ~= 0 then chat.ShowMenu(menu, entry) end
     end
   end
 end

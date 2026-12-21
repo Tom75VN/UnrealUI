@@ -346,8 +346,7 @@ end
 
 -- Opens the Enchanting window on `target` ({ kind = "worn", slot } or
 -- { kind = "bag", bag, slot, link }, craft.lua CR.target), listing the enchants
--- of its slot; craft.lua applies each one created to the item. The Character
--- window closes: it would lie over the new one.
+-- of its slot; craft.lua applies each one created to the item.
 function CI.EnchantItem(target, link)
   local M, CR = CI.M, CI.M.craft
   local entry, part = CI.EnchantEntry(), CI.PartFor(link)
@@ -356,6 +355,7 @@ function CI.EnchantItem(target, link)
   -- Only the English recipe names are known.
   local search = GetLocale and GetLocale() == "enUS" and ("Enchant " .. part) or ""
   CR.hint = { target = target, search = search, at = GetTime() }
+  if target.kind == "bag" and M.bags then M.bags.Close() end
   if CI.CH.shown then CI.CH:Close() end
   CR.CastProfession(entry)
 end

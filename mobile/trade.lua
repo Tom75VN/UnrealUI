@@ -5,7 +5,9 @@
 -- not traded), Trade and Cancel. The Inventory (bags.lua) is docked on its
 -- right by bw.Dock; its item panel (bagsdetail.lua) reads "Offer". A tap on my
 -- empty slot that is not traded lists the worn and carried gear, to put one
--- there for the other trader to enchant.
+-- there for the other trader to enchant. When theirs holds an item my
+-- Enchanting can take, "Enchant" under it opens the Enchanting window on it
+-- (user screenshot 2026-12-21: nothing here started an enchant).
 --
 -- A strip under the columns shows the latest chat message, as the window covers
 -- the chat (user screenshot 2026-12-05). A tap opens the chat input, and with it
@@ -293,6 +295,49 @@ function tr.TapTheirs(index, button)
   if not pcall(tip.SetTradeTargetItem, tip, index) then return end
   pcall(tip.Show, tip)
   tr.tip = index
+end
+
+-- ---------------------------------------------------------------------------
+-- Enchanting their item
+-- ---------------------------------------------------------------------------
+-- The link of their item that is not traded and the word its enchants are
+-- named after, when my Enchanting can take it; else nil.
+function tr.EnchantLink()
+  if not tr.Item(true, tr.keptSlot) then return nil end
+  local CI = M.characterItems
+  if not (CI and CI.EnchantEntry and CI.EnchantEntry()) then return nil end
+  local ok, link = M.CallGlobal("GetTradeTargetItemLink", tr.keptSlot)
+  if not ok or type(link) ~= "string" then return nil end
+  local part = CI.PartFor(link)
+  if not part then return nil end
+  return link, part
+end
+
+-- The Enchanting window opens on their item (craft.lua), or a spell already
+-- waiting goes straight on it.
+function tr.Enchant()
+  tr.Blur()
+  tr.HideTip()
+  if tr.Targeting() then
+    M.CallGlobal("ClickTargetTradeButton", tr.keptSlot)
+    return
+  end
+  local link, part = tr.EnchantLink()
+  local CR = M.craft
+  if not link or not (CR and CR.Return) or M.CursorHasItem() then return end
+  CR.Return({ kind = "trade", slot = tr.keptSlot, link = link }, part)
+end
+
+-- "Enchant" takes the chat strip's half under their column while it applies.
+function tr.LayEnchant(shown)
+  local strip = tr.strip
+  if not strip or tr.enchantShown == shown then return end
+  tr.enchantShown = shown
+  local width = shown and tr.column or tr.width - bw.side * 2
+  strip:SetWidth(width * bw.k)
+  strip.room = width - tr.chat.side * 2
+  if shown then tr.enchant:Show() else tr.enchant:Hide() end
+  tr.PaintChat()
 end
 
 -- ---------------------------------------------------------------------------
@@ -625,6 +670,12 @@ function tr.Build()
     tr.theirs[i] = tr.NewSlot(true, i, second, top)
   end
   tr.BuildChat(inner)
+  tr.enchant = tr.NewButton(tr.column, second, M.L("MOBILE_CHARACTER_ENCHANT"),
+                            tr.Enchant, true)
+  tr.enchant:ClearAllPoints()
+  tr.enchant:SetPoint("LEFT", frame, "TOPLEFT", second * k,
+                      -(tr.chat.top + tr.strip.tall / 2) * k)
+  tr.enchant:Hide()
   bw.Rule(frame, tr.ruleY)
   bw.Rule(frame, tr.buttonY + tr.buttonHeight / 2 + 6, true)
 
@@ -661,7 +712,9 @@ end
 -- ---------------------------------------------------------------------------
 -- What the window shows: a change with no event still redraws it.
 function tr.State()
-  local parts = { tostring(tr.Number("GetTargetTradeMoney")) }
+  -- The item's data may arrive after its name (tr.EnchantLink).
+  local parts = { tostring(tr.Number("GetTargetTradeMoney")),
+                  tostring(tr.EnchantLink()) }
   local side, i
   for side = 1, 2 do
     for i = 1, tr.slots do
@@ -684,6 +737,7 @@ function tr.Refresh()
     tr.PaintSlot(tr.theirs[i], tr.Item(true, i))
   end
   if tr.tip and not tr.Item(true, tr.tip) then tr.HideTip() end
+  tr.LayEnchant(tr.EnchantLink() and true or false)
   tr.theirMoney.Set(tr.Number("GetTargetTradeMoney"), "LEFT", tr.frame, "TOPLEFT",
                     (tr.theirX + 4) * k, -(tr.moneyTop + tr.moneyHeight / 2) * k, true)
   local mine, theirs = tr.accepted.mine, tr.accepted.theirs

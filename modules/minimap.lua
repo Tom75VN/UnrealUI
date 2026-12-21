@@ -52,6 +52,7 @@ local function SquareMinimap()
   return modernWowMinimap.dressed and not modernWowMinimap.squareFailed and
          MinimapConfig().shape == "square"
 end
+-- Public: unrealQuest and unrealWarfront read this to clamp to a square edge.
 U.MinimapIsSquare = SquareMinimap
 
 -- How far a point at `cos`, `sin` of an angle is pushed out so a circle's
@@ -462,8 +463,8 @@ function shape.PlaceZoom(square)
   end
 end
 
--- Mask, ring art and zoom buttons. The settings button and corpse arrow read
--- SquareMinimap() when they are next placed.
+-- Mask, ring art and zoom buttons. The settings button reads SquareMinimap()
+-- when it is next placed.
 function shape.Apply()
   local art = M.modernWow and M.modernWow.texture
   local square = SquareMinimap()
@@ -636,8 +637,8 @@ end
 -- Dragging reads the cursor's angle around the map centre every tick and
 -- re-anchors the button there: the same GetCursorPosition / GetCenter /
 -- GetEffectiveScale arithmetic the ping correction below relies on
--- (knowledge.json / api.getcursorposition_usable_for_hit_testing), and the
--- same Minimap CENTER anchoring as the corpse arrow (modules/playerarrow.lua).
+-- (knowledge.json / api.getcursorposition_usable_for_hit_testing), with a
+-- Minimap CENTER anchor.
 -- Only the drag input below runs StartMoving; the visible button never does.
 -- ---------------------------------------------------------------------------
 local rim = { dragging = false, gesture = nil, angle = nil,
@@ -1273,9 +1274,8 @@ end
 U.ApplyMinimapButton = Apply
 
 -- Stores and applies the shape, then re-seats the settings button on the new
--- edge. The corpse arrow reads U.MinimapIsSquare on its next tick. The
--- settings page and the minimap's edit-mode panel both show the shape, so
--- whichever changed it tells the other to re-read it.
+-- edge. The settings page and the minimap's edit-mode panel both show the
+-- shape, so whichever changed it tells the other to re-read it.
 local function SetShape(value)
   MinimapConfig().shape = value == "square" and "square" or "circle"
   shape.Apply()

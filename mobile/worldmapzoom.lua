@@ -62,6 +62,9 @@ local state = {
 }
 W.zoomState = state
 
+-- Two-finger pinch on the mobile layout (the "Pinch" section below).
+local touch = { fingers = {}, count = 0 }
+
 local function Clamp(value, low, high)
   if value < low then return low end
   if value > high then return high end
@@ -608,6 +611,7 @@ local function Install()
 
   state.installed = true
   WrapNativeArrow()
+  if fillArea then touch.Build() end
   -- The canvas starts centred in a view wider than itself.
   if fillArea then
     state.forcePlace = true
@@ -1084,13 +1088,215 @@ local function StepGlide(dt)
   end
 end
 
+-- ---------------------------------------------------------------------------
+-- Pinch (mobile fullscreen layout). A frame with EnableTouch gets each finger
+-- in OnTouch(self, id, phase, x, y): id 0, 1, ..., phase Began / Moved /
+-- Ended, x, y in cursor space with y from the top of the screen
+-- (knowledge.json / mobile.map_pinch_ontouch_surface, UnrealRuntimeProbe
+-- pinchsurface, pinchzoom, pinchpass). It owns every touch landing on it: the
+-- cursor stays put and no frame under it sees a press. So the surface sits
+-- where WorldMapButton took touches, under the pins on it (WorldMapButton
+-- stops taking the mouse while the surface is up), and stands in for the
+-- cursor: GetCursorPosition returns the last finger until the real cursor
+-- moves (a touch elsewhere). One-finger pan (StepTouch) and every tap read
+-- from the cursor (mobile/worldmap.lua, unrealQuest's drawer and markers) work as
+-- before. Two fingers zoom about their midpoint and pan with it, as the
+-- client's own WorldMapTouch_OnTouch (pinchdump). Off while a controller
+-- drives the map: its free cursor needs WorldMapButton.
+-- ---------------------------------------------------------------------------
+
+-- The cursor, or the last finger on the surface while the cursor stayed put.
+function touch.Cursor()
+  local x, y = touch.real()
+  local vx = touch.vx
+  if vx then
+    if x == touch.realX and y == touch.realY then return vx, touch.vy end
+    touch.vx = nil
+  end
+  return x, y
+end
+
+-- True while the last touch landed on the map, not on a frame above it.
+function W.ZoomTouchFocus()
+  return touch.vx ~= nil
+end
+
+function touch.Reset()
+  local id
+  for id in pairs(touch.fingers) do touch.fingers[id].down = false end
+  touch.count, touch.pinching, touch.afterPinch = 0, false, false
+  touch.vx = nil
+end
+
+-- The screen's top in cursor space: OnTouch's y runs down from it.
+function touch.ScreenTop()
+  local frame = _G["WorldFrame"]
+  local top, scale = Num(frame, "GetTop"), Num(frame, "GetEffectiveScale")
+  if top and scale then return top * scale end
+  return nil
+end
+
+-- Cursor pixels as view units from its TOPLEFT (CursorInView's space).
+function touch.ToView(x, y)
+  local view = state.view
+  local scale = Num(view, "GetEffectiveScale")
+  local left, top = Num(view, "GetLeft"), Num(view, "GetTop")
+  if not scale or scale <= 0 or not left or not top then return nil end
+  return x / scale - left, top - y / scale
+end
+
+function touch.Pair()
+  local a, b = touch.fingers[touch.idA], touch.fingers[touch.idB]
+  if not a or not b or not a.down or not b.down then return nil end
+  local dx, dy = a.x - b.x, a.y - b.y
+  local mx, my = touch.ToView((a.x + b.x) / 2, (a.y + b.y) / 2)
+  if not mx then return nil end
+  return math.sqrt(dx * dx + dy * dy), mx, my
+end
+
+-- Second finger down: the pan stops (no glide) and the map point under the
+-- midpoint is kept under it from now on.
+function touch.StartPinch(idA, idB)
+  if not EnsureInstalled() then return end
+  touch.idA, touch.idB = idA, idB
+  local dist, mx, my = touch.Pair()
+  if not dist or dist < 1 then return end
+  EndHold()
+  state.down, state.gliding, state.velX, state.velY = false, false, 0, 0
+  -- Read by mobile/worldmap.lua: a tap never fires from a pinch.
+  state.dragging, state.pinched = true, true
+  touch.pinching = true
+  touch.dist0, touch.zoom0 = dist, state.zoom
+  touch.mapX = state.panX + mx / state.zoom
+  touch.mapY = state.panY + my / state.zoom
+end
+
+function touch.StepPinch()
+  local dist, mx, my = touch.Pair()
+  if not dist then return end
+  local zoom = Clamp(touch.zoom0 * dist / touch.dist0, MIN_ZOOM, MaxZoom())
+  -- Leaving zoom 1: the bases read true only on the unscaled canvas.
+  if state.zoom <= MIN_ZOOM and zoom > MIN_ZOOM then TakeBases() end
+  state.zoom, state.targetZoom = zoom, zoom
+  state.panX, state.panY = touch.mapX - mx / zoom, touch.mapY - my / zoom
+  Apply()
+end
+
+-- The remaining finger of a pinch neither pans nor taps until all are up.
+function touch.EndPinch()
+  touch.pinching, touch.afterPinch = false, true
+  state.version = state.version + 1
+end
+
+function touch.OnTouch(self, id, phase, x, y)
+  if id == nil then id, phase, x, y = _G["arg1"], _G["arg2"], _G["arg3"], _G["arg4"] end
+  if type(id) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then return end
+  local top = touch.ScreenTop()
+  if not top then return end
+  y = top - y
+  local fingers = touch.fingers
+  local finger = fingers[id]
+  if phase == "Began" then
+    if not finger then
+      finger = {}
+      fingers[id] = finger
+    end
+    if not finger.down then touch.count = touch.count + 1 end
+    finger.down, finger.x, finger.y = true, x, y
+    if touch.count == 1 then
+      -- A new gesture: the stand-in cursor jumps to the finger.
+      touch.primary, touch.afterPinch, state.pinched = id, false, false
+      touch.realX, touch.realY = touch.real()
+      touch.vx, touch.vy = x, y
+    elseif touch.count == 2 and not touch.pinching then
+      local other
+      for other in pairs(fingers) do
+        if other ~= id and fingers[other].down then
+          touch.StartPinch(other, id)
+          break
+        end
+      end
+    end
+    return
+  end
+  if not finger or not finger.down then return end
+  finger.x, finger.y = x, y
+  if phase == "Moved" then
+    if touch.pinching then
+      if id == touch.idA or id == touch.idB then touch.StepPinch() end
+    elseif touch.count == 1 and id == touch.primary and not touch.afterPinch then
+      touch.vx, touch.vy = x, y
+    end
+    return
+  end
+  -- Ended, or any other phase (a cancel): the finger is up.
+  finger.down = false
+  touch.count = math.max(touch.count - 1, 0)
+  if touch.pinching and (id == touch.idA or id == touch.idB) then touch.EndPinch() end
+  if touch.count == 0 and touch.afterPinch then
+    touch.afterPinch = false
+    state.dragging, state.justDragged = false, true
+  end
+end
+
+-- Up on the mobile layout, off while a controller drives the map.
+function touch.SetLive(live)
+  if touch.live == live then return end
+  touch.live = live
+  local surface, button = touch.surface, state.button
+  touch.Reset()
+  if live then
+    pcall(surface.Show, surface)
+    pcall(surface.EnableTouch, surface, true)
+    if button then pcall(button.EnableMouse, button, false) end
+  else
+    pcall(surface.EnableTouch, surface, false)
+    pcall(surface.Hide, surface)
+    if button then pcall(button.EnableMouse, button, true) end
+  end
+end
+
+-- Per map tick. The client may give WorldMapButton the mouse back on a map
+-- change; the surface keeps it off while live.
+function touch.Drive(reopened)
+  if not touch.surface then return end
+  if reopened then
+    touch.Reset()
+    touch.live = nil
+  end
+  local pad = W.MobilePadActive and W.MobilePadActive()
+  touch.SetLive(not pad)
+end
+
+function touch.Build()
+  if touch.surface or type(GetCursorPosition) ~= "function" then return end
+  local ok, surface = pcall(CreateFrame, "Frame", "UnrealUIMobileMapTouch", state.view)
+  if not ok or not surface or type(surface.EnableTouch) ~= "function" then return end
+  local built = pcall(function()
+    surface:SetAllPoints(state.view)
+    -- Under the pins on WorldMapButton (its children, one level up or more).
+    surface:SetFrameLevel(state.buttonLevel or Num(state.button, "GetFrameLevel") or 1)
+    surface:EnableMouse(false)
+    surface:SetScript("OnTouch", touch.OnTouch)
+  end)
+  if not built then return end
+  touch.surface = surface
+  touch.real = GetCursorPosition
+  GetCursorPosition = touch.Cursor
+  touch.live = nil
+  touch.Drive(true)
+end
+
 -- Called from mobile/worldmapwindow.lua's map tick.
 function W.ZoomDrive()
   local now = Now()
   local last = state.tickAt
   state.tickAt = now
+  local reopened = not last or now - last > OPEN_TICK_SECONDS
+  -- Fingers lifted while the map was closed sent no Ended.
+  touch.Drive(reopened)
   -- The map was closed: motion ends at once instead of resuming on reopen.
-  if not last or now - last > OPEN_TICK_SECONDS then
+  if reopened then
     -- A press whose release went unseen while the map was closed; a drag left
     -- set would keep markers hidden (W.ZoomMarkersHidden) after reopening.
     if state.dragging then state.version = state.version + 1 end

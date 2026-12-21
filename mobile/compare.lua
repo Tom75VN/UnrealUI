@@ -128,7 +128,7 @@ function cp.ReadTip(tip, slot)
       table.insert(lines, line)
     end
   end
-  return lines
+  return UnrealUI.itemSets.Extend(tip, lines)
 end
 
 -- A host's lines as the flat texts compare.Changes reads. `left` is set where

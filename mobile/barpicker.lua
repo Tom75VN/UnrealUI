@@ -39,8 +39,9 @@ local M = UnrealUIMobile
 local BP = {
   catchers = {},
   period = 0.25,              -- seconds between target reads
-  -- Above every window: the faded one must not take a tap.
-  strata = "FULLSCREEN_DIALOG",
+  -- Above every window: the faded one must not take a tap. The bag sits at
+  -- TOOLTIP 100 (bags.lua bw.STRATA), its item panel up to 150.
+  strata = "TOOLTIP", level = 300,
   -- Banner, in bag reference units (bags.lua bw.k).
   width = 820, height = 132, top = 24, icon = 84, pad = 22, gap = 16,
   buttonWidth = 200, buttonHeight = 60,
@@ -148,7 +149,7 @@ function BP.Build()
   local k = bw.k
   local veil = CreateFrame("Button", "UnrealUIMobileBarPicker", UIParent)
   veil:SetFrameStrata(BP.strata)
-  veil:SetFrameLevel(1)
+  veil:SetFrameLevel(BP.level)
   veil:SetAllPoints(UIParent)
   veil:EnableMouse(true)
   veil:Hide()

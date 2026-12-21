@@ -1,0 +1,317 @@
+-- unrealUI :: core/itemsets.lua
+--
+-- Item set lines on item tooltips: set name and pieces worn, the piece list and
+-- the set bonuses. The client's own tooltip has none of them, on mobile or
+-- desktop (knowledge.json / mobile.tooltip_no_item_set_lines; user report
+-- "请让套装装备显示套装效果！"). Both clients.
+--
+-- Data: core/itemsetdata.lua (vanilla sets). A bonus's text is read from the
+-- client's own tooltip of its spell, so it is in the client's language.
+--
+--   GameTooltip, ItemRefTooltip              filled here
+--   a module's own panel of scanned lines    S.Extend(tip, lines)
+--
+-- The comparison tooltips are left alone: modules/tooltip.lua appends its
+-- change summary to them and both together would pass the line limit.
+--
+-- Client behaviour (knowledge.json / tooltip.addline_stale_lines_and_overflow):
+-- AddLine writes after the lines still shown from an older, longer tooltip,
+-- and filling the 30th line empties the tooltip.
+--
+-- Worn pieces are the player's own, also on an inspected unit's item.
+--
+-- One top-level table (rules/unreal-ui.md, Lua local budget).
+
+if not UnrealUI then return end
+local U = UnrealUI
+
+local S = {
+  FRAMES = { "GameTooltip", "ItemRefTooltip" },
+  LINES = 30,
+  LAST = 29, -- the highest line that is safe to add
+  SCANNER = "UnrealUIItemSetScanner",
+  GOLD = { 1.00, 0.82, 0.00 },
+  WORN = { 1.00, 1.00, 0.60 },
+  MISSING = { 0.50, 0.50, 0.50 },
+  GREEN = { 0.12, 1.00, 0.00 },
+  GEAR_SLOTS = 19,
+  -- Set headers written so far: core/itemcompare.lua stops reading stats there.
+  headers = {},
+  descriptions = {},
+  watched = {},
+  -- Client globals first; these when the client has none.
+  FORMATS = {
+    enUS = { ITEM_SET_NAME = "%s (%d/%d)", ITEM_SET_BONUS = "Set: %s",
+             ITEM_SET_BONUS_GRAY = "(%d) Set: %s" },
+    frFR = { ITEM_SET_NAME = "%s (%d/%d)", ITEM_SET_BONUS = "Ensemble : %s",
+             ITEM_SET_BONUS_GRAY = "(%d) Ensemble : %s" },
+    ruRU = { ITEM_SET_NAME = "%s (%d/%d)", ITEM_SET_BONUS = "Комплект: %s",
+             ITEM_SET_BONUS_GRAY = "(%d) Комплект: %s" },
+    zhCN = { ITEM_SET_NAME = "%s (%d/%d)", ITEM_SET_BONUS = "套装：%s",
+             ITEM_SET_BONUS_GRAY = "(%d) 套装：%s" },
+  },
+}
+U.itemSets = S
+
+function S.Format(key, a, b, c)
+  local format = U.G(key)
+  if type(format) == "string" then
+    local ok, text = pcall(string.format, format, a, b, c)
+    if ok then return text end
+  end
+  if not S.locale then
+    local ok, locale = pcall(GetLocale)
+    S.locale = ok and S.FORMATS[locale] and locale or "enUS"
+  end
+  return string.format(S.FORMATS[S.locale][key], a, b, c)
+end
+
+function S.ItemID(link)
+  if type(link) == "number" then return link end
+  if type(link) ~= "string" then return nil end
+  local _, _, id = string.find(link, "item:(%d+)")
+  return tonumber(id)
+end
+
+-- item id -> set id, and item name -> item id, built on first use.
+function S.Index()
+  if S.byItem then return S.byItem end
+  local data = U.itemSetData
+  local byItem, byName = {}, {}
+  local id, set, i
+  for id, set in pairs(data and data.sets or {}) do
+    for i = 1, table.getn(set.items) do byItem[set.items[i]] = id end
+  end
+  for id, set in pairs(data and data.items or {}) do byName[set] = id end
+  S.byItem, S.byName = byItem, byName
+  return byItem
+end
+
+-- The mobile scanner hangs under a hidden holder (mobile/bagscore.lua).
+function S.Scan(read, value)
+  local host = UnrealUIMobile
+  if not (host and host.CreateScannerTooltip) then host = U end
+  if S.tip == nil then S.tip = host.CreateScannerTooltip(S.SCANNER) or false end
+  if not S.tip then return nil end
+  return host.ScanWithTooltip(S.tip, read, value)
+end
+
+-- A spell tooltip's last line is its description.
+function S.ReadSpell(tip, spell)
+  if not pcall(tip.SetHyperlink, tip, "spell:" .. spell) then return nil end
+  local ok, count = pcall(tip.NumLines, tip)
+  local i
+  for i = ok and tonumber(count) or 0, 2, -1 do
+    local text = U.TooltipLineText(S.SCANNER, "Left", i)
+    if text then return text end
+  end
+  return nil
+end
+
+function S.Description(spell)
+  local text = S.descriptions[spell]
+  if text then return text end
+  text = S.Scan(S.ReadSpell, spell)
+  if text then S.descriptions[spell] = text end
+  return text
+end
+
+-- Item ids the player wears.
+function S.Worn()
+  local worn = {}
+  local slot
+  for slot = 1, S.GEAR_SLOTS do
+    local ok, link = pcall(GetInventoryItemLink, "player", slot)
+    local id = ok and S.ItemID(link)
+    if id then worn[id] = true end
+  end
+  return worn
+end
+
+function S.PieceName(id)
+  local ok, name = pcall(GetItemInfo, id)
+  if ok and type(name) == "string" and name ~= "" then return name end
+  return U.itemSetData.items[id]
+end
+
+-- The set lines of `item` (link or id) as { text, color }, or nil.
+function S.Lines(item)
+  local id = S.ItemID(item)
+  local set = id and S.Index()[id]
+  if not set then return nil end
+  local data = U.itemSetData
+  local entry = data.sets[set]
+  local worn, count = S.Worn(), 0
+  local pieces = {}
+  local i
+  for i = 1, table.getn(entry.items) do
+    local piece = entry.items[i]
+    local name = S.PieceName(piece)
+    if worn[piece] then count = count + 1 end
+    if name then
+      table.insert(pieces, { text = "  " .. name, color = worn[piece] and S.WORN or S.MISSING,
+                             piece = true })
+    end
+  end
+
+  local header = S.Format("ITEM_SET_NAME", data.names[set] or "?", count,
+                          table.getn(entry.items))
+  S.headers[header] = true
+  local lines = { { text = " ", color = S.GOLD },
+                  { text = header, color = S.GOLD, header = true } }
+  for i = 1, table.getn(pieces) do table.insert(lines, pieces[i]) end
+  table.insert(lines, { text = " ", color = S.GOLD })
+  for i = 1, table.getn(entry.bonus), 2 do
+    local need = entry.bonus[i]
+    local text = S.Description(entry.bonus[i + 1])
+    if text then
+      if count >= need then
+        table.insert(lines, { text = S.Format("ITEM_SET_BONUS", text), color = S.GREEN,
+                              wrap = 1 })
+      else
+        table.insert(lines, { text = S.Format("ITEM_SET_BONUS_GRAY", need, text),
+                              color = S.MISSING, wrap = 1 })
+      end
+    end
+  end
+  return lines
+end
+
+-- The item a filled tooltip shows: its own answer, else its first line's name.
+function S.TooltipItem(tip, name)
+  if type(tip.GetItem) == "function" then
+    local ok, _, link = pcall(tip.GetItem, tip)
+    local id = ok and S.ItemID(link)
+    if id then return id end
+  end
+  S.Index()
+  local title = U.TooltipLineText(name, "Left", 1)
+  return title and S.byName[title] or nil
+end
+
+-- A module's scanned lines, with the set lines of the item on `tip` added.
+function S.Extend(tip, lines)
+  if not (tip and lines) then return lines end
+  local ok, name = pcall(tip.GetName, tip)
+  if not ok or not name then return lines end
+  local set = S.Lines(S.TooltipItem(tip, name))
+  local i
+  for i = 1, set and table.getn(set) or 0 do table.insert(lines, set[i]) end
+  return lines
+end
+
+local function Count(tip)
+  local ok, count = pcall(tip.NumLines, tip)
+  return ok and tonumber(count) or 0
+end
+
+-- A line's text, the region and its getter looked up once: Apply runs every
+-- frame while the tooltip is up.
+function S.Text(state, index)
+  local region = state.regions[index]
+  if not region then
+    region = U.G(state.name .. "TextLeft" .. index)
+    if not region then return nil end
+    state.regions[index], state.getters[index] = region, region.GetText
+  end
+  local ok, text = pcall(state.getters[index], region)
+  return ok and text or nil
+end
+
+-- Empties the line regions from `first` on.
+function S.HideFrom(name, first)
+  local i
+  for i = first, S.LINES do
+    local side
+    for side = 1, 2 do
+      local region = U.G(name .. (side == 1 and "TextLeft" or "TextRight") .. i)
+      if region then
+        pcall(region.SetText, region, "")
+        pcall(region.Hide, region)
+      end
+    end
+  end
+end
+
+local function Without(lines, key, value)
+  local kept = {}
+  local i
+  for i = 1, table.getn(lines) do
+    if lines[i][key] ~= value then table.insert(kept, lines[i]) end
+  end
+  return kept
+end
+
+-- The set block cut to `room` lines: the blank rows go first, then the piece
+-- list (a large tier set on a long item).
+function S.Fit(lines, room)
+  if table.getn(lines) > room then lines = Without(lines, "text", " ") end
+  if table.getn(lines) > room then lines = Without(lines, "piece", true) end
+  while table.getn(lines) > math.max(room, 0) do table.remove(lines) end
+  return lines
+end
+
+-- Whether the header is on the tooltip.
+function S.Find(name, header, count)
+  local i
+  for i = 2, count do
+    if U.TooltipLineText(name, "Left", i) == header then return true end
+  end
+  return false
+end
+
+-- Adds the lines to a shown tooltip, once per filling.
+function S.Apply(name)
+  local state = S.watched[name]
+  local tip = state and state.tip
+  if not tip then return end
+  local ok, count = pcall(state.numLines, tip)
+  if not ok or not count or count == 0 then return end
+  local title = S.Text(state, 1)
+  if count == state.count and title == state.title and
+     (not state.header or S.Text(state, state.index) == state.header) then
+    return
+  end
+  state.header, state.title, state.count = nil, title, count
+
+  local set = S.Lines(S.TooltipItem(tip, name))
+  if not set or S.Find(name, set[2].text, count) then return end
+  set = S.Fit(set, S.LAST - count)
+  if table.getn(set) == 0 then return end
+  S.HideFrom(name, count + 1)
+  local i
+  for i = 1, table.getn(set) do
+    local color = set[i].color
+    -- The last argument wraps a long bonus instead of widening the tooltip.
+    pcall(tip.AddLine, tip, set[i].text, color[1], color[2], color[3], set[i].wrap)
+    if set[i].header then state.header, state.index = set[i].text, count + i end
+  end
+  -- Show resizes the frame to the added lines.
+  pcall(tip.Show, tip)
+  state.count = Count(tip)
+end
+
+function S.Forget(name)
+  local state = S.watched[name]
+  if state then state.header, state.title, state.count = nil, nil, nil end
+end
+
+-- A child frame runs only while its tooltip is shown, and sees a refill of an
+-- already shown one.
+function S.Watch(name)
+  local tip = U.G(name)
+  if not tip or S.watched[name] then return end
+  local state = { tip = tip, name = name, numLines = tip.NumLines,
+                  regions = {}, getters = {} }
+  S.watched[name] = state
+  local ok, child = pcall(CreateFrame, "Frame", nil, tip)
+  if not ok or not child then return end
+  state.child = child
+  -- The write waits a frame, so the client's own filling is finished.
+  child:SetScript("OnShow", function() S.Forget(name) end)
+  child:SetScript("OnHide", function() S.Forget(name) end)
+  child:SetScript("OnUpdate", function() S.Apply(name) end)
+end
+
+local n
+for n = 1, table.getn(S.FRAMES) do S.Watch(S.FRAMES[n]) end

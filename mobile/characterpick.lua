@@ -13,9 +13,8 @@
 -- The picker ends when the spell stops waiting: the item was taken, the
 -- client asks "replace enchant?" or "bind?" (its popup must be in view), or
 -- the cast was given up elsewhere. A slot the client refuses leaves the spell
--- waiting, so the picker stays. A Character window it opened closes again;
--- a faded bag comes back (its alpha only, as barpicker.lua: hiding a docked
--- bag's merchant would end the merchant interaction).
+-- waiting, so the picker stays. A Character window it opened closes again,
+-- and the bag comes back.
 --
 -- Which slots: by item number for the families in GP.FAMILY (vanilla 1.12
 -- item data, not runtime-verified on this client); anything else, and every
@@ -199,8 +198,8 @@ end
 -- ---------------------------------------------------------------------------
 
 -- spec: texture, name (a link keeps its colour), title, set (GP.SetFor; nil
--- for every worn item), hide (a window faded meanwhile). False when no spell
--- waits or the window cannot show the player's own gear.
+-- for every worn item), bags (standalone inventory), fade (a docked owner).
+-- False when no spell waits or the window cannot show the player's own gear.
 function GP.Start(spec)
   local CH = GP.CH
   if type(spec) ~= "table" or GP.spec or not GP.Waiting() then return false end
@@ -225,9 +224,14 @@ function GP.Start(spec)
   -- A link's own colour, without its brackets.
   local name = type(spec.name) == "string" and string.gsub(spec.name, "|H.-|h%[(.-)%]|h", "%1") or ""
   GP.M.bags.FitText(GP.name, name, GP.room)
-  if spec.hide then
-    spec.alpha = spec.hide:GetAlpha()
-    spec.hide:SetAlpha(0)
+  -- A transparent Inventory still sits above Character and can take its taps.
+  if spec.bags and spec.bags.frame:IsShown() then
+    spec.bagsWereShown = true
+    spec.bags.Close()
+  end
+  if spec.fade then
+    spec.alpha = spec.fade:GetAlpha()
+    spec.fade:SetAlpha(0)
   end
   GP.banner:Show()
   GP.nextRead = nil
@@ -243,13 +247,17 @@ function GP.Finish()
   GP.ticker:Hide()
   if GP.banner then GP.banner:Hide() end
   GP.Unpaint()
-  if spec.hide then pcall(spec.hide.SetAlpha, spec.hide, spec.alpha or 1) end
   if spec.opened then
     GP.CH:Close()
   elseif spec.page and GP.CH.page ~= spec.page then
     GP.CH.page = spec.page
     GP.CH.dirty = true
   end
+  if spec.bagsWereShown then
+    spec.bags.dirty = true
+    spec.bags.frame:Show()
+  end
+  if spec.fade then pcall(spec.fade.SetAlpha, spec.fade, spec.alpha or 1) end
 end
 
 function GP.Cancel()

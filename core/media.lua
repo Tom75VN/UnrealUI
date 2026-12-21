@@ -617,6 +617,8 @@ M.modernWow.texture = {
   minimapSquareMask  = M.modernWow.path .. "minimap\\square-mask",
   minimapSquareFrame = M.modernWow.path .. "minimap\\square-frame",
   minimapTopPanel    = M.modernWow.path .. "minimap\\uiminimap_toppanel",
+  -- Unused since the native corpse pointer is the only one drawn; kept shipped
+  -- and attributed for a revert.
   minimapCorpseArrow = M.modernWow.path ..
                        "minimap\\uiminimap-corpse-arrow-frames",
   minimapPlayerArrow = M.modernWow.path ..
@@ -1113,18 +1115,6 @@ M.playerArrow = {
   mobileMaxGrowth = 1.5,
   updateInterval = 0.05,
   parkOffset = -5000,
-}
-
-M.corpseArrow = {
-  texture = M.modernWow.texture.minimapCorpseArrow,
-  frames = 64,
-  columns = 8,
-  -- Retail's gold UI-HUD-Minimap-Arrow-Guard (45x37, user request), drawn at
-  -- the minimap player arrow's scale: its 45-texel width becomes 27 * 0.8.
-  visibleSize = 27 * 0.8,
-  textureSize = 27 * 0.8 * 64 / 45,
-  -- Zone-map width over height, used only when WorldMapButton is unreadable.
-  mapAspect = 1.5,
 }
 
 -- Bottom window tabs from ui/frame-tabs.tga (64x256). Cells are measured off

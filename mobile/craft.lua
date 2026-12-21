@@ -625,7 +625,7 @@ function CR.ReadTip(tip, method, index)
       table.insert(lines, line)
     end
   end
-  return lines
+  return UnrealUI.itemSets.Extend(tip, lines)
 end
 
 function CR.TipLines(index)
@@ -1921,6 +1921,13 @@ function CR.TargetInfo(t)
     if type(link) ~= "string" or link == "" then return nil end
     return link, CR.Read("GetInventoryItemTexture", "player", t.slot)
   end
+  if t.kind == "trade" then
+    -- The other trader's item (trade.lua).
+    local link = CR.Read("GetTradeTargetItemLink", t.slot)
+    if type(link) ~= "string" or link ~= t.link then return nil end
+    local _, texture = CR.Read("GetTradeTargetItemInfo", t.slot)
+    return link, texture
+  end
   local link = M.ContainerSlotLink(t.bag, t.slot)
   if not link or link ~= t.link then return nil end
   return link, (M.ContainerSlotInfo(t.bag, t.slot))
@@ -2193,7 +2200,7 @@ function CR:Open(kind)
     self.openName = name
     self.shown = true
     self.selected, self.cast, self.targeting, self.pageKey = nil, nil, nil, nil
-    self.nativeSeen = nil
+    self.nativeSeen, self.traded = nil, nil
     self.openedAt = GetTime()
     self.count = 1
     self.reveal = true
@@ -2272,6 +2279,10 @@ function CR:SetTargeting(on)
     self:TargetBanner()
   else
     CR.Show(self.banner, false)
+    if self.traded then
+      self:Dismiss()
+      return
+    end
     local kind = self.kind
     if CR.NativeShown(kind) == false and self.nativeSeen then
       -- The session ended while the player was choosing the item.
@@ -2299,7 +2310,11 @@ function CR:TargetBanner()
     local link = CR.TargetInfo(target)
     if link and not CR.Truthy((CR.Read("CursorHasItem"))) then
       self.picked = true
-      if target.kind == "worn" then
+      if target.kind == "trade" then
+        -- Cast when both accept: back to the trade window afterwards.
+        self.traded = true
+        CR.Read("ClickTargetTradeButton", target.slot)
+      elseif target.kind == "worn" then
         CR.Read("PickupInventoryItem", target.slot)
       else
         M.PickupContainerSlot(target.bag, target.slot)

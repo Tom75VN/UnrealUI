@@ -2398,11 +2398,25 @@ local function UpdateSlot(button)
 
   -- GetActionCount supplies item stacks. Reagent spells report zero here, so
   -- their localized tooltip reagent is counted from bags instead.
+  -- A consumable the bags have run out of keeps its icon, and nothing says
+  -- IsUsableAction refuses it here, so UpdateUsable greys it from this flag.
+  -- An equipped one (thrown weapon) is not out of stock.
+  local n = not button.uuiEmpty and tonumber(Call("GetActionCount", slot))
+  local depleted = false
+  if n == 0 then
+    local consumable = Call("IsConsumableAction", slot)
+    local equipped = Call("IsEquippedAction", slot)
+    depleted = consumable and consumable ~= 0 and
+               not (equipped and equipped ~= 0) and true or false
+  end
+  button.uuiDepleted = depleted
+
   local count = ""
   if cfg.showCount then
-    local n = tonumber(Call("GetActionCount", slot))
     if n and n > 0 then
       count = tostring(n)
+    elseif depleted then
+      count = "0"
     else
       local reagentCount = reagent.GetCount(slot)
       if reagentCount ~= nil then count = tostring(reagentCount) end
@@ -2452,7 +2466,9 @@ local function UpdateUsable(button)
   -- cooldowns are excluded the same way the countdown number excludes them
   -- (button.uuiCdActive is false for those), so the icon does not flash red on
   -- every global-cooldown press.
-  if button.uuiCdActive then
+  if button.uuiDepleted then
+    color = COLOR.unusable
+  elseif button.uuiCdActive then
     color = COLOR.cooldown
   else
     -- Range is checked first so an out-of-range spell reads as red rather than

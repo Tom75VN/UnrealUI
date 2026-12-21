@@ -1,7 +1,9 @@
 -- unrealUI :: modules/playerarrow.lua
 
 -- Mobile client: only the world-map arrow is replaced (the native one is tiny
--- on a phone); the minimap keeps its native player and corpse arrows.
+-- on a phone); the minimap keeps its native player arrow. The corpse pointer
+-- is native everywhere: it cannot be removed, so no second one is drawn
+-- (knowledge.json / minimap.corpse_pointer_not_removable).
 if not UnrealUI then return end
 local U = UnrealUI
 local M = U.media
@@ -58,17 +60,6 @@ local function FacingCell()
   local cell = math.floor(facing / turn * M.playerArrow.frames + 0.5)
   if cell >= M.playerArrow.frames then cell = 0 end
   return cell
-end
-
-local function Atan2(y, x)
-  if x > 0 then return math.atan(y / x) end
-  if x < 0 then
-    if y >= 0 then return math.atan(y / x) + math.pi end
-    return math.atan(y / x) - math.pi
-  end
-  if y > 0 then return math.pi / 2 end
-  if y < 0 then return -math.pi / 2 end
-  return 0
 end
 
 -- Mobile: the map zoom is unrealMap's, or else mobile/worldmapzoom.lua's.
@@ -172,88 +163,12 @@ local function BuildWorldMapDriver()
   return driver
 end
 
--- The native corpse pointer cannot be removed on this client: SetArrowModel,
--- SetIconTexture and SetBlipTexture leave it unchanged and no other Minimap
--- method or widget reaches it (knowledge.json /
--- minimap.corpse_pointer_not_removable). The gold arrow is drawn beside it.
-local function HideCorpseArrow()
-  if state.corpse then state.corpse:Hide() end
-end
-
-local function UpdateCorpseArrow()
-  local frame = state.corpse
-  local minimap = U.G("Minimap")
-  local layout = M.corpseArrow
-  local isDead = U.G("UnitIsDeadOrGhost")
-  local getPlayer = U.G("GetPlayerMapPosition")
-  local getCorpse = U.G("GetCorpseMapPosition")
-  if not frame or not minimap or not layout or type(isDead) ~= "function" or
-     type(getPlayer) ~= "function" or type(getCorpse) ~= "function" then
-    HideCorpseArrow()
-    return
-  end
-
-  local deadOK, dead = pcall(isDead, "player")
-  local playerOK, playerX, playerY = pcall(getPlayer, "player")
-  local corpseOK, corpseX, corpseY = pcall(getCorpse)
-  local width = NumberMethod(minimap, "GetWidth")
-  local height = NumberMethod(minimap, "GetHeight")
-  if not deadOK or not dead or not playerOK or not corpseOK or
-     type(playerX) ~= "number" or type(playerY) ~= "number" or
-     type(corpseX) ~= "number" or type(corpseY) ~= "number" or
-     not width or not height or width <= 0 or height <= 0 or
-     (playerX <= 0 and playerY <= 0) or
-     (corpseX <= 0 and corpseY <= 0) then
-    HideCorpseArrow()
-    return
-  end
-
-  -- Map UVs are not square: a zone map spans about 1.5 times as many yards
-  -- across as down, so scale each axis by the map canvas before the bearing.
-  local canvas = U.G("WorldMapButton")
-  local mapWidth = NumberMethod(canvas, "GetWidth")
-  local mapHeight = NumberMethod(canvas, "GetHeight")
-  if not mapWidth or not mapHeight or mapWidth <= 0 or mapHeight <= 0 then
-    mapWidth, mapHeight = layout.mapAspect, 1
-  end
-  local dx = (corpseX - playerX) * mapWidth
-  local dy = (corpseY - playerY) * mapHeight
-  if dx == 0 and dy == 0 then
-    HideCorpseArrow()
-    return
-  end
-  local turn = math.pi * 2
-  local angle = Atan2(-dx, -dy)
-  if angle < 0 then angle = angle + turn end
-  local cell = math.floor(angle / turn * layout.frames + 0.5)
-  if cell >= layout.frames then cell = 0 end
-  if cell ~= state.corpseCell then
-    state.corpseCell = cell
-    SetCell(frame.arrow, cell, layout)
-  end
-
-  local inset = layout.visibleSize / 2
-  local dirX, dirY = -math.sin(angle), math.cos(angle)
-  -- A square minimap (modules/minimap.lua) puts the rim on the square's edge.
-  local stretch = 1
-  if type(U.MinimapIsSquare) == "function" and U.MinimapIsSquare() then
-    local edge = math.max(math.abs(dirX), math.abs(dirY))
-    if edge > 0 then stretch = 1 / edge end
-  end
-  frame:ClearAllPoints()
-  frame:SetPoint("CENTER", minimap, "CENTER",
-    dirX * stretch * (width / 2 - inset),
-    dirY * stretch * (height / 2 - inset))
-  frame:Show()
-end
-
 local function Refresh()
   local cell = FacingCell()
   if cell ~= nil and cell ~= state.cell then
     state.cell = cell
     if state.minimap then SetCell(state.minimap.arrow, cell) end
   end
-  UpdateCorpseArrow()
 end
 
 local function InstallWorldMapPark()
@@ -290,14 +205,6 @@ local function BuildMinimapArrow()
   return frame
 end
 
-local function BuildMinimapCorpseArrow()
-  local minimap = U.G("Minimap")
-  local layout = M.corpseArrow
-  if not minimap or not layout then return nil end
-  return MakeArrow("UnrealUIPlayerCorpseArrowMinimap", minimap,
-    layout.textureSize, layout.texture)
-end
-
 local function BuildWorldMapArrow()
   local canvas = U.G("WorldMapButton")
   if not canvas then return nil end
@@ -323,7 +230,6 @@ function ARROW:OnEnable()
 
   if not U.mobile then
     state.minimap = BuildMinimapArrow()
-    state.corpse = BuildMinimapCorpseArrow()
   end
   state.worldMap = BuildWorldMapArrow()
   if state.worldMap then
@@ -336,7 +242,7 @@ function ARROW:OnEnable()
     end
   end
 
-  if not state.minimap and not state.worldMap and not state.corpse then
+  if not state.minimap and not state.worldMap then
     U.Debug("player arrow: replacement unavailable; native arrows retained")
     return
   end
@@ -351,7 +257,7 @@ function ARROW:OnEnable()
     SetCell(state.worldMap.arrow, initialCell)
   end
   state.enabled = true
-  -- The shared updater only turns the minimap arrows.
+  -- The shared updater only turns the minimap arrow.
   if U.mobile then return end
   Refresh()
   U.RegisterUpdate("playerarrow.refresh", M.playerArrow.updateInterval, Refresh)

@@ -1643,6 +1643,12 @@ function WP.RaiseKeyboard()
   local keyboard = WP.U.G("GamepadKeyboardFrame")
   if keyboard then
     WP.raised = pcall(keyboard.SetFrameStrata, keyboard, "TOOLTIP")
+    -- Over a raised question too (popups.lua), whose edit box it types into.
+    local popups = WP.M.popups
+    if popups then
+      local ok, probe = pcall(keyboard.GetChildren, keyboard)
+      pcall(WP.M.bags.SetLevel, popups.LEVEL + 100, keyboard, ok and probe or nil)
+    end
   end
 end
 

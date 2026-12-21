@@ -133,8 +133,6 @@ function SD.UqItems()
   SD.UqSection(items, SD.L("SET_UQ_TRACKER"))
   SD.UqMobileToggle(items, "trackerMobileCompact", "MobileTracker",
     "SET_UQ_COMPACT", "SET_UQ_COMPACT_HINT")
-  SD.UqMobileToggle(items, "trackerMobileJournal", "MobileJournal",
-    "SET_UQ_JOURNAL", "SET_UQ_JOURNAL_HINT")
   SD.UqToggle(items, "trackerCurrentZoneOnly", "SETTINGS_TRACKER_CURRENT_ZONE")
   SD.UqToggle(items, "trackerHideUnstartedQuests", "SETTINGS_TRACKER_HIDE_UNSTARTED")
   SD.UqToggle(items, "trackerProgressBar", "SETTINGS_TRACKER_PROGRESS_BAR")
