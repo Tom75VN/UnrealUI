@@ -225,20 +225,16 @@ end
 --
 -- Chosen by reaction (see "Reaction, remembered by creature name" below) and
 -- drawn in unrealUI's muted palette rather than the client's saturated
--- primaries. UnitTypeFromBarColor is UnrealPfUI's tint route; it only feeds
--- /uui np's report, because this client has no GetStatusBarColor.
+-- primaries. UnitTypeFromBarColor maps the client's own tint, read by
+-- reaction.BarTint.
 -- ---------------------------------------------------------------------------
-local UNIT_COLOR = {
-  ENEMY         = { 0.75, 0.27, 0.32, 1.00 },
-  NEUTRAL       = { 0.80, 0.72, 0.26, 1.00 },
-  FRIENDLY_NPC  = { 0.35, 0.66, 0.34, 1.00 },
-  FRIENDLY_UNIT = { 0.26, 0.50, 0.82, 1.00 },
-}
+local UNIT_COLOR = M.unitBar
 
 local function UnitTypeFromBarColor(r, g, b)
-  if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then
-    return nil
-  end
+  -- Not type(), a Lua wrapper here: this runs for every plate ten times a
+  -- second.
+  r, g, b = tonumber(r), tonumber(g), tonumber(b)
+  if not r or not g or not b then return nil end
   if r > 0.8 and g < 0.3 and b < 0.3 then return "ENEMY" end
   if r > 0.8 and g > 0.8 and b < 0.3 then return "NEUTRAL" end
   if r < 0.3 and g > 0.8 and b < 0.3 then return "FRIENDLY_NPC" end
@@ -300,11 +296,11 @@ end
 -- ---------------------------------------------------------------------------
 -- Reaction, remembered by creature name
 --
--- This client has no GetStatusBarColor (documented, and the /uui np dump read
--- nothing back on 2026-10-19), so a plate carries no reaction signal of its
--- own. A unit token does: the target and the mouseover are classified each
--- pass and remembered by name, and every plate with that name takes the same
--- colour. A name never seen keeps the hostile default.
+-- The client tints each plate's own bar by reaction, so that tint comes first
+-- (reaction.BarTint) and needs no hover. Names are the fallback for a tint that
+-- is missing or unmapped (grey: tapped): the target and the mouseover are
+-- classified each pass and remembered by name, and every plate with that name
+-- takes the same colour. A name never seen keeps the hostile default.
 -- ---------------------------------------------------------------------------
 -- player: name -> whether the unit seen live under it was a player, for the
 -- per-disposition health-bar hiding (style.IsPlayer).
@@ -417,10 +413,35 @@ local function Call(object, method)
   local ok = pcall(ReadMethod)
   local fn = readResult
   readTarget, readResult = nil, nil
-  if not ok or type(fn) ~= "function" then return nil end
+  -- No type() check: it is a Lua wrapper here, and pcall answers false for
+  -- anything that cannot be called.
+  if not ok or not fn then return nil end
   local ok2, a, b, c, d = pcall(fn, object)
   if not ok2 then return nil end
   return a, b, c, d
+end
+
+-- The same for a plate and its own parts, which last: the reader is held
+-- (U.Method, core/compat.lua), so the per-frame and 0.1s passes build nothing.
+local function Read(object, method)
+  if not object then return nil end
+  local fn = U.Method(object, method)
+  if not fn then return nil end
+  local ok, a, b, c, d = pcall(fn, object)
+  if not ok then return nil end
+  return a, b, c, d
+end
+
+-- The native fill tint, or nil. GetStatusBarColor only exists on client builds
+-- after 2026-10-19 (statusbar.getstatusbarcolor_missing); the fill texture's
+-- vertex colour is the route mobile/nameplates.lua reads.
+function reaction.BarTint(parts)
+  local bar = parts.healthbar
+  local r, g, b = Read(bar, "GetStatusBarColor")
+  if UnitTypeFromBarColor(r, g, b) then return r, g, b end
+  local r2, g2, b2 = Call(Call(bar, "GetStatusBarTexture"), "GetVertexColor")
+  if tonumber(r2) and tonumber(g2) and tonumber(b2) then return r2, g2, b2 end
+  return r, g, b
 end
 
 local function ObjectType(object)
@@ -554,6 +575,7 @@ local function MuteNativePlate(parts, plate, overlay)
   -- Native aura buttons may be added after the plate was first classified.
   -- Hide every direct native child while leaving UnrealUI's owned overlay.
   local ok, children = pcall(PackChildren, plate)
+  overlay.mutedKids = nil
   if not ok or type(children) ~= "table" then return end
 
   for i = 1, table.getn(children) do
@@ -566,6 +588,68 @@ local function MuteNativePlate(parts, plate, overlay)
     if child and not owned and not nativeBar then
       pcall(child.Hide, child)
       pcall(child.SetAlpha, child, 0)
+      if not overlay.mutedKids then overlay.mutedKids = {} end
+      table.insert(overlay.mutedKids, child)
+    end
+  end
+end
+
+-- The full MuteNativePlate walks every region and child of the plate and sets
+-- fonts, textures and sizes again. Run for each plate on every 0.1s refresh it
+-- was nearly all of this module's writes, and nearly all of them changed
+-- nothing. So, as on mobile (np.KeepMuted, mobile/nameplates.lua): in full
+-- when the plate shows or changes unit and once per MUTE_PERIOD; in between,
+-- only a known part the client brought back.
+style.MUTE_PERIOD = 1
+
+local function Visible(region)
+  return (tonumber(Read(region, "GetAlpha")) or 1) > 0
+end
+
+local function BarBack(bar)
+  return bar and (Visible(bar) or
+                  (tonumber(Read(bar, "GetHeight")) or 0) > 1 or
+                  (tonumber(Read(bar, "GetWidth")) or 0) > 1)
+end
+
+-- The client recolours the level text itself, which can bring its alpha back.
+-- A colour read without an alpha says nothing, so it counts as brought back.
+local function TextBack(region)
+  if Visible(region) then return true end
+  local _, _, _, alpha = Read(region, "GetTextColor")
+  return (tonumber(alpha) or 1) > 0
+end
+
+local function KeepMuted(overlay, name, count)
+  local parts, plate, now = overlay.parts, overlay.plate, GetTime()
+  if overlay.mutedName ~= (name or "") or now >= (overlay.muteAt or 0) or
+     overlay.mutedChildren ~= count then
+    overlay.mutedName = name or ""
+    overlay.muteAt = now + style.MUTE_PERIOD
+    overlay.mutedChildren = count
+    MuteNativePlate(parts, plate, overlay)
+    return
+  end
+  if BarBack(parts.healthbar) then MuteBar(parts.healthbar) end
+  if BarBack(parts.castbar) then MuteBar(parts.castbar) end
+  local i
+  for i = 1, table.getn(parts.textures) do
+    local region = parts.textures[i]
+    if region == parts.raidicon then
+      if region and Visible(region) then pcall(region.SetAlpha, region, 0) end
+    elseif region and (Visible(region) or Read(region, "GetTexture")) then
+      MuteTexture(region)
+    end
+  end
+  for i = 1, table.getn(parts.fontstrings) do
+    if TextBack(parts.fontstrings[i]) then MuteFontString(parts.fontstrings[i]) end
+  end
+  local kids = overlay.mutedKids
+  if not kids then return end
+  for i = 1, table.getn(kids) do
+    if Call(kids[i], "IsShown") then
+      pcall(kids[i].Hide, kids[i])
+      pcall(kids[i].SetAlpha, kids[i], 0)
     end
   end
 end
@@ -1350,17 +1434,20 @@ function style.RefreshGuild(overlay, name)
     guild = known
   end
   if overlay.textHidden then guild = nil end
-  local offset = style.BelowOffset(overlay, false)
-  local own = guild and type(U.PlayerGuild) == "function" and
-              U.PlayerGuild() == guild
-  local key = guild and (guild .. "|" .. offset .. (own and "|own" or "")) or
-              "none"
-  if key == overlay.cache.guild then return end
-  overlay.cache.guild = key
+  local cache = overlay.cache
   if not guild then
+    if cache.guild == false then return end
+    cache.guild = false
     label:Hide()
     return
   end
+  local offset = style.BelowOffset(overlay, false)
+  local own = type(U.PlayerGuild) == "function" and U.PlayerGuild() == guild
+  if guild == cache.guild and offset == cache.guildOffset and
+     own == cache.guildOwn then
+    return
+  end
+  cache.guild, cache.guildOffset, cache.guildOwn = guild, offset, own
   label:SetText("<" .. guild .. ">")
   pcall(label.SetTextColor, label,
         M.Unpack(own and M.color.guildOwn or M.color.textDim))
@@ -2402,8 +2489,8 @@ end
 local function ReadHealth(overlay)
   local bar = overlay.parts.healthbar
   if bar then
-    local value = tonumber(Call(bar, "GetValue"))
-    local minimum, maximum = Call(bar, "GetMinMaxValues")
+    local value = tonumber(Read(bar, "GetValue"))
+    local minimum, maximum = Read(bar, "GetMinMaxValues")
     minimum, maximum = tonumber(minimum), tonumber(maximum)
     if value and maximum and maximum > 0 then
       return value, (minimum or 0), maximum
@@ -2424,13 +2511,15 @@ local function RefreshPlate(overlay)
   local parts = overlay.parts
   local plate = overlay.plate
 
-  local visible = Call(plate, "IsVisible")
-  local plateAlpha = tonumber(Call(plate, "GetAlpha")) or 1
+  local visible = Read(plate, "IsVisible")
+  local plateAlpha = tonumber(Read(plate, "GetAlpha")) or 1
   if not visible or plateAlpha <= 0 then
     overlay.isTarget = false
     RefreshTargetAuras(overlay)
     if overlay.cache.visible ~= false then
       overlay.cache.visible = false
+      -- Muted in full again when it comes back.
+      overlay.mutedName = nil
       pcall(overlay.Hide, overlay)
     end
     return
@@ -2440,24 +2529,27 @@ local function RefreshPlate(overlay)
     pcall(overlay.Show, overlay)
   end
 
-  -- The client can repopulate recycled plates after adoption. Re-assert the
-  -- replacement so native art never draws underneath UnrealUI's overlay.
-  MuteNativePlate(parts, plate, overlay)
+  -- Read before the mute pass, which replaces the native fill.
+  local barType = UnitTypeFromBarColor(reaction.BarTint(parts))
 
   -- Re-resolve which fontstring is the level: plates are recycled onto new
   -- units, and a name that happens to be numeric is not worth guarding against
   -- once, only every pass.
   local a, b = parts.fontstrings[1], parts.fontstrings[2]
   if b then
-    if IsNumericText(Call(a, "GetText")) then
+    if IsNumericText(Read(a, "GetText")) then
       parts.level, parts.name = a, b
     else
       parts.name, parts.level = a, b
     end
   end
 
-  local name = Call(parts.name, "GetText")
-  local levelText = Call(parts.level, "GetText")
+  local name = Read(parts.name, "GetText")
+  local levelText = Read(parts.level, "GetText")
+
+  -- The client can repopulate recycled plates after adoption. Re-assert the
+  -- replacement so native art never draws underneath UnrealUI's overlay.
+  KeepMuted(overlay, name, Read(plate, "GetNumChildren"))
   -- WatchPlates compares against this to spot a plate recycled onto a new unit.
   overlay.cache.plateName = name
 
@@ -2483,7 +2575,7 @@ local function RefreshPlate(overlay)
   -- the target layout is a name row with nothing else in it, not an error.
   if overlay.level then
     local suffix = ""
-    if parts.levelicon and Call(parts.levelicon, "IsShown") then suffix = "+" end
+    if parts.levelicon and Read(parts.levelicon, "IsShown") then suffix = "+" end
 
     local text = ""
     if parts.level then text = (levelText or "??") .. suffix end
@@ -2493,20 +2585,22 @@ local function RefreshPlate(overlay)
     end
 
     -- Recoloured when the player levels too, not only when the text changes.
-    local colorKey = text .. ":" .. tostring(ApiNumber("UnitLevel", "player"))
-    if colorKey ~= overlay.cache.levelColor then
-      overlay.cache.levelColor = colorKey
+    local cache = overlay.cache
+    local playerLevel = ApiNumber("UnitLevel", "player")
+    if text ~= cache.levelColor or playerLevel ~= cache.levelColorFor then
+      cache.levelColor, cache.levelColorFor = text, playerLevel
       local r, g, b2 = DifficultyColor(levelText)
       pcall(overlay.level.SetTextColor, overlay.level, r, g, b2, 1)
     end
   end
 
-  -- Reaction: live for the target, then whatever the target or mouseover
-  -- last taught about this name (RefreshAll learns both first), then the
-  -- creature's base reaction from the bundled database. Resolved before the
-  -- health bar, whose visibility depends on it (style.HideHealth).
+  -- Reaction: live for the target, then the plate's own native tint, then
+  -- whatever the target or mouseover last taught about this name (RefreshAll
+  -- learns both first), then the creature's base reaction from the bundled
+  -- database. Resolved before the health bar, whose visibility depends on it
+  -- (style.HideHealth).
   local unitType = overlay.isTarget and reaction.Classify("target") or nil
-  unitType = unitType or (name and (reaction.byName[name] or
+  unitType = unitType or barType or (name and (reaction.byName[name] or
                                     style.CachedFriend(name) or
                                     reaction.FromDatabase(name))) or "ENEMY"
   overlay.cache.unitType = unitType
@@ -2545,17 +2639,23 @@ local function RefreshPlate(overlay)
           overlay.isTarget and "target" or "nameplate",
           name, tonumber(levelText), value - minimum, maximum - minimum)
       end
+      local text = ""
       if cfg.showHealthText and maximum > minimum then
         local perc = (value - minimum) / (maximum - minimum) * 100
-        overlay.healthText:SetText(style.HealthText(current, total, perc))
-      else
-        overlay.healthText:SetText("")
+        text = style.HealthText(current, total, perc)
+      end
+      if text ~= overlay.cache.healthText then
+        overlay.cache.healthText = text
+        overlay.healthText:SetText(text)
       end
     end
   else
     -- No health data, or hidden by option: the name/level row stands alone.
     overlay.health:Hide()
-    if overlay.healthText then overlay.healthText:SetText("") end
+    if overlay.healthText and overlay.cache.healthText ~= "" then
+      overlay.cache.healthText = ""
+      overlay.healthText:SetText("")
+    end
   end
 
   -- Target emphasis: everything else dimmed, the target outlined (or its
@@ -2674,10 +2774,25 @@ local function WatchPlates()
   for i = 1, table.getn(plateOrder) do
     local overlay = plateOrder[i]
     if overlay then
-      local visible = Call(overlay.plate, "IsVisible") and true or false
-      local changed = visible ~= overlay.cache.visible
+      local cache, plate = overlay.cache, overlay.plate
+      -- The overlay holds its two readers: this is two calls per plate on
+      -- every frame.
+      if not overlay.readVisible then
+        overlay.readVisible = U.Method(plate, "IsVisible")
+      end
+      local ok, visible = pcall(overlay.readVisible, plate)
+      visible = ok and visible and true or false
+      local changed = visible ~= cache.visible
       if not changed and visible then
-        changed = Call(overlay.parts.name, "GetText") ~= overlay.cache.plateName
+        local label = overlay.parts.name
+        if label ~= overlay.readLabel then
+          overlay.readLabel = label
+          overlay.readText = label and U.Method(label, "GetText")
+        end
+        local text
+        ok, text = pcall(overlay.readText, label)
+        if not ok then text = nil end
+        changed = text ~= cache.plateName
       end
       if visible and overlay.cache.visible == false then
         pcall(NoteReuse, overlay.parts)
@@ -2771,7 +2886,7 @@ function U.NameplateReport()
       -- The raw tint is printed when it does not map to a known unit type: an
       -- unrecognised triple is the thing that would silently colour every plate
       -- hostile, so it has to be readable rather than inferred.
-      local r, g, b = Call(parts.healthbar, "GetStatusBarColor")
+      local r, g, b = reaction.BarTint(parts)
       local mapped = UnitTypeFromBarColor(r, g, b)
       if mapped then
         report.sample.barColor = mapped
@@ -2906,7 +3021,10 @@ local function DumpPlates()
       local parts = overlay.parts or {}
       local value, minimum, maximum = ReadHealth(overlay)
       local nativeName = Call(parts.name, "GetText")
+      local r, g, b = reaction.BarTint(parts)
       table.insert(out, {
+        barType = UnitTypeFromBarColor(r, g, b) or "unmapped",
+        barTint = { r = r, g = g, b = b },
         learnedType = nativeName and reaction.byName[nativeName] or "unseen",
         drawnType = overlay.cache and overlay.cache.unitType,
         targetReaction = overlay.isTarget and
@@ -3057,41 +3175,5 @@ function NP:OnEnable()
   U.RegisterUpdate("nameplates.watch", 0, function()
     if U.PerfDisabled and U.PerfDisabled("plates") then return end
     WatchPlates()
-  end)
-end
-
--- TEMP difficulty-colour probe (remove after reading UnrealUIDiagDB.diffColor).
-do
-  U.RegisterEvent("PLAYER_ENTERING_WORLD", function()
-    if type(UnrealUIDiagDB) ~= "table" then return end
-    local out = { marker = "dc1", at = date and date("%Y-%m-%d %H:%M:%S") or "?" }
-    out.GetDifficultyColor = type(GetDifficultyColor)
-    out.GetQuestDifficultyColor = type(GetQuestDifficultyColor)
-    out.QuestDifficultyColor = type(QuestDifficultyColor)
-    out.GetQuestGreenRange = type(GetQuestGreenRange)
-    out.IsAndroidClient = type(IsAndroidClient)
-    local pl = UnitLevel and UnitLevel("player") or 0
-    out.playerLevel = pl
-    local fns = { GetDifficultyColor = GetDifficultyColor,
-                  GetQuestDifficultyColor = GetQuestDifficultyColor }
-    local name, fn
-    for name, fn in pairs(fns) do
-      if type(fn) == "function" then
-        local d
-        for d = -10, 10, 1 do
-          local ok, a, b, c, e = pcall(fn, pl + d)
-          local s = tostring(ok) .. " " .. type(a)
-          if type(a) == "table" then
-            s = s .. " r=" .. tostring(a.r) .. " g=" .. tostring(a.g) ..
-                " b=" .. tostring(a.b) .. " font=" .. tostring(a.font)
-          else
-            s = s .. " " .. tostring(a) .. " " .. tostring(b) .. " " ..
-                tostring(c) .. " " .. tostring(e)
-          end
-          out[name .. "[" .. tostring(d) .. "]"] = s
-        end
-      end
-    end
-    UnrealUIDiagDB.diffColor = out
   end)
 end

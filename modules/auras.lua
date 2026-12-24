@@ -97,7 +97,7 @@
 --     OnUpdate. Refreshes run on U.RegisterUpdate.
 --   * knowledge.json / cooldown.model_swipe_not_rendered (BROKEN): the native
 --     Model/CooldownFrameTemplate swipe draws nothing here, which is why the
---     radial is U.CreateRadialWipe from core/style.lua -- the same hand-drawn
+--     radial is U.CreateRadialWipe from core/style.lua -- the same one-texture
 --     wipe the action buttons use, per the request that these icons match them.
 --   * Icons accept hover only to populate the shared GameTooltip; they have no
 --     click handler. Party icons sit wholly outside the unit button, so the
@@ -367,9 +367,11 @@ end
 -- With the UnitAura port (U.ReadUnitAura) the same slot also carries its name,
 -- so no tooltip is armed, plus duration/expirationTime and whether the aura is
 -- the player's own. Returns texture, count, debuffType, name, duration,
--- expirationTime, mine; the last four are nil on the 1.12 path.
-local function ReadAura(unit, index, harmful)
-  if U.UnitAuraReady() then
+-- expirationTime, mine; the last four are nil on the 1.12 path. `ready` is
+-- U.UnitAuraReady(), passed by a caller that reads a whole row.
+local function ReadAura(unit, index, harmful, ready)
+  if ready == nil then ready = U.UnitAuraReady() end
+  if ready then
     local name, texture, count, debuffType, duration, expires, mine =
       U.ReadUnitAura(unit, index, harmful)
     if not name then return nil end
@@ -900,7 +902,7 @@ local function CreateIcon(row, index)
   end
   icon.overlay = overlay
 
-  -- The same hand-drawn radial the action buttons use. BACKGROUND within the
+  -- The same radial the action buttons use. BACKGROUND within the
   -- raised frame keeps the number and the stack count on top of it.
   icon.wipe = U.CreateRadialWipe(overlay, {
     size = row.modernWowAuraChrome and size or size - 2,
@@ -954,21 +956,35 @@ local function CreateIcon(row, index)
   return icon
 end
 
+-- Anchors `frame` by one point, only when that point differs from the last one
+-- given here: a refresh re-derives the same place several times a second, and
+-- moving a row makes the client lay out every icon below it again. Rows, icons
+-- and sample cells are anchored nowhere else.
+local function AnchorAt(frame, point, relative, relativePoint, x, y)
+  if frame.uuiAtX == x and frame.uuiAtY == y and
+     frame.uuiAtPoint == point and frame.uuiAtFrame == relative and
+     frame.uuiAtTo == relativePoint then return end
+  frame.uuiAtPoint = nil
+  frame:ClearAllPoints()
+  frame:SetPoint(point, relative, relativePoint, x, y)
+  frame.uuiAtX, frame.uuiAtY = x, y
+  frame.uuiAtFrame, frame.uuiAtTo = relative, relativePoint
+  frame.uuiAtPoint = point
+end
+
 -- Places one icon in the grid. The near row always sits against the frame
 -- edge closest to it (top edge when shown above, bottom edge when shown
 -- below) and further rows stack away from the frame, so that edge stays put
 -- no matter how many auras are up.
 local function PlaceIcon(row, icon, slot, size, spacing, perRow, below)
   if row.beside then
-    icon:ClearAllPoints()
-    icon:SetPoint("LEFT", row, "LEFT", (slot - 1) * (size + spacing), 0)
+    AnchorAt(icon, "LEFT", row, "LEFT", (slot - 1) * (size + spacing), 0)
     return
   end
 
   local column = math.mod(slot - 1, perRow)
   local line = math.floor((slot - 1) / perRow)
 
-  icon:ClearAllPoints()
   -- Nameplate rows grow away from the bar, from the chosen corner inward.
   if row.nameplate then
     local corner = row.nameplateCorner or "TOPLEFT"
@@ -978,26 +994,24 @@ local function PlaceIcon(row, icon, slot, size, spacing, perRow, below)
     local y = line * (size + spacing)
     if bottom then
       if right then
-        icon:SetPoint("TOPRIGHT", row, "TOPRIGHT", -x, -y)
+        AnchorAt(icon, "TOPRIGHT", row, "TOPRIGHT", -x, -y)
       else
-        icon:SetPoint("TOPLEFT", row, "TOPLEFT", x, -y)
+        AnchorAt(icon, "TOPLEFT", row, "TOPLEFT", x, -y)
       end
     elseif right then
-      icon:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -x, y)
+      AnchorAt(icon, "BOTTOMRIGHT", row, "BOTTOMRIGHT", -x, y)
     else
-      icon:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", x, y)
+      AnchorAt(icon, "BOTTOMLEFT", row, "BOTTOMLEFT", x, y)
     end
     return
   end
 
   if below then
-    icon:SetPoint("TOPLEFT", row, "TOPLEFT",
-                  column * (size + spacing),
-                  -line * (size + spacing))
+    AnchorAt(icon, "TOPLEFT", row, "TOPLEFT",
+             column * (size + spacing), -line * (size + spacing))
   else
-    icon:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT",
-                  column * (size + spacing),
-                  line * (size + spacing))
+    AnchorAt(icon, "BOTTOMLEFT", row, "BOTTOMLEFT",
+             column * (size + spacing), line * (size + spacing))
   end
 end
 
@@ -1027,9 +1041,9 @@ local function DockedBelow(frame, anchor)
 end
 
 -- Anchors the row itself to the frame edge matching the current position
--- setting, `offset` units further out. Re-run every refresh (cheap, same
--- pattern as the geometry reads below) so a mid-session setting change takes
--- effect without a reload.
+-- setting, `offset` units further out. Re-run every refresh (AnchorAt writes
+-- only a place that changed) so a mid-session setting change takes effect
+-- without a reload.
 --
 -- The offset is how the target's two rows stack: buffs take the edge, debuffs
 -- are pushed out past whatever height the buffs ended up needing. Anchoring
@@ -1052,13 +1066,12 @@ local function PositionRow(row, below, offset)
     local right = corner == "TOPRIGHT" or corner == "BOTTOMRIGHT"
     local gap = setting and tonumber(setting("auraGap")) or nil
     local distance = (gap or row.anchorOffsetY or 0) + offset
-    row:ClearAllPoints()
     if corner == "BOTTOMLEFT" or corner == "BOTTOMRIGHT" then
-      row:SetPoint(right and "TOPRIGHT" or "TOPLEFT", row.anchor,
-                   right and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, -distance)
+      AnchorAt(row, right and "TOPRIGHT" or "TOPLEFT", row.anchor,
+               right and "BOTTOMRIGHT" or "BOTTOMLEFT", 0, -distance)
     else
-      row:SetPoint(right and "BOTTOMRIGHT" or "BOTTOMLEFT", row.anchor,
-                   right and "TOPRIGHT" or "TOPLEFT", 0, distance)
+      AnchorAt(row, right and "BOTTOMRIGHT" or "BOTTOMLEFT", row.anchor,
+               right and "TOPRIGHT" or "TOPLEFT", 0, distance)
     end
     return
   end
@@ -1079,6 +1092,7 @@ local function PositionRow(row, below, offset)
 
       local native = U.G(nativeName)
       if native and type(row.SetPoint) == "function" then
+        row.uuiAtPoint = nil   -- not placed by AnchorAt
         row:ClearAllPoints()
         local ok = pcall(row.SetPoint, row, "BOTTOMLEFT", native,
                          "TOPLEFT", 0, y)
@@ -1093,23 +1107,22 @@ local function PositionRow(row, below, offset)
 
   row.uuiClassicAnchorName = nil
   row.uuiClassicAnchorY = nil
-  row:ClearAllPoints()
   if row.beside and type(U.PartyHorizontal) == "function" and
      U.PartyHorizontal() then
     -- A neighbour stands beside the frame, so the two lines go under it.
     local layout = row.anchor.uuiAuraLayout
     local line = (row.size or PARTY_SIZE) * PartyIconScale(row) *
                  (tonumber(layout and layout.iconScale) or 1) + 2
-    row:SetPoint("TOPLEFT", row.anchor, "BOTTOMLEFT", 0,
-                 -(ROW_GAP + (tonumber(row.anchor.uuiAuraBottomOffset) or 0) +
-                   (row.harmful and 0 or line)))
+    AnchorAt(row, "TOPLEFT", row.anchor, "BOTTOMLEFT", 0,
+             -(ROW_GAP + (tonumber(row.anchor.uuiAuraBottomOffset) or 0) +
+               (row.harmful and 0 or line)))
     return
   end
   if row.beside then
     local rightOffset = tonumber(row.anchor.uuiAuraRightOffset) or 0
     -- The two lines' offsets grow with the icons so they never overlap.
-    row:SetPoint("LEFT", row.anchor, "RIGHT", ROW_GAP + rightOffset,
-                 (row.besideY or 0) * PartyIconScale(row))
+    AnchorAt(row, "LEFT", row.anchor, "RIGHT", ROW_GAP + rightOffset,
+             (row.besideY or 0) * PartyIconScale(row))
     return
   end
 
@@ -1130,8 +1143,8 @@ local function PositionRow(row, below, offset)
                                 (layout.belowLeft or layout.left)) or 0
     local belowTop = tonumber(layout and layout.belowTop)
     if belowTop then
-      row:SetPoint("TOPLEFT", row.anchor, "TOPLEFT", leftOffset,
-                   belowTop - offset)
+      AnchorAt(row, "TOPLEFT", row.anchor, "TOPLEFT", leftOffset,
+               belowTop - offset)
     else
       -- An undressed theme publishes no position, so `modern` and
       -- `classic-wow` keep the original target-of-target clearance rather than
@@ -1143,8 +1156,8 @@ local function PositionRow(row, below, offset)
         anchor = row.anchor
       end
       local bottomOffset = tonumber(anchor.uuiAuraBottomOffset) or 0
-      row:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", leftOffset,
-                   -(ROW_GAP + offset + bottomOffset))
+      AnchorAt(row, "TOPLEFT", anchor, "BOTTOMLEFT", leftOffset,
+               -(ROW_GAP + offset + bottomOffset))
     end
   else
     local topOffset = tonumber(row.anchor.uuiAuraTopOffset) or 0
@@ -1159,8 +1172,8 @@ local function PositionRow(row, below, offset)
     local y = tonumber(row.anchor.uuiAuraLayout and
                        row.anchor.uuiAuraLayout.top)
     if not y then y = ROW_GAP + topOffset end
-    row:SetPoint("BOTTOMLEFT", row.anchor, "TOPLEFT", leftOffset,
-                 y + offset + comboOffset)
+    AnchorAt(row, "BOTTOMLEFT", row.anchor, "TOPLEFT", leftOffset,
+             y + offset + comboOffset)
   end
 end
 
@@ -1377,10 +1390,11 @@ function U.TrackTargetDebuffs(state)
 
   passCount = passCount + 1
   local pass = passCount
+  local ready = U.UnitAuraReady()
   local i
   for i = 1, MAX_DEBUFF_SLOTS do
     local texture, count, _, name, duration, expires, mine =
-      ReadAura("target", i, true)
+      ReadAura("target", i, true, ready)
     local witnessed = continuous and i <= prevDepth and
                       state.slotTex[i] ~= texture
     state.slotTex[i] = texture
@@ -1629,7 +1643,8 @@ local function RefreshRow(row, offset)
 
   -- Without UnitAura the caster is unknown, so everything stays drawn. A
   -- self-target reads GetPlayerBuff, which has no caster either.
-  local onlyMine = not native and WantsOnlyMine(row) and U.UnitAuraReady()
+  local ready = not native and U.UnitAuraReady()
+  local onlyMine = ready and WantsOnlyMine(row)
 
   passCount = passCount + 1
   local pass = passCount
@@ -1644,7 +1659,7 @@ local function RefreshRow(row, offset)
         ReadPlayerAura(i, row.harmful)
     else
       texture, count, debuffType, name, duration, expires, mine =
-        ReadAura(row.unit, i, row.harmful)
+        ReadAura(row.unit, i, row.harmful, ready)
       -- The player's own aura on another unit carries the client's timer.
       if mine then timeLeft = U.UnitAuraTimeLeft(duration, expires, now) end
     end
@@ -1796,6 +1811,21 @@ local function PetAurasShown(token)
   return false
 end
 
+local PARTY_TOKENS, PET_TOKENS = {}, {}
+do
+  local i
+  for i = 1, PARTY_COUNT do
+    PARTY_TOKENS[i], PET_TOKENS[i] = "party" .. i, "partypet" .. i
+  end
+end
+
+local function RefreshPartyMember(index, clearNames)
+  RefreshPartyUnit(PARTY_TOKENS[index], clearNames)
+  if PetAurasShown(PET_TOKENS[index]) then
+    RefreshPartyUnit(PET_TOKENS[index], clearNames)
+  end
+end
+
 -- The party half of this module, gated separately from "auras": core/perf.lua
 -- bisects the work that scales with the roster, and the player/target rows do
 -- not.
@@ -1805,11 +1835,19 @@ local function RefreshParty(clearNames)
   RefreshPartyUnit(PARTY_PLAYER_ROW, clearNames)
 
   local i
-  for i = 1, PARTY_COUNT do
-    RefreshPartyUnit("party" .. i, clearNames)
-    if PetAurasShown("partypet" .. i) then
-      RefreshPartyUnit("partypet" .. i, clearNames)
-    end
+  for i = 1, PARTY_COUNT do RefreshPartyMember(i, clearNames) end
+end
+
+-- The timed fallback: one member per call, the player's row first, so the
+-- whole block is still read once a second but never within one frame.
+local partyStep = 0
+local function RefreshPartyStep()
+  if U.PerfDisabled and U.PerfDisabled("partyaura") then return end
+  partyStep = math.mod(partyStep, PARTY_COUNT + 1) + 1
+  if partyStep == 1 then
+    RefreshPartyUnit(PARTY_PLAYER_ROW, false)
+  else
+    RefreshPartyMember(partyStep - 1, false)
   end
 end
 
@@ -2672,7 +2710,8 @@ function A:OnEnable()
   -- slower fallback is still required because the compact evidence has only
   -- captured the event for "target", not for party tokens, and party roster
   -- events are accepted but unobserved on this client.
-  U.RegisterUpdate("auras.party-refresh", 1.0, function() RefreshParty(false) end)
+  U.RegisterUpdate("auras.party-refresh", 1.0 / (PARTY_COUNT + 1),
+                   RefreshPartyStep)
 
   RefreshAll()
 end

@@ -130,7 +130,7 @@ function SD.AddonItems(items)
   local list = SD.U.addonList
   if not list then return end
   local known = list.Installed(list.LIST[1].folder) ~= nil
-  table.insert(items, { kind = "section", text = SD.UL("ADDONS_TITLE"),
+  table.insert(items, { kind = "section", text = SD.UL("ADDONS_LIST_TITLE"),
     note = known and list.CountText() or nil })
   local n
   for n = 1, table.getn(list.LIST) do

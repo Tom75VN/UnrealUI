@@ -105,6 +105,7 @@ end
 -- The flat themes keep whatever justification the client shipped, so this is
 -- applied through SetQuestFont's `align` flag rather than to every string.
 local function SetQuestFont(object, size, color, align)
+  if not object then return end
   local points = size or M.fontSize.normal
   U.SetStockFont(object, points, color or M.color.text)
 
@@ -203,7 +204,7 @@ end
 local function SetDetailVisible(show)
   if not frame or not detail then return end
 
-  detail.uuiUserHidden = show and nil or true
+  detail.uuiUserHidden = not show
   if show then
     pcall(detail.Show, detail)
     pcall(frame.SetWidth, frame, 676)

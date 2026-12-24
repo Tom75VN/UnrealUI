@@ -401,8 +401,10 @@ function H.Refresh()
 end
 
 H.driver = CreateFrame("Frame", nil, UIParent)
-H.driver:SetScript("OnUpdate", function(a, b)
-  H.elapsed = H.elapsed + (tonumber(b) or tonumber(arg1) or 0)
+H.driver:SetScript("OnUpdate", function()
+  local now = GetTime()
+  H.elapsed = H.elapsed + (now - (H.lastTick or now))
+  H.lastTick = now
   if H.elapsed < H.period then return end
   H.elapsed = 0
   local ok, err = pcall(H.Refresh)

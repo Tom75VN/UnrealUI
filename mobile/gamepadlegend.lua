@@ -541,11 +541,13 @@ if type(G.entriesFn) == "function" then
 end
 
 G.driver = CreateFrame("Frame")
-G.elapsed = 0
+G.lastTick = 0
+-- Off the clock: arg1 can hold the last event's text, an error to add
+-- (scripts.onupdate_elapsed_only_via_arg1).
 G.driver:SetScript("OnUpdate", function()
-  G.elapsed = G.elapsed + (arg1 or 0)
-  if G.elapsed < 0.05 then return end
-  G.elapsed = 0
+  local now = GetTime()
+  if now - G.lastTick < 0.05 then return end
+  G.lastTick = now
   G.Sync()
 end)
 G.driver:RegisterEvent("GAMEPAD_FAMILY_CHANGED")

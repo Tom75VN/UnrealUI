@@ -287,7 +287,7 @@ end
 -- the profile is loaded.
 function arc.Config()
   local U = UnrealUI
-  if not U or not U.db or type(U.ModuleConfig) ~= "function" then return nil end
+  if not U or not U.db or not U.ModuleConfig then return nil end
   return U.ModuleConfig("mobileSpells")
 end
 

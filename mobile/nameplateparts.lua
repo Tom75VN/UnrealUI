@@ -363,15 +363,21 @@ function np.RefreshGuild(overlay, name)
     own = guild and type(U.PlayerGuild) == "function" and U.PlayerGuild() == guild
   end
   if guild == "" or overlay.textHidden then guild = nil end
-  local offset = np.BelowOffset(overlay, false)
-  local key = guild and (guild .. "|" .. offset .. (own and "|own" or "")) or "none"
-  if key == overlay.cache.guild then return end
-  overlay.cache.guild = key
+  local cache = overlay.cache
   local label = overlay.guild
   if not guild then
+    if cache.guild == false then return end
+    cache.guild = false
     label:Hide()
     return
   end
+  local offset = np.BelowOffset(overlay, false)
+  own = own and true or false
+  if guild == cache.guild and offset == cache.guildOffset and
+     own == cache.guildOwn then
+    return
+  end
+  cache.guild, cache.guildOffset, cache.guildOwn = guild, offset, own
   label:SetText("<" .. guild .. ">")
   local c = own and np.GUILD_OWN or np.GUILD_OTHER
   label:SetTextColor(c[1], c[2], c[3], 1)

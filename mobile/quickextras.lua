@@ -5,6 +5,9 @@
 -- icon follow the state on the drawer's 0.25 s refresh. They are not client
 -- quick actions: no picker, no HUD pin.
 --
+-- The player frame's menu also gets "Clear Focus" while a focus is set (user
+-- request 2026-12-21).
+--
 -- Client evidence (compat DB): FocusUnit, ClearFocus, IsMounted, GetPlayerBuff
 -- and CancelPlayerBuff are documented only; UseContainerItem and a /cast line
 -- through RunMacroText work from an addon button. There is no Dismount global
@@ -178,6 +181,51 @@ qx.defs = {
   { column = 2, on = qx.Mounted, run = qx.ToggleMount,
     off = { "MOUNT", "mount" }, lit = { "DISMOUNT", "dismount" } },
 }
+
+-- Player menu --------------------------------------------------------------
+
+-- An own key, so none of the client's show rules applies to the row.
+qx.menuKey = "UNREALUI_CLEAR_FOCUS"
+
+-- Puts the row above Cancel, or takes it out, before the client builds the
+-- menu.
+function qx.MenuRow()
+  local menus = M.G("UnitPopupMenus")
+  local list = type(menus) == "table" and menus.SELF
+  if type(list) ~= "table" then return end
+  local n
+  for n = table.getn(list), 1, -1 do
+    if list[n] == qx.menuKey then table.remove(list, n) end
+  end
+  if not qx.Is("UnitExists", "focus") then return end
+  local at = table.getn(list)
+  if list[at] ~= "CANCEL" then at = at + 1 end
+  table.insert(list, at, qx.menuKey)
+end
+
+-- Runs at load: M.G and M.CallGlobal come with a later file (bagscore.lua).
+function qx.HookMenu()
+  local show = UnrealUI.G("UnitPopup_ShowMenu")
+  local buttons = UnrealUI.G("UnitPopupButtons")
+  if type(show) ~= "function" or type(buttons) ~= "table" then return end
+  local row = { text = "", dist = 0 }
+  buttons[qx.menuKey] = row
+  UnrealUI.SetG("UnitPopup_ShowMenu", function(menu, which, ...)
+    if which == "SELF" then
+      row.text = M.L("CLEAR_FOCUS")
+      pcall(qx.MenuRow)
+    end
+    return show(menu, which, ...)
+  end)
+  UnrealUI.PostHookGlobal("UnitPopup_OnClick", function()
+    local button = M.G("this")
+    if button and button.value == qx.menuKey then
+      M.CallGlobal("ClearFocus")
+    end
+  end)
+end
+
+qx.HookMenu()
 
 -- Buttons ----------------------------------------------------------------
 

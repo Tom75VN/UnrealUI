@@ -2750,8 +2750,12 @@ function R.Build()
 
   -- Runs only while the wheel is shown (a child of the hidden root is idle).
   local mover = CreateFrame("Frame", nil, root)
-  mover:SetScript("OnUpdate", function(a, b)
-    local dt = tonumber(b) or tonumber(arg1) or 0
+  mover:SetScript("OnUpdate", function()
+    -- Off the clock: arg1 holds the last event's argument on some frames
+    -- (scripts.onupdate_elapsed_only_via_arg1).
+    local now = GetTime()
+    local dt = now - (R.moverAt or now)
+    R.moverAt = now
     R.cdElapsed = (R.cdElapsed or 0) + dt
     if R.cdElapsed >= R.cdPeriod then
       R.cdElapsed = 0
@@ -2773,7 +2777,10 @@ function R.Build()
     if not R.AnimStep(R.animT) then R.animT = nil end
   end)
 
-  root:SetScript("OnShow", function() R.shade:Show() end)
+  root:SetScript("OnShow", function()
+    R.moverAt, R.rootAt = nil, nil
+    R.shade:Show()
+  end)
   root:SetScript("OnHide", function()
     R.shade:Hide()
     R.sub, R.parent, R.hover, R.focus, R.notice = nil, nil, nil, nil, nil
@@ -2790,8 +2797,10 @@ function R.Build()
     local delta = tonumber(b) or tonumber(arg1) or 0
     if delta > 0 then R.Turn(-1) elseif delta < 0 then R.Turn(1) end
   end)
-  root:SetScript("OnUpdate", function(a, b)
-    R.elapsed = R.elapsed + (tonumber(b) or tonumber(arg1) or 0)
+  root:SetScript("OnUpdate", function()
+    local now = GetTime()
+    R.elapsed = R.elapsed + (now - (R.rootAt or now))
+    R.rootAt = now
     if R.elapsed < R.period then return end
     local step = R.elapsed
     R.elapsed = 0

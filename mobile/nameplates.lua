@@ -1386,9 +1386,9 @@ function np.Refresh(overlay, hasTarget, targetName)
   end
   -- Recoloured when the player levels too, not only when the text changes.
   local okLevel, playerLevel = pcall(UnitLevel, "player")
-  local colorKey = level .. ":" .. tostring(okLevel and playerLevel or "")
-  if colorKey ~= cache.levelColor then
-    cache.levelColor = colorKey
+  playerLevel = okLevel and playerLevel or nil
+  if level ~= cache.levelColor or playerLevel ~= cache.levelColorFor then
+    cache.levelColor, cache.levelColorFor = level, playerLevel
     local r, g, b = np.DifficultyColor(levelText)
     overlay.level:SetTextColor(r, g, b, 1)
   end

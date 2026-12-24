@@ -2003,8 +2003,10 @@ function SB:DrawAssign(spell)
   if browse then return end
   local action = self:CurrentAction()
   local slotLine
+  local filled   -- something to clear (SB:ClearSlot)
   if pick and pick.swipe then
     local name = pick.swipe.get()
+    filled = name ~= nil
     slotLine = name and L("MOBILE_SPELLBOOK_NAMED_FILLED", pick.label or "", name)
       or L("MOBILE_SPELLBOOK_NAMED_EMPTY", pick.label or "")
   elseif fixed then
@@ -2018,6 +2020,7 @@ function SB:DrawAssign(spell)
     slotLine = name and L("MOBILE_SPELLBOOK_SLOT_FILLED", self.slot, name) or L("MOBILE_SPELLBOOK_SLOT", self.slot)
   end
   Fit(self.slotText, slotLine, spec.SLOT_SIZE, self.leftColumn, Color("cream"))
+  if not (pick and pick.swipe) then filled = SB.ActionIcon(action) ~= nil end
 
   local canAssign = spell ~= nil and not spell.passive
   -- A disabled gold button keeps the dark text; only the face dims (user request).

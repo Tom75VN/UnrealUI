@@ -285,7 +285,7 @@ local function CreateButton(index)
   -- client, so none is created -- the same removal modules/actionbar.lua made
   -- after actionbars.frame_cost_scales_with_regions priced a per-button render
   -- frame that produces no pixels. The cooldown a player can actually see is
-  -- unrealUI's own -- the hand-drawn radial wipe plus the countdown number,
+  -- unrealUI's own -- the radial wipe plus the countdown number,
   -- exactly as modules/actionbar.lua draws them on an action slot.
   --
   -- Both sit on a raised child frame for the reason that module raises its

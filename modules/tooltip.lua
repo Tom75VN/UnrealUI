@@ -702,8 +702,7 @@ end
 -- GameTooltipStatusBar reports a fixed 0-100 range rather than the unit's real
 -- pool (see this file's header), so its value is read as a fraction of that
 -- range, which is exactly the percentage the client keeps updating for every
--- unit -- player or not. The colour cannot come from the bar (no
--- GetStatusBarColor on this client), so it is resolved below instead.
+-- unit -- player or not. The colour is resolved from the unit below.
 function UpdateHealthFill(r, g, b)
   if not healthFill then return end
 
@@ -715,15 +714,9 @@ function UpdateHealthFill(r, g, b)
   -- re-sampled, and whether this pass may touch the fill's opacity at all.
   local fading = TooltipFading()
 
-  -- The colour is resolved here rather than read back from the native bar:
-  -- this client's StatusBar has SetStatusBarColor but no GetStatusBarColor
-  -- (documentation.json / widgets/StatusBar lists only GetMinMaxValues,
-  -- GetValue, SetMinMaxValues, SetOrientation, SetStatusBarColor,
-  -- SetStatusBarTexture, SetValue), so the read always failed and the fill
-  -- kept its plain white vertex colour over the grey bar texture. That is the
-  -- grey bar. The unit path passes the class colour in directly; everything
-  -- else takes unrealUI's semantic health colour, which is the green the
-  -- native fill was drawing before it was replaced.
+  -- A player takes the class colour (the unit path passes it in directly),
+  -- anything else the nameplates' reaction colour (user request, 2026-12-22).
+  -- The semantic health green is left for a unit with neither.
   --
   -- Nothing is re-resolved once the fade is running, and nothing is resolved
   -- without a live mouseover either: the subject is already gone by then, so
@@ -735,6 +728,9 @@ function UpdateHealthFill(r, g, b)
     if IsTruthy(Call("UnitIsPlayer", "mouseover")) then
       local _, classToken = Call("UnitClass", "mouseover")
       if type(classToken) == "string" then r, g, b = M.ClassColor(classToken) end
+    end
+    if type(r) ~= "number" then
+      r, g, b = M.ReactionBarColor(Call("UnitReaction", "mouseover", "player"))
     end
     if type(r) ~= "number" then
       r, g, b = M.color.health[1], M.color.health[2], M.color.health[3]
@@ -1221,8 +1217,10 @@ local comparePlacement = {}
 local COMPARE_HOSTS = { "GameTooltip", "ItemRefTooltip" }
 
 local function CompareVisible(frame)
-  if not frame or not frame.IsShown then return false end
-  local ok, shown = pcall(frame.IsShown, frame)
+  -- Asked every frame of three lasting tooltips: a held reader builds nothing.
+  local IsShown = frame and U.Method(frame, "IsShown")
+  if not IsShown then return false end
+  local ok, shown = pcall(IsShown, frame)
   if ok and shown then return true end
   return false
 end
@@ -1720,6 +1718,13 @@ local placement = {
   nativeButtonPrefixes = { "ActionButton", "BonusActionButton" },
 }
 
+-- Desktop: the box still hid the hovered creature, which extends well past
+-- the pointer, so it keeps further away on both axes (user report,
+-- 2026-12-21).
+if not U.IsMobileClient() then
+  placement.offset, placement.offsetX = 48, 96
+end
+
 function placement.Register()
   if placement.frame then return end
   local frame = CreateFrame("Frame", "UnrealUITooltipAnchor", UIParent)
@@ -1877,6 +1882,29 @@ function placement.ResetOverflowAllowance()
   placement.padX, placement.padY = 0, 0
 end
 
+-- The Read* functions are named so the per-frame pcalls build no closure.
+function placement.ReadEdges(tooltip)
+  return UIParent:GetLeft(), UIParent:GetBottom(),
+         tooltip:GetLeft(), tooltip:GetBottom(),
+         tooltip:GetWidth(), tooltip:GetHeight()
+end
+
+function placement.ReadCursorSpace(tooltip)
+  return UIParent:GetEffectiveScale(), UIParent:GetLeft(), UIParent:GetBottom(),
+         tooltip:GetWidth(), tooltip:GetHeight()
+end
+
+function placement.ReadButton(button)
+  return button:IsVisible(), button:GetEffectiveScale(),
+         button:GetLeft(), button:GetTop(),
+         button:GetWidth(), button:GetHeight()
+end
+
+function placement.MovePoint(tooltip, target, point)
+  tooltip:ClearAllPoints()
+  tooltip:SetPoint(point, target, point, 0, 0)
+end
+
 -- Fold whatever actually hangs off the screen back into the predicted box.
 --
 -- The prediction can be short: GameTooltip reports the size it had before the
@@ -1899,11 +1927,8 @@ function placement.NoteOverflow(tooltip)
   local point, relative = U.GetFramePoint(tooltip)
   if relative ~= placement.cursor or point ~= "BOTTOMLEFT" then return end
 
-  local ok, uiLeft, uiBottom, left, bottom, width, height = pcall(function()
-    return UIParent:GetLeft(), UIParent:GetBottom(),
-           tooltip:GetLeft(), tooltip:GetBottom(),
-           tooltip:GetWidth(), tooltip:GetHeight()
-  end)
+  local ok, uiLeft, uiBottom, left, bottom, width, height =
+    pcall(placement.ReadEdges, tooltip)
   if not ok or type(uiLeft) ~= "number" or type(uiBottom) ~= "number" or
      type(left) ~= "number" or type(bottom) ~= "number" or
      type(width) ~= "number" or width <= 0 or
@@ -1941,10 +1966,8 @@ function placement.CursorTarget(tooltip)
   -- scale conversion; dimensions go through the tooltip's ratio
   -- (frames.ui_scale_frame_anchor_space_ratio).
   local cx, cy = Call("GetCursorPosition")
-  local ok, uiScale, left, bottom, width, height = pcall(function()
-    return UIParent:GetEffectiveScale(), UIParent:GetLeft(), UIParent:GetBottom(),
-           tooltip:GetWidth(), tooltip:GetHeight()
-  end)
+  local ok, uiScale, left, bottom, width, height =
+    pcall(placement.ReadCursorSpace, tooltip)
   if not ok or type(cx) ~= "number" or type(cy) ~= "number" or
      type(uiScale) ~= "number" or uiScale <= 0 or
      type(left) ~= "number" or type(bottom) ~= "number" or
@@ -1993,24 +2016,29 @@ function placement.NativeActionButtonHovered()
 
   local cx, cy = Call("GetCursorPosition")
   if type(cx) ~= "number" or type(cy) ~= "number" then return false end
+  local names = placement.nativeButtonNames
   local p, i
-  for p = 1, table.getn(placement.nativeButtonPrefixes) do
-    for i = 1, 12 do
-      local button = U.G(placement.nativeButtonPrefixes[p] .. i)
-      if button then
-        local ok, visible, scale, left, top, width, height = pcall(function()
-          return button:IsVisible(), button:GetEffectiveScale(),
-                 button:GetLeft(), button:GetTop(),
-                 button:GetWidth(), button:GetHeight()
-        end)
-        if ok and visible and type(scale) == "number" and scale > 0 and
-           type(left) == "number" and type(top) == "number" and
-           type(width) == "number" and type(height) == "number" then
-          local x, y = cx / scale, cy / scale
-          if x >= left and x <= left + width and
-             y <= top and y >= top - height then
-            return true
-          end
+  if not names then
+    names = {}
+    for p = 1, table.getn(placement.nativeButtonPrefixes) do
+      for i = 1, 12 do
+        table.insert(names, placement.nativeButtonPrefixes[p] .. i)
+      end
+    end
+    placement.nativeButtonNames = names
+  end
+  for i = 1, table.getn(names) do
+    local button = U.G(names[i])
+    if button then
+      local ok, visible, scale, left, top, width, height =
+        pcall(placement.ReadButton, button)
+      if ok and visible and type(scale) == "number" and scale > 0 and
+         type(left) == "number" and type(top) == "number" and
+         type(width) == "number" and type(height) == "number" then
+        local x, y = cx / scale, cy / scale
+        if x >= left and x <= left + width and
+           y <= top and y >= top - height then
+          return true
         end
       end
     end
@@ -2078,10 +2106,7 @@ function placement.Apply(tooltip)
     placement.applying = false
     return
   end
-  local placed, err = pcall(function()
-    tooltip:ClearAllPoints()
-    tooltip:SetPoint(targetPoint, target, targetPoint, 0, 0)
-  end)
+  local placed, err = pcall(placement.MovePoint, tooltip, target, targetPoint)
   placement.applying = false
   if not placed then U.Debug("tooltip anchor: " .. tostring(err)) end
 end

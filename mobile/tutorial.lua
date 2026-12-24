@@ -322,4 +322,11 @@ T.driver:SetScript("OnEvent", function()
   T.Raise()
   T.Hook()
 end)
-T.driver:SetScript("OnUpdate", function() T.Step(arg1) end)
+-- Off the clock: arg1 can hold the last event's text, an error to add
+-- (scripts.onupdate_elapsed_only_via_arg1).
+T.driver:SetScript("OnUpdate", function()
+  local now = GetTime()
+  local elapsed = now - (T.lastTick or now)
+  T.lastTick = now
+  T.Step(elapsed)
+end)

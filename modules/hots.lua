@@ -257,8 +257,12 @@ local resolvedBuilt = false
 -- spellbook is not guaranteed readable at the moment this first runs, and
 -- U.SpellIconByName caches a miss as `false` -- without the retry, one early
 -- lookup would leave a healer with no indicators for the whole session. A
--- character who genuinely has no HoT re-checks a handful of cached table reads
--- per scan tick, which is not worth a flag to avoid.
+-- character who genuinely has no HoT is asked about for every party buff on
+-- every refresh, so the retry waits RESOLVE_RETRY seconds; the spellbook
+-- events below ask for one at once.
+local RESOLVE_RETRY = 2
+local resolveAt = 0
+
 local function BuildResolved()
   resolved = {}
   resolvedById = {}
@@ -295,10 +299,11 @@ local function BuildResolved()
   end
 
   resolvedBuilt = table.getn(resolved) > 0
+  resolveAt = GetTime() + RESOLVE_RETRY
 end
 
 local function Resolved()
-  if not resolvedBuilt then BuildResolved() end
+  if not resolvedBuilt and GetTime() >= resolveAt then BuildResolved() end
   return resolved
 end
 
@@ -1465,6 +1470,7 @@ function H:OnEnable()
   for i = 1, table.getn(invalidate) do
     U.RegisterEvent(invalidate[i], function()
       resolvedBuilt = false
+      resolveAt = 0
       slotNames = {}
     end)
   end

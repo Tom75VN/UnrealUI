@@ -357,25 +357,7 @@ function B.Register()
 end
 
 -- The anchor takes the grid's size; Edit Mode's handle covers it.
-function B.ProbeSave(key, value)
-  if type(UnrealUIDiagDB) ~= "table" then return end
-  UnrealUIDiagDB.absProbe = UnrealUIDiagDB.absProbe or {}
-  UnrealUIDiagDB.absProbe[key] = value
-end
 function B.Layout(n)
-  local ok, e = pcall(B.LayoutReal, n)
-  local info = debug.getinfo(math.abs, "S")
-  local g = B.Geometry(n)
-  B.ProbeSave("info" .. n, info.what .. " " .. tostring(info.source) .. ":" .. tostring(info.linedefined)
-    .. " w=" .. tostring(g.w) .. " h=" .. tostring(g.h) .. " shape=" .. tostring(g.shape)
-    .. " global=" .. tostring(math.abs == abs) .. " test=" .. tostring(select(2, pcall(math.abs, -1))))
-  if not ok then
-    local a = B.anchors[n]
-    B.ProbeSave("fail" .. n, tostring(e) .. " | ow=" .. tostring(a:GetWidth()) .. " oh=" .. tostring(a:GetHeight()))
-    error(e, 0)
-  end
-end
-function B.LayoutReal(n)
   local anchor = B.anchors[n]
   if not anchor then return end
   local g = B.Geometry(n)

@@ -24,11 +24,12 @@ function fx.Config()
   return M.unitFrame.barFX
 end
 
+-- Read on every frame a bar moves; tonumber, because type() is a Lua wrapper
+-- on this client (lua.type_is_client_lua_wrapper).
 function fx.Now()
-  if type(fx.getTime) ~= "function" then return nil end
+  if not fx.getTime then return nil end
   local ok, value = pcall(fx.getTime)
-  if not ok or type(value) ~= "number" then return nil end
-  return value
+  return ok and tonumber(value) or nil
 end
 
 function fx.Fraction(bar, value)
@@ -133,18 +134,27 @@ function fx.Tick()
   fx.lastTick = now
   if elapsed < 0 then elapsed = 0 end
 
+  -- The same for every bar of this frame.
+  local step = elapsed * (tonumber(cfg.approach) or 8)
+  if step >= 1 then step = 1 end
+  local snapBelow = tonumber(cfg.snapBelow) or 0
+  local cutoutDuration = tonumber(cfg.cutoutDuration) or 0.3
+  local cutoutAlpha = tonumber(cfg.cutoutAlpha) or 0.85
+  local cutoutR, cutoutG, cutoutB =
+    cfg.cutoutColor[1], cfg.cutoutColor[2], cfg.cutoutColor[3]
+  local pulseDuration = tonumber(cfg.pulseDuration) or 0.3
+  local pulseAlpha = tonumber(cfg.pulseAlpha) or 0.3
+
   local bar, state
   for bar, state in pairs(fx.bars) do
     local busy = false
 
     if state.display ~= state.target then
-      local step = elapsed * (tonumber(cfg.approach) or 8)
-      if step >= 1 then step = 1 end
       state.display = state.display + (state.target - state.display) * step
 
       local remaining = state.target - state.display
       if remaining < 0 then remaining = -remaining end
-      if remaining <= state.span * (tonumber(cfg.snapBelow) or 0) then
+      if remaining <= state.span * snapBelow then
         state.display = state.target
       end
 
@@ -162,10 +172,8 @@ function fx.Tick()
           entry.until_ = 0
           pcall(entry.texture.Hide, entry.texture)
         else
-          local progress = left / (tonumber(cfg.cutoutDuration) or 0.3)
-          U.SetColor(entry.texture, cfg.cutoutColor[1], cfg.cutoutColor[2],
-                     cfg.cutoutColor[3],
-                     (tonumber(cfg.cutoutAlpha) or 0.85) * progress)
+          U.SetColor(entry.texture, cutoutR, cutoutG, cutoutB,
+                     cutoutAlpha * left / cutoutDuration)
           busy = true
         end
       end
@@ -177,9 +185,7 @@ function fx.Tick()
         state.pulseUntil = 0
         pcall(state.pulse.Hide, state.pulse)
       else
-        local progress = left / (tonumber(cfg.pulseDuration) or 0.3)
-        U.SetColor(state.pulse, 1, 1, 1,
-                   (tonumber(cfg.pulseAlpha) or 0.3) * progress)
+        U.SetColor(state.pulse, 1, 1, 1, pulseAlpha * left / pulseDuration)
         busy = true
       end
     end

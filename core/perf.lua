@@ -931,7 +931,7 @@ end
 local BAR_WORK_KEYS = { "buttonVisits", "slotSweeps", "stateSweeps",
                         "gcdSweeps", "gcdVisits", "cooldownSweeps",
                         "cooldownVisits" }
-local WIPE_WORK_KEYS = { "applies", "rows", "writes", "gradients" }
+local WIPE_WORK_KEYS = { "applies", "writes" }
 
 -- Called on every phase change and once when the run stops, so the last phase
 -- is not lost. Visible bars/buttons are recorded as the phase's own figure
@@ -2030,7 +2030,7 @@ local function Report(handoff)
           U.Print("      " .. tostring(e.visibleButtons or 0) ..
                   " buttons, gcd " .. tostring(w.gcdSweeps or 0) ..
                   " sweeps / " .. tostring(w.gcdVisits or 0) ..
-                  " visits, wipe rows " .. tostring(w.rows or 0) ..
+                  " visits, wipe draws " .. tostring(w.applies or 0) ..
                   " -> writes " .. tostring(w.writes or 0))
           U.Print("      state+slot visits " .. tostring(w.buttonVisits or 0) ..
                   ", wipes built " .. tostring(e.builtWipes or 0) ..

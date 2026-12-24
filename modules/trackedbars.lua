@@ -466,28 +466,43 @@ function tb.PlaceItem(item, index, mt, content)
     item.pip:SetHeight(math.max(mt.barHeight - 2 * item.inset, 1))
     item.pip:SetPoint("CENTER", item.fill, "RIGHT", 0, 0)
   end
+  -- Its left edge follows the bar; tb.SetFill only sets the width.
+  local inset = item.inset or 0
+  item.fill:ClearAllPoints()
+  item.fill:SetPoint("TOPLEFT", item.bar, "TOPLEFT", inset, -inset)
+  item.fill:SetPoint("BOTTOMLEFT", item.bar, "BOTTOMLEFT", inset, inset)
   item.fraction = nil
+end
+
+-- `flag` is where the item remembers it: a texture may not take a field.
+function tb.ShowPart(item, part, flag, shown)
+  if item[flag] == shown then return end
+  item[flag] = shown
+  if shown then part:Show() else part:Hide() end
 end
 
 -- The fill is a plain texture sized to its extent, never the StatusBar widget
 -- (knowledge.json / statusbar.native_widget_fill_not_laid_out). The Retail
 -- atlas cell is cropped by the same fraction, as the swing bar does, so its
 -- gradient and end cap are revealed rather than squeezed.
+--
+-- Redrawn once it has moved by STEP units: a half-hour buff moves less than a
+-- hundredth of one per tick.
+tb.STEP = 0.05
+
 function tb.SetFill(item, fraction, live)
-  if item.fraction == fraction and item.live == live then return end
+  local width = item.barWidth - 2 * (item.inset or 0)
+  if item.fraction and item.live == live and
+     math.abs(item.fraction - fraction) * width < tb.STEP then return end
   item.fraction, item.live = fraction, live
 
-  local inset = item.inset or 0
-  local extent = (item.barWidth - 2 * inset) * fraction
+  local extent = width * fraction
   if extent < 1 then
-    item.fill:Hide()
-    item.pip:Hide()
+    tb.ShowPart(item, item.fill, "fillShown", false)
+    tb.ShowPart(item, item.pip, "pipShown", false)
     return
   end
 
-  item.fill:ClearAllPoints()
-  item.fill:SetPoint("TOPLEFT", item.bar, "TOPLEFT", inset, -inset)
-  item.fill:SetPoint("BOTTOMLEFT", item.bar, "BOTTOMLEFT", inset, inset)
   item.fill:SetWidth(extent)
 
   local cell = item.fillCell
@@ -497,8 +512,8 @@ function tb.SetFill(item, fraction, live)
                           (cell[1] + (cell[3] - cell[1]) * fraction) / sheet[1],
                           cell[2] / sheet[2], cell[4] / sheet[2])
   end
-  item.fill:Show()
-  if live then item.pip:Show() else item.pip:Hide() end
+  tb.ShowPart(item, item.fill, "fillShown", true)
+  tb.ShowPart(item, item.pip, "pipShown", live and true or false)
 end
 
 -- Seconds keep one decimal as the Cooldown Manager's readout does; minutes

@@ -71,7 +71,7 @@ end
 
 function A.CountText()
   local found, total = A.Count()
-  return U.L("ADDONS_COUNT", "|cff" .. A.GREEN_HEX .. found .. "|r", total)
+  return U.L("ADDONS_LIST_COUNT", "|cff" .. A.GREEN_HEX .. found .. "|r", total)
 end
 
 local function Label(owner, text, color, width, justify, size)
@@ -132,7 +132,7 @@ function A.BuildDesktop(parent, y, width)
   frame:SetWidth(width)
   frame:SetHeight(desk.header + table.getn(A.LIST) * desk.row + desk.footer)
 
-  Label(frame, U.L("ADDONS_TITLE"), M.color.accent, width - 200, "LEFT",
+  Label(frame, U.L("ADDONS_LIST_TITLE"), M.color.accent, width - 200, "LEFT",
         M.fontSize.normal):SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
   if A.Installed(A.LIST[1].folder) ~= nil then
     Label(frame, A.CountText(), M.color.textDim, 200, "RIGHT")

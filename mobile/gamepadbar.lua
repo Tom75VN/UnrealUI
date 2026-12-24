@@ -1507,7 +1507,6 @@ function bar.ReadContext()
     or other
   ctx.esc = why and true or false
   ctx.escMain = other and true or false
-  bar.escWhy = why
   -- The Quick Menu is open: its buttons are the pad's (quickpad.lua).
   -- An NPC dialogue is the same (dialogpad.lua), and the unit menu
   -- (gamepadmenu.lua): no press reaches the action bar while one is open.
@@ -1538,30 +1537,6 @@ end
 -- target (Forever: stop casting, else stop targeting, else clear target; the
 -- first two stay with Escape), X starts the attack on an attackable target
 -- (Forever calls AttackTarget, a toggle here: never while it runs).
--- TEMPORARY (B still opened the menu, user 2026-12-05): what B saw, in
--- UnrealUIDiagDB.gamepadB. Remove once read.
-function bar.DiagB(stage)
-  if type(UnrealUIDiagDB) ~= "table" then UnrealUIDiagDB = {} end
-  local list = UnrealUIDiagDB.gamepadB
-  if type(list) ~= "table" or list.marker ~= 1 then
-    list = { marker = 1 }
-    UnrealUIDiagDB.gamepadB = list
-  end
-  local binds = bar.M.gamepadBinds
-  local _, command = binds.Read(nil, "B")
-  local _, target = Api("UnitExists", "target")
-  local _, held = Api("GetGamepadHeldModifiers")
-  table.insert(list, {
-    stage = stage, t = GetTime(), command = tostring(command),
-    esc = bar.ctx.esc, why = tostring(bar.escWhy), attack = bar.ctx.attack,
-    bound = bar.bound, active = bar.active, applied = bar.applied,
-    hold = bar.hold, lb = bar.lb, done = tostring(binds.done),
-    target = Truthy(target), cursor = bar.Cursor(), held = tostring(held),
-    readyIn = bar.readyAt - GetTime(),
-  })
-  while table.getn(list) > 20 do table.remove(list, 1) end
-end
-
 function bar.Basic(id)
   -- LT and LT + RT carry their main actions on the client's LT layer.
   local apply = bar.applied
@@ -1799,7 +1774,6 @@ function bar.Press(id, down)
   if down then bar.flipAt = nil end
   -- LB used with another button is no tap: its bar shows at once.
   if down and id ~= "LB" and bar.lbAt then bar.lbAt, bar.dirty = nil, true end
-  if id == "B" then bar.DiagB(down and "down" or "up") end
   -- The Quick Menu takes every press but Start while open (quickpad.lua);
   -- a held button's release still counts, so it never stays down.
   local pad, dialogs, unitMenu = bar.M.quickPad, bar.M.dialogPad, bar.M.gamepadMenu

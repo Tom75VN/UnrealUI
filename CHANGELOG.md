@@ -4,6 +4,44 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
+### Added
+
+#### Mobile
+
+- Player frame menu: "Clear Focus" removes your focus.
+
+### Changed
+
+- Busy fights: buffs, health bars and nameplates are lighter on performance.
+- Action bars: lighter on performance during long cooldowns and while looting.
+
+#### Desktop
+
+- Tooltips following the cursor sit further away, so creatures stay visible.
+- Tooltips: the health bar is red, yellow or green for hostile, neutral or friendly creatures.
+
+### Fixed
+
+- Radial menu: its animation and cooldowns could stall for a moment.
+- Bag bar: its edit mode panel showed a code name instead of a help text.
+
+#### Desktop
+
+- Quest Log: the details pane you reopened closed again by itself.
+- AddOns window: its title and counter showed the text of another list.
+- Nameplates: some creatures showed the wrong reaction color until you hovered them.
+- Action bars: the cooldown sweep sat off its slot. It now fits the icon.
+
+#### Mobile
+
+- Spellbook: the "Clear Slot" button looked disabled even when the slot held a spell.
+
+#### Gamepad
+
+- Button hints and menus could stop updating for a moment.
+
 ## [0.18.1] - 2026-12-21
 
 ### Added

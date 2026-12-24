@@ -11,6 +11,48 @@ local U = UnrealUI
 local M = U.media
 
 -- ---------------------------------------------------------------------------
+-- Widget readers
+--
+-- On this client every read of a method off a widget (button.IsShown) builds a
+-- new 72-byte closure, while calling one already held builds nothing
+-- (knowledge.json / widgets.method_read_allocates_closure). Timers read
+-- thousands a second, and that garbage is collector work paid in the frame.
+--
+-- Only readers (Get*, Is*) are held. A writer is always read from the widget:
+-- hooks and addons replace those with a field of their own, which must be seen.
+-- A reader replaced the same way gives the same function twice and is not held.
+-- For lasting widgets only: GetRegions / GetChildren may hand out a fresh
+-- object on every call, which would only fill the cache.
+-- ---------------------------------------------------------------------------
+do
+  local LIMIT = 4096        -- widgets held, then the cache starts over
+  local held, count = {}, 0
+  local isReader = {}       -- method name -> whether it may be held
+
+  function U.Method(object, name)
+    local methods = held[object]
+    if methods and methods[name] then return methods[name] end
+    local reader = isReader[name]
+    if reader == nil then
+      reader = (string.find(name, "^Get") or string.find(name, "^Is")) and
+               true or false
+      isReader[name] = reader
+    end
+    if not reader then return object[name] end
+    local fn = object[name]
+    if not fn or fn == object[name] then return fn end
+    if not methods then
+      if count >= LIMIT then held, count = {}, 0 end
+      methods = {}
+      held[object] = methods
+      count = count + 1
+    end
+    methods[name] = fn
+    return fn
+  end
+end
+
+-- ---------------------------------------------------------------------------
 -- Numeric helpers
 -- ---------------------------------------------------------------------------
 function U.Round(value)
@@ -74,7 +116,7 @@ end
 function U.CooldownRemaining(start, duration)
   start = tonumber(start) or 0
   duration = tonumber(duration) or 0
-  local now = EpochNumber("GetTime") or 0
+  local now = tonumber(GetTime and GetTime()) or 0
 
   if start <= now then
     return duration - (now - start)
@@ -684,7 +726,7 @@ local function MirrorTextureColor(texture, cached) texture.uuiColor = cached end
 local function ReadTextureColor(texture) return texture.uuiColor end
 
 function U.SetColor(texture, r, g, b, a)
-  if not texture or not texture.SetVertexColor then return false end
+  if not texture then return false end
 
   r = tonumber(r) or 0
   g = tonumber(g) or 0
@@ -695,19 +737,23 @@ function U.SetColor(texture, r, g, b, a)
   if cached and cached[1] == r and cached[2] == g and
      cached[3] == b and cached[4] == a then return true end
 
-  local ok = pcall(texture.SetVertexColor, texture, r, g, b, a)
-  if ok then
-    if cached then
-      cached[1], cached[2], cached[3], cached[4] = r, g, b, a
-    else
-      cached = { r, g, b, a }
-      textureColors[texture] = cached
-    end
-    -- Frames on this client behave as tables, but texture regions are not
-    -- guaranteed to accept an arbitrary field, so this compatibility mirror
-    -- is optional. The side table above is the allocation-free primary cache.
-    pcall(MirrorTextureColor, texture, cached)
+  -- Read once, and only for a colour that changed: each read of the method
+  -- builds a closure, and the fading bar effects come here every frame.
+  local SetVertexColor = texture.SetVertexColor
+  if not SetVertexColor then return false end
+  local ok = pcall(SetVertexColor, texture, r, g, b, a)
+  if not ok then return ok end
+  if cached then
+    cached[1], cached[2], cached[3], cached[4] = r, g, b, a
+    return ok
   end
+  cached = { r, g, b, a }
+  textureColors[texture] = cached
+  -- Frames on this client behave as tables, but texture regions are not
+  -- guaranteed to accept an arbitrary field, so this compatibility mirror
+  -- is optional. The side table above is the allocation-free primary cache;
+  -- both hold the same table, so the mirror is set once.
+  pcall(MirrorTextureColor, texture, cached)
   return ok
 end
 
@@ -779,10 +825,11 @@ end
 -- for an empty slot. duration/expirationTime are 0 when the client has none.
 function U.ReadUnitAura(unit, index, harmful)
   local fn = U.G("UnitAura")
-  if type(fn) ~= "function" then return nil end
+  if not fn then return nil end
   local ok, name, _, texture, count, debuffType, duration, expires, caster =
     pcall(fn, unit, index, harmful and "HARMFUL" or "HELPFUL")
-  if not ok or type(name) ~= "string" or name == "" then return nil end
+  -- nil first: most slots read are empty, and type() is a Lua wrapper here.
+  if not ok or name == nil or type(name) ~= "string" or name == "" then return nil end
   if type(texture) ~= "string" or texture == "" then return nil end
   if type(debuffType) ~= "string" or debuffType == "" then debuffType = nil end
   return name, texture, tonumber(count) or 0, debuffType,

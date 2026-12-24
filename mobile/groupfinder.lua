@@ -523,24 +523,6 @@ function GF:SyncButton(name, gold)
     pcall(text.SetShadowColor, text, 0, 0, 0, 1)
     pcall(text.SetShadowOffset, text, 1, -1)
   end
-  if gold and family == "Button_Gold" and name == "LFTNewGroupOkButton" and not GF.methodProbe
-    and type(UnrealUIDiagDB) == "table" and type(UnrealUIDiagDB.mobileGroupFinder) == "table" then
-    -- TEMP probe: the Okay button's colour/font/text methods.
-    GF.methodProbe = true
-    local out, n = {}, nil
-    local names = { "SetTextColor", "GetTextColor", "SetNormalTextColor", "SetHighlightTextColor",
-      "SetDisabledTextColor", "SetEnabledTextColor", "SetPushedTextColor", "SetFontString", "GetFontString",
-      "LockHighlight", "UnlockHighlight", "SetButtonState", "GetButtonState", "SetTextFontObject",
-      "GetNormalFontObject", "SetFont", "SetTextHeight", "SetPushedTextOffset", "SetTextInsets" }
-    for n = 1, table.getn(names) do
-      local ok, v = pcall(function() return button[names[n]] end)
-      table.insert(out, names[n] .. "=" .. (ok and type(v) or "err"))
-    end
-    table.insert(out, "state=" .. tostring(Read(button, "GetButtonState")))
-    local cr, cg, cb = Read(button, "GetTextColor")
-    table.insert(out, "btnColor=" .. tostring(cr) .. "," .. tostring(cg) .. "," .. tostring(cb))
-    UnrealUIDiagDB.mobileGroupFinder.methods = out
-  end
 end
 
 function GF:Sync()

@@ -6059,6 +6059,25 @@ function M.ReactionColor(index)
   return nil
 end
 
+-- Muted health-bar fills by unit type, shared by the nameplates and the
+-- tooltip's health bar.
+M.unitBar = {
+  ENEMY         = { 0.75, 0.27, 0.32, 1.00 },
+  NEUTRAL       = { 0.80, 0.72, 0.26, 1.00 },
+  FRIENDLY_NPC  = { 0.35, 0.66, 0.34, 1.00 },
+  FRIENDLY_UNIT = { 0.26, 0.50, 0.82, 1.00 },
+}
+
+-- A creature's fill by UnitReaction index; nil without one.
+function M.ReactionBarColor(index)
+  index = tonumber(index)
+  if not index then return nil end
+  local own = M.unitBar.FRIENDLY_NPC
+  if index <= 3 then own = M.unitBar.ENEMY
+  elseif index == 4 then own = M.unitBar.NEUTRAL end
+  return own[1], own[2], own[3]
+end
+
 -- Authoritative classic class palette shared by every UnrealUI surface. Keep
 -- this local rather than consulting RAID_CLASS_COLORS: the client table can
 -- carry different values, which would make tooltip and unit-frame health bars

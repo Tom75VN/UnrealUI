@@ -2673,10 +2673,9 @@ function mw.PlayerFXNow()
   if not mw.playerFX.getTime then
     mw.playerFX.getTime = U.G("GetTime")
   end
-  if type(mw.playerFX.getTime) ~= "function" then return nil end
+  if not mw.playerFX.getTime then return nil end
   local ok, value = pcall(mw.playerFX.getTime)
-  if not ok or type(value) ~= "number" then return nil end
-  return value
+  return ok and tonumber(value) or nil
 end
 
 -- A unit query that reads false rather than erroring when the call is missing,
@@ -2802,6 +2801,21 @@ function mw.PlayerFXPoll()
   end
 end
 
+-- The alpha of a breathing glow, every frame; shown or hidden only when it
+-- leaves or reaches zero. Both glows are built hidden.
+function mw.DrawGlow(fx)
+  local alpha = fx.alpha
+  if alpha == fx.shownAlpha then return end
+  local was = (fx.shownAlpha or 0) > 0
+  fx.shownAlpha = alpha
+  pcall(fx.glow.SetAlpha, fx.glow, alpha)
+  if alpha > 0 then
+    if not was then pcall(fx.glow.Show, fx.glow) end
+  elseif was then
+    pcall(fx.glow.Hide, fx.glow)
+  end
+end
+
 function mw.PlayerFXTick()
   local fx = mw.playerFX
   local cfg = M.modernWow.playerFX
@@ -2839,12 +2853,7 @@ function mw.PlayerFXTick()
       if fx.alpha < 0 then fx.alpha = 0 end
     end
 
-    if fx.alpha ~= fx.shownAlpha then
-      fx.shownAlpha = fx.alpha
-      pcall(fx.glow.SetAlpha, fx.glow, fx.alpha)
-      if fx.alpha > 0 then pcall(fx.glow.Show, fx.glow)
-      else pcall(fx.glow.Hide, fx.glow) end
-    end
+    mw.DrawGlow(fx)
   end
 
   if fx.resting and fx.zzz then
@@ -2912,6 +2921,7 @@ function mw.BuildReactionPulse(parent, wash, path, coords)
   pcall(glow.SetAlpha, glow, 0)
   pcall(glow.Hide, glow)
   mw.reactionPulse.glow = glow
+  mw.reactionPulse.shownAlpha = nil   -- a new glow starts hidden (DrawGlow)
   mw.reactionPulse.layer = parent
 end
 
@@ -2959,12 +2969,7 @@ function mw.ReactionPulseTick()
     end
   end
 
-  if fx.alpha ~= fx.shownAlpha then
-    fx.shownAlpha = fx.alpha
-    pcall(fx.glow.SetAlpha, fx.glow, fx.alpha)
-    if fx.alpha > 0 then pcall(fx.glow.Show, fx.glow)
-    else pcall(fx.glow.Hide, fx.glow) end
-  end
+  mw.DrawGlow(fx)
 end
 
 -- Player only. The halo is authored around one frame and the resting glyph
@@ -2982,6 +2987,7 @@ function mw.BuildPlayerFX()
 
   local fx = mw.playerFX
   fx.glow = mw.BuildStatusGlow(frame, state, state.scale or 1)
+  fx.shownAlpha = nil
   fx.zzz = mw.BuildRestingCells(frame, state.scale or 1)
   if not fx.glow and not fx.zzz then return end
 

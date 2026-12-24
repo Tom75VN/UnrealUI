@@ -777,6 +777,13 @@ end
 -- name -> the settings table last confirmed to be a table, so a repeat call
 -- skips that type() check. Weak values: a replaced profile's tables go away.
 local knownModuleTables = setmetatable({}, { __mode = "v" })
+-- name -> the defaults table that settings table was last checked against. The
+-- types cannot change under a pair already checked, so a repeat call from a
+-- refresh path only fills what is missing.
+local checkedDefaults = setmetatable({}, { __mode = "v" })
+-- name -> the driver tick (U.ticks) that pair was last filled in. Refresh
+-- paths ask once per key, up to a dozen times a frame: one fill a frame does.
+local filledTick = {}
 
 -- Returns the module's settings table, creating it from the supplied defaults
 -- on first use. Modules own their own defaults so core does not accumulate a
@@ -790,8 +797,20 @@ function U.ModuleConfig(name, moduleDefaults)
     settings = {}
     U.db.modules[name] = settings
   end
-  knownModuleTables[name] = settings
-  if moduleDefaults then
+  local checked = moduleDefaults and knownModuleTables[name] == settings and
+                  checkedDefaults[name] == moduleDefaults
+  local tick = U.ticks
+  if checked then
+    -- Tick 0 is the load, where settings are still being migrated.
+    if filledTick[name] == tick and tick ~= 0 then return settings end
+    filledTick[name] = tick
+    local key, value
+    for key, value in pairs(moduleDefaults) do
+      if settings[key] == nil then settings[key] = value end
+    end
+  elseif moduleDefaults then
+    knownModuleTables[name] = settings
+    checkedDefaults[name] = moduleDefaults
     -- Called from refresh paths; type() is a Lua wrapper here
     -- (lua.type_is_client_lua_wrapper), so a value equal to its default
     -- skips both type() calls. Same result: equal values share a type.
@@ -803,6 +822,8 @@ function U.ModuleConfig(name, moduleDefaults)
         settings[key] = value
       end
     end
+  else
+    knownModuleTables[name] = settings
   end
 
   return settings

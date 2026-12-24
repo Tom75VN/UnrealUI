@@ -166,8 +166,10 @@ function L.Step()
 end
 
 L.driver = CreateFrame("Frame", nil, UIParent)
-L.driver:SetScript("OnUpdate", function(a, b)
-  local dt = tonumber(b) or tonumber(arg1) or 0
+L.driver:SetScript("OnUpdate", function()
+  local now = GetTime()
+  local dt = now - (L.lastTick or now)
+  L.lastTick = now
   L.elapsed = L.elapsed + dt
   L.netElapsed = L.netElapsed + dt
   if L.elapsed < L.period then return end

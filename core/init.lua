@@ -36,7 +36,7 @@ if not UnrealUI then return end
 local U = UnrealUI
 
 U.name      = "unrealUI"
-U.version   = "0.18.1"
+U.version   = "0.19.0"
 U.modules   = {}       -- name -> module table
 U.moduleOrder = {}     -- load/enable order, registration order
 U.ready     = false    -- set once PLAYER_LOGIN work has run
@@ -343,13 +343,15 @@ end
 -- treat OnUpdate purely as a refresh path.
 -- ---------------------------------------------------------------------------
 -- Two lists: interval-0 updaters run on every rendered frame, timed ones only
--- once their due time passes. The timed list is walked only when its earliest
--- deadline is reached, so a permanent every-frame consumer no longer drags
--- every 0.1-2s timer through the per-frame path (the single walk was 11% of
--- all idle Lua, perf.addon_instruction_share_sampling). byId makes the
--- frequent unregister of an absent id a single lookup.
+-- once their due time passes. The timed ones sit in a binary heap ordered by
+-- due time (each entry knows its place, `at`), so a frame looks at the earliest
+-- deadline and a due timer costs a few compares: walking every 0.1-2s timer
+-- whenever one was due was 11% of all idle Lua
+-- (perf.addon_instruction_share_sampling). byId makes the frequent unregister
+-- of an absent id a single lookup.
 local frameUpdaters = {}
-local timedUpdaters = {}
+local timedHeap = {}
+local timedCount = 0
 local updaterById = {}
 U.ticks = 0
 
@@ -410,12 +412,54 @@ end
 
 -- The driver still receives every rendered frame because active animations
 -- can request interval 0, but normal HUD timers are much slower. Keep one
--- monotonic scheduler clock and remember the earliest due timed callback so a
--- high-FPS client does not walk every registered 0.1-2s timer on all the
--- intervening frames. Each timed entry stores its absolute due time, so a new
--- registration never inherits time that elapsed before it existed.
+-- monotonic scheduler clock; each timed entry stores its absolute due time, so
+-- a new registration never inherits time that elapsed before it existed.
 local schedulerClock = 0
-local nextUpdateAt = nil
+
+-- Moves `entry` from place `at` towards the top / the bottom of the heap.
+local function HeapUp(entry, at)
+  local heap, due = timedHeap, entry.dueAt
+  while at > 1 do
+    local up = math.floor(at / 2)
+    local parent = heap[up]
+    if parent.dueAt <= due then break end
+    heap[at], parent.at = parent, at
+    at = up
+  end
+  heap[at], entry.at = entry, at
+end
+
+local function HeapDown(entry, at)
+  local heap, count, due = timedHeap, timedCount, entry.dueAt
+  local kid = at * 2
+  while kid <= count do
+    local child = heap[kid]
+    local other = kid < count and heap[kid + 1]
+    if other and other.dueAt < child.dueAt then
+      kid, child = kid + 1, other
+    end
+    if child.dueAt >= due then break end
+    heap[at], child.at = child, at
+    at = kid
+    kid = at * 2
+  end
+  heap[at], entry.at = entry, at
+end
+
+local function HeapRemove(entry)
+  local heap, at = timedHeap, entry.at
+  if not at then return end
+  entry.at = nil
+  local last = heap[timedCount]
+  heap[timedCount] = nil
+  timedCount = timedCount - 1
+  if last == entry then return end
+  if at > 1 and last.dueAt < heap[math.floor(at / 2)].dueAt then
+    HeapUp(last, at)
+  else
+    HeapDown(last, at)
+  end
+end
 
 -- Recorder brackets (core/perf.lua) only while /uui perf is running. Two
 -- things are measured by bracketing the call: which updaters ran inside this
@@ -460,43 +504,38 @@ dispatcher:SetScript("OnUpdate", function(a, b)
     entry = list[n]
   end
 
-  if nextUpdateAt == nil or clock < nextUpdateAt then return end
+  entry = timedHeap[1]
+  if not entry or clock < entry.dueAt then return end
 
-  list = timedUpdaters
-  n = 1
-  entry = list[1]
-  while entry do
-    if entry.registeredTick < tick and clock >= entry.dueAt then
-      -- Carry the overshoot instead of restarting from now. Restarting locked
-      -- the equal-interval consumers together: unitframes.refresh,
-      -- auras.refresh and actionbar.state are all 0.2s and were all
-      -- registered inside the same OnEnable frame, so they crossed the
-      -- threshold on the same tick and stayed in phase for the rest of the
-      -- session. Advancing by the interval keeps the offsets RegisterUpdate
-      -- assigns below. After a load stall the deadline can be several
-      -- intervals behind; firing once and dropping the backlog is right for
-      -- every consumer here -- they all recompute current state rather than
-      -- integrate -- and it stops a hitch being followed by a catch-up burst.
-      local interval = entry.interval
-      local dueAt = entry.dueAt + interval
+  -- One fire per timer and frame at most, whatever the clock's precision.
+  local budget = timedCount
+  while entry and budget > 0 and clock >= entry.dueAt and
+        entry.registeredTick < tick do
+    -- Carry the overshoot instead of restarting from now. Restarting locked
+    -- the equal-interval consumers together: unitframes.refresh,
+    -- auras.refresh and actionbar.state are all 0.2s and were all
+    -- registered inside the same OnEnable frame, so they crossed the
+    -- threshold on the same tick and stayed in phase for the rest of the
+    -- session. Advancing by the interval keeps the offsets RegisterUpdate
+    -- assigns below. After a load stall the deadline can be several
+    -- intervals behind; firing once and dropping the backlog is right for
+    -- every consumer here -- they all recompute current state rather than
+    -- integrate -- and it stops a hitch being followed by a catch-up burst.
+    -- The backlog is dropped in whole intervals: restarting from now there
+    -- put every timer a hitch had delayed back on one common tick.
+    local interval = entry.interval
+    local dueAt = entry.dueAt + interval
+    if dueAt <= clock then
+      dueAt = dueAt + (math.floor((clock - dueAt) / interval) + 1) * interval
       if dueAt <= clock then dueAt = clock + interval end
-      entry.dueAt = dueAt
-      RunUpdater(entry)
     end
-    if list[n] == entry then n = n + 1 end
-    entry = list[n]
+    entry.dueAt = dueAt
+    -- Back in its place first: the callback may unregister any entry.
+    HeapDown(entry, 1)
+    RunUpdater(entry)
+    budget = budget - 1
+    entry = timedHeap[1]
   end
-
-  -- Recompute only after a due pass. Registration can add a sooner deadline
-  -- directly; unregistration may leave one harmless early wake, at which point
-  -- this pass corrects it. With no timed callbacks the driver avoids timer
-  -- work altogether until the next registration.
-  local nextAt = nil
-  for n = 1, table.getn(list) do
-    local dueAt = list[n].dueAt
-    if nextAt == nil or dueAt < nextAt then nextAt = dueAt end
-  end
-  nextUpdateAt = nextAt
 end)
 
 -- Spreads registrations across their own interval so two consumers asking for
@@ -537,13 +576,9 @@ function U.RegisterUpdate(id, interval, callback)
   -- Starting part-way through the interval both offsets the first fire and,
   -- because the timed pass advances by the interval rather than restarting,
   -- keeps that offset for every fire after it.
-  local dueAt = schedulerClock + (interval - phase)
-  entry.dueAt = dueAt
-  entry.list = timedUpdaters
-  table.insert(timedUpdaters, entry)
-  if nextUpdateAt == nil or dueAt < nextUpdateAt then
-    nextUpdateAt = dueAt
-  end
+  entry.dueAt = schedulerClock + (interval - phase)
+  timedCount = timedCount + 1
+  HeapUp(entry, timedCount)
 end
 
 function U.UnregisterUpdate(id)
@@ -552,6 +587,7 @@ function U.UnregisterUpdate(id)
   if not entry then return end
   updaterById[id] = nil
   local list = entry.list
+  if not list then HeapRemove(entry) return end
   local n
   for n = table.getn(list), 1, -1 do
     if list[n] == entry then

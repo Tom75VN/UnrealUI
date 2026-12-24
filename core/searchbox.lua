@@ -373,11 +373,12 @@ function SB.Keys()
   end)
   -- The caret's blink runs off the catcher, which exists only while a field
   -- is being typed in.
-  -- Elapsed time arrives as a direct argument or the arg1 global
-  -- (knowledge.json / scripts.handler_arguments_direct), so both are read.
-  keys:SetScript("OnUpdate", function(a, b)
-    local elapsed = tonumber(a) or tonumber(b) or tonumber(U.G("arg1")) or 0
-    SB.blink = (SB.blink or 0) + elapsed
+  -- Timed off the clock: arg1 holds the last event's argument on some frames
+  -- (knowledge.json / scripts.onupdate_elapsed_only_via_arg1).
+  keys:SetScript("OnUpdate", function()
+    local now = GetTime()
+    SB.blink = (SB.blink or 0) + (now - (SB.blinkAt or now))
+    SB.blinkAt = now
     if SB.blink < SB.BLINK then return end
     SB.blink = 0
     local state = SB.active and SB.active.uuiSearch
@@ -398,7 +399,7 @@ function SB.Begin(box)
   if SB.Call("UnitAffectingCombat", "player") then return end
   if SB.active then SB.End() end
   SB.active = box
-  SB.blink = 0
+  SB.blink, SB.blinkAt = 0, nil
   SB.skipBackspaceChar = nil
   SB.HoldKeys()
   SB.Keys():Show()

@@ -290,6 +290,19 @@ local function UpdateStatusBarPrediction(bar)
   local otherSegment = bar.uuiPredictOtherTexture
   if not mineSegment and not otherSegment then return end
 
+  -- Runs on every step of an animated fill, nearly always with nothing
+  -- pending: the segments are hidden once, not on each step.
+  local mine = bar.uuiPredict or 0
+  local others = bar.uuiPredictOther or 0
+  if mine <= 0 and others <= 0 then
+    if bar.uuiPredictDrawn == false then return end
+    bar.uuiPredictDrawn = false
+    if mineSegment then mineSegment:Hide() end
+    if otherSegment then otherSegment:Hide() end
+    return
+  end
+  bar.uuiPredictDrawn = true
+
   local size
   if bar.uuiVertical then
     size = tonumber(bar:GetHeight())
@@ -299,10 +312,8 @@ local function UpdateStatusBarPrediction(bar)
   size = size or 0
 
   local range = (bar.uuiMax or 0) - (bar.uuiMin or 0)
-  local mine = bar.uuiPredict or 0
-  local others = bar.uuiPredictOther or 0
 
-  if range <= 0 or size <= 0 or (mine <= 0 and others <= 0) then
+  if range <= 0 or size <= 0 then
     if mineSegment then mineSegment:Hide() end
     if otherSegment then otherSegment:Hide() end
     return
@@ -326,19 +337,23 @@ local function UpdateStatusBarPrediction(bar)
   PlaceStatusBarSegment(bar, otherSegment, size, mineEnd, otherEnd)
 end
 
+local FILL_STEP = 0.05   -- units
+
 local function UpdateStatusBarFill(bar)
   UpdateStatusBarPrediction(bar)
 
   local fill = bar.uuiFillTexture
   if not fill then return end
 
-  local size
-  if bar.uuiVertical then
-    size = tonumber(bar:GetHeight())
-  else
-    size = tonumber(bar:GetWidth())
+  local vertical = bar.uuiVertical and true or false
+  -- The bar holds its own readers: this runs for each moving bar every frame.
+  if not bar.uuiReadShown then
+    bar.uuiReadWidth = U.Method(bar, "GetWidth")
+    bar.uuiReadHeight = U.Method(bar, "GetHeight")
+    bar.uuiReadShown = U.Method(fill, "IsShown")
   end
-  size = size or 0
+  local size = tonumber(vertical and bar.uuiReadHeight(bar) or
+                        not vertical and bar.uuiReadWidth(bar)) or 0
 
   local range = (bar.uuiMax or 0) - (bar.uuiMin or 0)
   local extent = 0
@@ -356,15 +371,26 @@ local function UpdateStatusBarFill(bar)
     return
   end
 
-  fill:ClearAllPoints()
-  if bar.uuiVertical then
-    fill:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, -(size - extent))
-    fill:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
-  else
-    fill:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
-    fill:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -(size - extent), 0)
+  -- An animated bar (core/statusbarfx.lua) comes here on every frame, for its
+  -- last stretch by less than any screen can draw. Only this function anchors
+  -- the fill, so its far corner is moved only once it is FILL_STEP away from
+  -- where it was last put.
+  local inset = size - extent
+  local drawn = bar.uuiFillInset
+  if not drawn or bar.uuiFillVertical ~= vertical or
+     math.abs(drawn - inset) >= FILL_STEP or (inset == 0 and drawn ~= 0) then
+    bar.uuiFillInset, bar.uuiFillVertical = inset, vertical
+    fill:ClearAllPoints()
+    if vertical then
+      fill:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, -inset)
+      fill:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
+    else
+      fill:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
+      fill:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", -inset, 0)
+    end
   end
-  fill:Show()
+  -- Read, not remembered: a cast bar hides and shows its fill itself.
+  if not bar.uuiReadShown(fill) then fill:Show() end
 end
 
 local function BarSetMinMaxValues(self, minimum, maximum)
@@ -630,10 +656,10 @@ end
 -- Radial wipe
 --
 -- The clock wipe: a dark quarter that starts covering the whole square and is
--- eaten away clockwise from twelve, clearing exactly at 100%. It is the shared
--- primitive behind the action bar's global-cooldown feedback.
+-- eaten away clockwise from twelve, clearing exactly at 100%. It is shared by
+-- the aura, HoT, raid, stance, pet and radial menu icons.
 --
--- It is drawn by hand because this client renders nothing from the native
+-- It is addon-drawn because this client renders nothing from the native
 -- shape. knowledge.json / cooldown.model_swipe_not_rendered: CreateFrame(
 -- "Model", name, button, "CooldownFrameTemplate") driven by
 -- CooldownFrame_SetTimer -- UnrealPfUI's vanilla branch, COOLDOWN_FRAME_TYPE in
@@ -641,275 +667,59 @@ end
 -- a live spell cooldown. The client's own action bar does wipe, so it draws
 -- that internally rather than through a widget an addon can create.
 --
--- The shape: at any moment at most one quadrant is being crossed. The quadrants
--- the sweep has already passed are clear, the ones ahead of it are one flat
--- quad each, and only the quadrant under the leading edge needs detail. That
--- one is filled with a stack of horizontal strips whose widths follow the
--- boundary ray -- the standard way to raise a triangle out of axis-aligned
--- quads, which is all this client gives us: no Cooldown widget, and a wedge
--- needs either a triangular mark or a rotated quad.
---
--- Strips are sized against the quadrant, not the whole square, one unit per
--- step: fine enough that the staircase reads as a straight edge even on a
--- 24-unit aura icon, where the whole quadrant is only 12 units tall and the
--- previous 1.5-unit step (8 strips) was coarse enough to show. The cap is
--- raised alongside it so a full-size action button still gets to use the
--- finer step instead of hitting the old ceiling early.
+-- Every step of the wipe is one cell of a baked sheet
+-- (tools/make_mobile_cooldown_wipe.py), as on the action bars and the mobile
+-- spell buttons: a wipe is one texture, and a step only changes its texture
+-- coordinates. It was 4 quads plus a strip and a soft edge per row, up to 44
+-- textures an icon, and a frame costs by its textures here
+-- (actionbars.frame_cost_scales_with_regions).
 -- ---------------------------------------------------------------------------
-local WIPE_STRIP_MAX = 20
-local WIPE_STRIP_UNITS = 1.0
-local WIPE_RADIANS = math.pi / 180
+local WIPE_SHEET = {
+  path = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\cooldown-wipe-square",
+  columns = 16, rows = 8, cells = 128,
+  -- Half a texel of the 64-unit cell, so no neighbour cell bleeds in.
+  trimX = 0.5 / 1024, trimY = 0.5 / 512,
+}
 
--- Work census for the wipe, read by core/perf.lua. A redraw's real cost is the
--- number of texture writes it makes, not the number of calls: the row loop is
--- WIPE_STRIP_MAX long every time, but the width/alpha caches mean most rows
--- write nothing on most ticks, and only a measurement can say how many do.
--- Counting is gated on U.perfActive so an ordinary session pays one boolean
--- read per redraw and nothing else.
-local wipeWork = { applies = 0, rows = 0, writes = 0, gradients = 0 }
+-- Work census for the wipe, read by core/perf.lua. Counted only while
+-- U.perfActive, so an ordinary session pays one boolean read per redraw.
+local wipeWork = { applies = 0, writes = 0 }
 
 function U.RadialWipeStats()
-  return {
-    applies = wipeWork.applies,
-    rows = wipeWork.rows,
-    writes = wipeWork.writes,
-    gradients = wipeWork.gradients,
-  }
+  return { applies = wipeWork.applies, writes = wipeWork.writes }
 end
 
 function U.ResetRadialWipeStats()
-  wipeWork.applies, wipeWork.rows = 0, 0
-  wipeWork.writes, wipeWork.gradients = 0, 0
+  wipeWork.applies, wipeWork.writes = 0, 0
 end
 
--- The staircase is inherent to drawing a diagonal out of axis-aligned strips,
--- and more rows only shrink the steps, never remove them -- at a 24-unit icon
--- the quadrant is 12 units tall, so 12 strips (one per unit) is already the
--- finest whole-unit row count available, and going finer hits the Borders
--- note above: this client drops fractional sizes rather than rendering them,
--- so a sub-unit strip height would not draw smoother, it would not draw.
---
--- What actually softens a staircase without more rows is antialiasing the
--- edge, and Texture:SetGradientAlpha is a real, BEHAVIOR_VERIFIED primitive
--- here (rendering.setgradientalpha_vertical_origin_top, confirmed in game on
--- the colour picker's saturation/value square). Each strip's free edge -- the
--- one that moves, the actual diagonal boundary -- gets a second texture beyond
--- it that fades from the strip's own colour down to fully transparent. The
--- strip itself stays flat; only this sliver blends, so the fill keeps the
--- flat, no-gloss look rules/unreal-ui-design.md requires.
---
--- The feather's WIDTH and its two end alphas are the whole trick, and a fixed
--- feather is wrong at every angle but one. Within a single row the true edge
--- is not at a point -- it sweeps horizontally by stripHeight * slope between
--- the row's top and bottom. That sweep is the row's partial-coverage band: at
--- its leading end the edge covers none of the row, at its trailing end all of
--- it, and in between the covered fraction rises linearly. A linear alpha ramp
--- spanning exactly that band is therefore not an approximation of
--- antialiasing -- for a straight edge it IS the exact coverage integral, which
--- is what an antialiased edge is.
---
--- Two things follow, and both matter:
---
---   * The band is derived per row from where the edge actually crosses that
---     row, not from a clamped midpoint. A row the edge has already left
---     entirely draws nothing, and a row it has not reached is solid. Clamping
---     a midpoint instead makes every row past the edge draw a phantom band.
---   * Where the band runs off the quadrant, the ramp is cut short, so its
---     stops carry the true coverage at the cut rather than a flat 1 and 0.
---     Without that a near-horizontal edge starts its ramp at solid and the
---     first row reads far too dark.
---
--- WIPE_FEATHER_MIN keeps a near-vertical edge from collapsing to a hard line,
--- matching the sub-unit softness such an edge really has.
-local WIPE_FEATHER_MIN = 1
-
--- Which side of each strip is that free edge, derived from the strip's own
--- anchor corner (WIPE_QUADS column 2, below): an anchor that pins the RIGHT
--- edge leaves the LEFT edge to move, and the other way round.
-local WIPE_FREE_SIDE = { "LEFT", "RIGHT", "RIGHT", "LEFT" }
-
--- Clockwise from twelve. Per quadrant: the corner its flat fill sits in, the
--- strip's own anchor corner, the frame point the strip stack hangs off, and the
--- sign and index shift of that stack's vertical offsets.
---
--- Quadrants 2 and 4 are the mirrored pair. In those the leading edge travels
--- away from the centre, so a strip's dark run is measured from the centre line
--- outwards and its local angle counts down; in 1 and 3 the edge travels towards
--- the centre and both are the other way round. That single flag is the only
--- difference between the four cases.
-local WIPE_QUADS = {
-  { "TOPRIGHT",    "TOPRIGHT", "RIGHT",   1, 0 },
-  { "BOTTOMRIGHT", "TOPLEFT",  "CENTER", -1, 1 },
-  { "BOTTOMLEFT",  "TOPLEFT",  "LEFT",   -1, 1 },
-  { "TOPLEFT",     "TOPRIGHT", "CENTER",  1, 0 },
-}
-
-local function WipeMirrored(quadrant)
-  return quadrant == 2 or quadrant == 4
-end
-
--- Re-anchors the strip stack into the quadrant now being crossed. Runs four
--- times per wipe, not once per redraw: within a quadrant the strips keep their
--- rows and only their widths move.
-local function MoveWipeStrips(wipe, quadrant)
-  if wipe.quadrant == quadrant then return end
-  wipe.quadrant = quadrant
-  wipe.freeSide = WIPE_FREE_SIDE[quadrant]
-
-  local shape = WIPE_QUADS[quadrant]
-  local i
-  for i = 1, wipe.stripCount do
-    local strip = wipe.strips[i]
-    strip:ClearAllPoints()
-    strip:SetPoint(shape[2], wipe.frame, shape[3], 0,
-                   shape[4] * (i - shape[5]) * wipe.stripHeight)
-    wipe.drawn[i] = nil
-
-    -- Anchored to the strip itself, not to the frame: a relative point tracks
-    -- the strip's free edge automatically as its width changes every tick, so
-    -- no position here is recomputed outside a quadrant change.
-    local feather = wipe.feathers[i]
-    if feather then
-      feather:ClearAllPoints()
-      if wipe.freeSide == "LEFT" then
-        feather:SetPoint("TOPRIGHT", strip, "TOPLEFT", 0, 0)
-      else
-        feather:SetPoint("TOPLEFT", strip, "TOPRIGHT", 0, 0)
-      end
-      wipe.featherDrawn[i] = nil
-      wipe.featherAlpha[i] = nil
-    end
-  end
-end
-
--- The ramp's stops carry the true coverage at each end. Quantised and cached,
--- because only the row or two actually under the leading edge changes its
--- stops on a given tick: this costs a call or two per redraw, not one per row.
-local function SetFeatherAlpha(wipe, index, near, far)
-  local key = math.floor(near * 64) * 128 + math.floor(far * 64)
-  if wipe.featherAlpha[index] == key then return end
-  wipe.featherAlpha[index] = key
-  if U.perfActive then wipeWork.gradients = wipeWork.gradients + 1 end
-
-  local feather = wipe.feathers[index]
-  local r, g, b, a = M.Unpack(wipe.color)
-  if wipe.freeSide == "LEFT" then
-    -- Outer (transparent) end on the left, the end against the strip on the right.
-    pcall(feather.SetGradientAlpha, feather, "HORIZONTAL",
-          r, g, b, a * far, r, g, b, a * near)
-  else
-    pcall(feather.SetGradientAlpha, feather, "HORIZONTAL",
-          r, g, b, a * near, r, g, b, a * far)
-  end
-end
-
--- Builds and re-sizes the regions for the current geometry. Only ever reached
--- through BuildRadialWipe, i.e. only for a wipe that has actually been asked
--- to draw something.
-local function ApplyWipeGeometry(wipe)
-  local count = wipe.stripCount
-  local half = wipe.half
-
-  local i
-  for i = 1, 4 do
-    wipe.quads[i]:SetWidth(half)
-    wipe.quads[i]:SetHeight(half)
-  end
-
-  for i = 1, count do
-    if not wipe.strips[i] then
-      local strip = wipe.frame:CreateTexture(nil, wipe.layer)
-      strip:SetTexture(M.texture.plain)
-      U.SetColor(strip, M.Unpack(wipe.color))
-      strip:Hide()
-      wipe.strips[i] = strip
-    end
-    wipe.strips[i]:SetHeight(wipe.stripHeight)
-    wipe.drawn[i] = nil
-
-    if not wipe.feathers[i] then
-      local feather = wipe.frame:CreateTexture(nil, wipe.layer)
-      feather:SetTexture(M.texture.plain)
-      feather:Hide()
-      wipe.feathers[i] = feather
-    end
-    wipe.feathers[i]:SetHeight(wipe.stripHeight)
-    wipe.featherDrawn[i] = nil
-    wipe.featherAlpha[i] = nil
-  end
-  -- A strip left over from a larger size must not keep drawing at the new one.
-  for i = count + 1, table.getn(wipe.strips) do
-    wipe.strips[i]:Hide()
-    wipe.shown[i] = nil
-    if wipe.feathers[i] then
-      wipe.feathers[i]:Hide()
-      wipe.featherShown[i] = nil
-    end
-  end
-
-  -- Force the next redraw to re-anchor: the rows moved with the size.
-  wipe.quadrant = nil
-end
-
--- ---------------------------------------------------------------------------
--- Deferred construction
---
--- A 30-unit wipe is 4 quads + 15 strips + 15 feathers = 34 texture regions,
--- and it used to create all of them the moment its owner was created. On the
--- action bar that is the dominant term in the whole interface's object graph:
--- ten enabled bars are 120 buttons and ~4000 wipe regions, against roughly ten
--- more regions for everything else the button draws.
---
--- Measured, /uui perf bars, 2026-08-31, 26970 frames over 180s: frame time rose
--- from 4.464ms at 0 bars to 11.656ms at 10 in a straight line, ~0.72ms per bar
--- (~0.060ms per visible button), while the Lua actually executed did not scale
--- with it at all -- the GCD sweep touched about 11 buttons per tick at ten bars
--- against 5 at one, because it skips empty slots. The cost tracks the number of
--- regions that exist, not the number the code touches, which is the renderer
--- walking them rather than this file's arithmetic.
---
--- So nothing is created until a wipe is first asked to draw. An empty action
--- slot never sweeps -- ApplyGCDSweep returns on button.uuiEmpty -- so it never
--- builds, and the regions that exist are the ones a player actually put a
--- spell on rather than one per slot on every enabled bar.
+-- The texture is created on the first draw, not with its owner: most buttons
+-- and icons never sweep.
 local function BuildRadialWipe(wipe)
-  if wipe.built then return true end
-  if wipe.size <= 0 then return false end
-
-  local i
-  for i = 1, 4 do
-    local quad = wipe.frame:CreateTexture(nil, wipe.layer)
-    quad:SetTexture(M.texture.plain)
-    U.SetColor(quad, M.Unpack(wipe.color))
-    quad:SetPoint(WIPE_QUADS[i][1], wipe.frame, WIPE_QUADS[i][1], 0, 0)
-    quad:Hide()
-    wipe.quads[i] = quad
-  end
-
-  wipe.built = true
-  ApplyWipeGeometry(wipe)
-  return true
+  local texture = wipe.frame:CreateTexture(nil, wipe.layer)
+  texture:SetTexture(WIPE_SHEET.path)
+  U.SetColor(texture, M.Unpack(wipe.color))
+  texture:SetPoint("TOPLEFT", wipe.frame, "TOPLEFT", 0, 0)
+  texture:SetWidth(wipe.size)
+  texture:SetHeight(wipe.size)
+  texture:Hide()
+  wipe.texture = texture
+  return texture
 end
 
--- Records the geometry for a square of `size`. For a wipe that has never drawn
--- this is arithmetic and nothing else; one that is already built is re-laid out
--- immediately, because its regions are on screen.
+-- The side of the square the wipe covers, from its frame's top left corner.
 function U.SizeRadialWipe(wipe, size)
   if not wipe then return end
 
   size = tonumber(size) or 0
-  if size <= 0 then return end
+  if size <= 0 or size == wipe.size then return end
 
-  local half = size / 2
-  local count = U.Round(half / WIPE_STRIP_UNITS)
-  if count < 4 then count = 4 end
-  if count > WIPE_STRIP_MAX then count = WIPE_STRIP_MAX end
-
-  wipe.size, wipe.half = size, half
-  wipe.stripCount = count
-  wipe.stripHeight = half / count
-
-  if wipe.built then ApplyWipeGeometry(wipe) end
+  wipe.size = size
+  local texture = wipe.texture
+  if texture then
+    texture:SetWidth(size)
+    texture:SetHeight(size)
+  end
 end
 
 function U.CreateRadialWipe(frame, options)
@@ -920,214 +730,53 @@ function U.CreateRadialWipe(frame, options)
     frame = frame,
     layer = options.layer or "BACKGROUND",
     color = options.color or M.color.cooldownWipe,
-    quads = {}, strips = {}, drawn = {}, shown = {}, quadShown = {},
-    feathers = {}, featherDrawn = {}, featherShown = {}, featherAlpha = {},
-    stripCount = 0, stripHeight = 0, size = 0, half = 0,
-    built = false,
+    size = 0,
   }
 
-  -- Geometry only: see BuildRadialWipe. Creating a wipe is now free, so a
-  -- caller may hand one to every button it owns without that being a decision
-  -- about how many texture regions the interface carries.
   local okWidth, width = pcall(frame.GetWidth, frame)
   U.SizeRadialWipe(wipe, okWidth and width or options.size)
   return wipe
 end
 
 function U.HideRadialWipe(wipe)
-  if not wipe or not wipe.built then return end
-  local i
-  for i = 1, 4 do
-    if wipe.quadShown[i] then
-      wipe.quads[i]:Hide()
-      wipe.quadShown[i] = nil
-    end
-  end
-  for i = 1, table.getn(wipe.strips) do
-    if wipe.shown[i] then
-      wipe.strips[i]:Hide()
-      wipe.shown[i] = nil
-    end
-    if wipe.featherShown[i] then
-      wipe.feathers[i]:Hide()
-      wipe.featherShown[i] = nil
-    end
-  end
+  if not wipe or not wipe.shown then return end
+  wipe.shown = nil
+  wipe.texture:Hide()
 end
 
 function U.SetRadialWipeColor(wipe, r, g, b, a)
   if not wipe then return end
-
-  -- Stored first: an unbuilt wipe has no regions to recolour, and the stored
-  -- colour is what BuildRadialWipe hands its quads and strips when it runs.
   wipe.color = { r, g, b, a }
-  if not wipe.built then return end
-
-  local i
-  for i = 1, 4 do U.SetColor(wipe.quads[i], r, g, b, a) end
-  for i = 1, table.getn(wipe.strips) do U.SetColor(wipe.strips[i], r, g, b, a) end
-  -- The ramps are rebuilt from the new colour on the next redraw rather than
-  -- here, so a recolour never has to know which row is under the edge.
-  for i = 1, table.getn(wipe.feathers) do wipe.featherAlpha[i] = nil end
-end
-
-local function ShowWipeQuad(wipe, index, show)
-  if show then
-    if not wipe.quadShown[index] then
-      wipe.quads[index]:Show()
-      wipe.quadShown[index] = true
-    end
-  elseif wipe.quadShown[index] then
-    wipe.quads[index]:Hide()
-    wipe.quadShown[index] = nil
-  end
+  if wipe.texture then U.SetColor(wipe.texture, r, g, b, a) end
 end
 
 -- progress is 0..1 of the way through the cooldown, so the dark area is what is
--- left: 0 covers the square, 1 clears it. Widths are rounded to whole draw units
--- and cached -- the sub-unit request that makes fractional borders vanish (see
--- the Borders note at the top of this file) would make the edge flicker, and the
--- cache means a strip the boundary has already left writes nothing at all.
+-- left: 0 covers the square, 1 clears it.
 function U.SetRadialWipeProgress(wipe, progress)
   if not wipe or wipe.size <= 0 then return end
 
   progress = tonumber(progress) or 0
   if progress >= 1 then U.HideRadialWipe(wipe) return end
   if progress < 0 then progress = 0 end
+  if U.perfActive then wipeWork.applies = wipeWork.applies + 1 end
 
-  -- First draw builds the regions. Everything above this line is reachable
-  -- without paying for them, which is the point.
-  if not BuildRadialWipe(wipe) then return end
-
-  local degrees = progress * 360
-  local quadrant = math.floor(degrees / 90) + 1
-  if quadrant > 4 then quadrant = 4 end
-
-  local i
-  for i = 1, 4 do
-    -- Passed quadrants are clear, later ones are solid, and the one under the
-    -- leading edge is left to the strips.
-    ShowWipeQuad(wipe, i, i > quadrant)
+  local sheet = WIPE_SHEET
+  local texture = wipe.texture or BuildRadialWipe(wipe)
+  local cell = math.floor(progress * sheet.cells)
+  if cell ~= wipe.cell then
+    wipe.cell = cell
+    local columns, rows = sheet.columns, sheet.rows
+    local row = math.floor(cell / columns)
+    local column = cell - row * columns
+    texture:SetTexCoord(column / columns + sheet.trimX,
+                        (column + 1) / columns - sheet.trimX,
+                        row / rows + sheet.trimY,
+                        (row + 1) / rows - sheet.trimY)
+    if U.perfActive then wipeWork.writes = wipeWork.writes + 1 end
   end
-
-  MoveWipeStrips(wipe, quadrant)
-
-  local mirrored = WipeMirrored(quadrant)
-  local phase = degrees - (quadrant - 1) * 90
-  if mirrored then phase = 90 - phase end
-  local slope = math.tan(phase * WIPE_RADIANS)
-
-  if U.perfActive then
-    wipeWork.applies = wipeWork.applies + 1
-    wipeWork.rows = wipeWork.rows + wipe.stripCount
-  end
-
-  local half = wipe.half
-  local limit = math.floor(half)
-  local rowHeight = wipe.stripHeight
-
-  -- How far the true edge travels horizontally across one row's height: the
-  -- width of that row's partial-coverage band. Zero when the edge is exactly
-  -- along the quadrant's own edge, in which case every row is solid or clear.
-  local band = rowHeight * slope
-
-  for i = 1, wipe.stripCount do
-    -- Distance from the strip's anchored side out to the true edge, taken at
-    -- the row's two horizontal boundaries. `near` is where the edge is when it
-    -- enters the row and `far` where it leaves, so the row is solid up to
-    -- `near`, clear past `far`, and ramps between them.
-    local near, far
-    if mirrored then
-      near = (i - 1) * rowHeight * slope
-      far = i * rowHeight * slope
-    else
-      near = half - i * rowHeight * slope
-      far = half - (i - 1) * rowHeight * slope
-    end
-
-    local width, feather = 0, 0
-    if far > 0 then
-      local lo = near < 0 and 0 or near
-      if lo > half then lo = half end
-      local hi = far > half and half or far
-
-      -- Both ends are rounded to the nearest unit, deliberately, and not
-      -- floored/ceiled outward. Widening the ramp past the real transition
-      -- forces one straight gradient to stand in for a curve that is flat,
-      -- then sloped, then flat -- measurably worse than letting the ramp sit
-      -- on the transition itself, where its endpoint alphas make it exact.
-      width = math.floor(lo + 0.5)
-      feather = math.floor(hi + 0.5) - width
-
-      -- A near-vertical edge crosses well under one unit; keep a single unit
-      -- of ramp rather than letting it round away into a hard line.
-      if feather < WIPE_FEATHER_MIN and hi < half then
-        feather = WIPE_FEATHER_MIN
-      end
-
-      -- The feather hangs off the strip's free edge, so it needs a strip to
-      -- hang from. A row whose solid part rounds away keeps one unit of it.
-      if feather >= 1 and width < 1 then
-        width = 1
-        feather = feather - 1
-      end
-
-      -- Nothing may spill past the frame's own edge: these are plain textures
-      -- on the frame and this client offers no clipping to fall back on.
-      if width > limit then width = limit end
-      if width + feather > limit then feather = limit - width end
-      if feather < 0 then feather = 0 end
-    end
-
-    if width < 1 then
-      if wipe.shown[i] then
-        wipe.strips[i]:Hide()
-        wipe.shown[i] = nil
-      end
-      if wipe.featherShown[i] then
-        wipe.feathers[i]:Hide()
-        wipe.featherShown[i] = nil
-      end
-    else
-      if wipe.drawn[i] ~= width then
-        wipe.drawn[i] = width
-        wipe.strips[i]:SetWidth(width)
-        if U.perfActive then wipeWork.writes = wipeWork.writes + 1 end
-      end
-      if not wipe.shown[i] then
-        wipe.strips[i]:Show()
-        wipe.shown[i] = true
-      end
-
-      if feather < 1 then
-        if wipe.featherShown[i] then
-          wipe.feathers[i]:Hide()
-          wipe.featherShown[i] = nil
-        end
-      else
-        -- Coverage at the ramp's two ends, read off the same edge geometry
-        -- rather than assumed to be a full 1 and 0 -- which they are not when
-        -- the quadrant boundary cut the band short.
-        local aNear, aFar = 1, 0
-        if band > 0 then
-          aNear = (far - width) / band
-          aFar = (far - width - feather) / band
-          if aNear > 1 then aNear = 1 elseif aNear < 0 then aNear = 0 end
-          if aFar > 1 then aFar = 1 elseif aFar < 0 then aFar = 0 end
-        end
-        SetFeatherAlpha(wipe, i, aNear, aFar)
-
-        if wipe.featherDrawn[i] ~= feather then
-          wipe.featherDrawn[i] = feather
-          wipe.feathers[i]:SetWidth(feather)
-          if U.perfActive then wipeWork.writes = wipeWork.writes + 1 end
-        end
-        if not wipe.featherShown[i] then
-          wipe.feathers[i]:Show()
-          wipe.featherShown[i] = true
-        end
-      end
-    end
+  if not wipe.shown then
+    wipe.shown = true
+    texture:Show()
   end
 end
 

@@ -39,7 +39,7 @@
 --   * knowledge.json / cooldown.model_swipe_not_rendered: the native
 --     Model/CooldownFrameTemplate swipe draws nothing on this client, so no
 --     button creates one. The countdown number, the red icon tint and the
---     hand-drawn global-cooldown wipe are the whole cooldown display.
+--     addon-drawn sweep (see "Cooldown sweep") are the whole cooldown display.
 --   * knowledge.json / actionbars.frame_cost_scales_with_regions: this
 --     module's frame cost tracks how many texture regions exist, not how much
 --     Lua runs over them, so per-button regions are created on demand.
@@ -203,77 +203,26 @@ local GCD_THRESHOLD = 2
 local CD_TICK = 0.1
 
 -- ---------------------------------------------------------------------------
--- Global cooldown readout
+-- Cooldown sweep
 --
--- Two shapes, and the difference between them is measured rather than a
--- preference. The clock wipe is core/style.lua's hand-drawn radial: at a 30px
--- button that is 34 texture regions and, because the leading edge moves every
--- tick, about 13 texture width-writes per button on each of the 25 ticks a
--- second it runs at. With eleven filled slots that is roughly 3700 texture
--- writes a second for the whole 1.5s of every cast -- user-reported as a ~40fps
--- drop while casting, on top of a client where frame cost already tracks region
--- count (knowledge.json / actionbars.frame_cost_scales_with_regions).
+-- One addon-owned texture per button over the icon, for both a slot's own
+-- cooldown and the global one, on every bar. Each step of the clock wipe is a
+-- cell of a baked sheet (tools/make_mobile_cooldown_wipe.py), so a step only
+-- changes texture coordinates (actionbars.frame_cost_scales_with_regions).
 --
--- The client's own cooldown frames draw the readout wherever they exist (see
--- the Native cooldown frames note below), which is bars 1-5. That is not a
--- choice a player makes any more: it is free, it is the client's own art, and
--- it also covers real spell cooldowns, so it is simply what this module uses.
---
--- Bars 6-10 have no native counterpart at all and still need to show a global
--- cooldown, so they fall back to a shade unrealUI draws itself: one full-height
--- dark panel over the icon, receding to the right as the lockout runs out. One
--- texture region and one SetWidth per button per tick.
---
--- M.color.cooldownWipe is deliberately the shared token rather than a new one:
--- it is already defined as the shade this addon lays over game content during a
--- cooldown, which is exactly what this is.
---
--- core/style.lua's hand-drawn radial wipe is no longer used here. It remains
--- the right primitive for modules/auras.lua, stancebar.lua and petbarcustom.lua,
--- where each icon shows a genuinely different progress and there is no native
--- frame to borrow.
-local GCD_SHADE_COLOR = M.color.cooldownWipe
-
+-- The client's own cooldown Model was borrowed here before
+-- (cooldown.native_model_borrowable_but_undrivable). It does not take the
+-- slot's size: its swipe sat off the icon (user screenshot, 2026-12-21).
 -- ---------------------------------------------------------------------------
--- Native cooldown frames ("native" style)
---
--- The client draws a proper radial cooldown on its own action buttons, and
--- knowledge.json / cooldown.native_model_borrowable_but_undrivable records what
--- can and cannot be done with that: an addon-CREATED Model never renders, a
--- borrowed native one does, and driving it from Lua gives a position that is
--- not reproducible. What was left untested there was leaving it entirely alone,
--- and CooldownBorrowProbe's client_driven run answered it -- reparent a native
--- cooldown onto an unrealUI button, show its stock button so the client's own
--- update path stays alive, touch nothing else, and the client draws and
--- advances it correctly. USER_CONFIRMED_INGAME 2026-09-01.
---
--- Two consequences shape this:
---
---   * It costs nothing per tick. The client animates it in C; unrealUI never
---     writes to it after the borrow. That makes it cheaper than the shade,
---     which is one SetWidth per button per tick.
---   * It covers only bars 1-5. Those are the five families the client owns --
---     unrealUI bar 1 is paged in step with the client's own ActionButton page,
---     and bars 2-5 sit on the four MultiBar families in BAR_SLOT_BASE order.
---     Bar 6 (page 2) and the class pages 7-10 have no native counterpart at
---     all, so they fall back to the shade and say so in the settings text.
---
--- It also brings back something the other two styles cannot: a swipe on real
--- spell cooldowns, not just the global one, because the client drives the frame
--- for every cooldown that slot has.
-local NATIVE_CD_FAMILY = {
-  [1] = "ActionButton",
-  [2] = "MultiBarRightButton",
-  [3] = "MultiBarLeftButton",
-  [4] = "MultiBarBottomRightButton",
-  [5] = "MultiBarBottomLeftButton",
+local sweep = {
+  path = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\cooldown-wipe-square",
+  columns = 16, rows = 8, cells = 128,
+  -- Half a texel of the 64-unit cell, so no neighbour cell bleeds in.
+  trimX = 0.5 / 1024, trimY = 0.5 / 512,
+  -- Seconds between ticks: half the shortest step on screen, within these.
+  period = 0.05, slowPeriod = 0.25,
+  running = false,
 }
-
--- Stock buttons this module has already shown. The client's cooldown update
--- runs off the stock button, so it has to stay shown; its own art does not come
--- back, because its parent (MainMenuBarArtFrame and friends) is still
--- suppressed -- measured as shown=true / visible=false in the same probe run.
-local nativeStockShown = {}
 
 -- ---------------------------------------------------------------------------
 -- Work census
@@ -501,6 +450,8 @@ function modernWowAction.SyncFace(button)
   icon:ClearAllPoints()
   icon:SetPoint("TOPLEFT", button, "TOPLEFT", inset, -inset)
   icon:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -inset, inset)
+  button.uuiIconInset = inset
+  sweep.Place(button)
 end
 
 function modernWowAction.SizeButton(button, size)
@@ -920,10 +871,33 @@ function classicAction.SizeButton(button, size)
   classicAction.SizeFace(button.uuiPressed, size)
 end
 
+-- The sweep covers the icon's own rectangle, worked out the way SizeButton,
+-- classicAction.SizeButton and modernWowAction.SyncFace size the icon.
+function sweep.Place(button)
+  local shade, size = button.uuiSweep, button.uuiSize
+  if not shade or not size then return end
+  local width = size - 2 * (button.uuiIconInset or ICON_INSET)
+  local height = width
+  if button.uuiClassic and classicAction.iconWidthRatio
+     and classicAction.iconHeightRatio then
+    width = size * classicAction.iconWidthRatio
+    height = size * classicAction.iconHeightRatio
+  end
+  shade:ClearAllPoints()
+  shade:SetWidth(width)
+  shade:SetHeight(height)
+  shade:SetPoint("CENTER", button, "CENTER", 0, 0)
+end
+
+function sweep.Hide(button)
+  if button.uuiSweepShown then
+    button.uuiSweepShown = false
+    button.uuiSweep:Hide()
+  end
+end
+
 -- The global cooldown currently running, shared by every button. See NoteGCD.
-local gcdStart, gcdDuration, gcdProgress
-local gcdTimerRunning = false
-local RefreshGCDSweep
+local gcdStart, gcdDuration
 local cooldownTimerRunning = false
 local RefreshCooldownTimers
 
@@ -1154,6 +1128,10 @@ function reagent.GetCount(slot)
   if name == nil then name = reagent.ScanSlot(slot) end
   if not name then return nil end
 
+  if reagent.countsDirty then
+    reagent.countsDirty = nil
+    reagent.RefreshCounts()
+  end
   local count = reagent.counts[name]
   if count == nil then
     count = reagent.CountItem(name)
@@ -1171,10 +1149,23 @@ function reagent.Invalidate(slot)
   end
 end
 
+-- One pass over the bags for every counted name.
 function reagent.RefreshCounts()
-  local name
-  for name in pairs(reagent.counts) do
-    reagent.counts[name] = reagent.CountItem(name)
+  local counts = reagent.counts
+  if not next(counts) then return end
+  local name, bag, slot
+  for name in pairs(counts) do counts[name] = 0 end
+  for bag = 0, 4 do
+    local slots = tonumber(Call("GetContainerNumSlots", bag)) or 0
+    for slot = 1, slots do
+      local _, count = Call("GetContainerItemInfo", bag, slot)
+      count = tonumber(count)
+      if count and count > 0 then
+        local link = Call("GetContainerItemLink", bag, slot)
+        name = link and Call("GetItemInfo", link) or nil
+        if name and counts[name] then counts[name] = counts[name] + count end
+      end
+    end
   end
 end
 
@@ -2230,7 +2221,7 @@ local function CreateButton(bar, index)
   pcall(icon.SetTexCoord, icon, 0.08, 0.92, 0.08, 0.92)
   button.uuiIcon = icon
 
-  -- No native cooldown swipe is created here.
+  -- No native cooldown swipe is created here (see "Cooldown sweep" above).
   --
   -- knowledge.json / cooldown.model_swipe_not_rendered (BROKEN,
   -- RUNTIME_FAILURE_CONFIRMED): CreateFrame("Model", name, button,
@@ -2246,8 +2237,8 @@ local function CreateButton(bar, index)
   --
   -- The cooldown readout is therefore the numeric countdown (uuiCooldownText)
   -- and the red COLOR.cooldown icon tint, both of which were already carrying
-  -- the whole display. The hand-drawn radial wipe in core/style.lua remains
-  -- the global-cooldown feedback.
+  -- the whole display. The clock wipe over the icon is the addon's own
+  -- (sweep.Draw).
 
   -- The countdown sits on a raised child frame rather than the button's own
   -- OVERLAY layer -- the same raised-layer trick the unit frames use for bar
@@ -2320,12 +2311,9 @@ local function SizeButton(button, size)
   LayoutButtonLabel(button, "uuiMacro")
   LayoutButtonLabel(button, "uuiCooldownText")
 
-  -- The shade spans the slot through its own corner anchors, so a resize only
-  -- has to drop the cached width; its height follows the button by itself.
-  if button.uuiGcdShade then button.uuiGcdShadeWidth = nil end
-
   classicAction.SizeButton(button, size)
   modernWowAction.SizeButton(button, size)
+  sweep.Place(button)
 end
 
 local function HideButton(button)
@@ -2356,11 +2344,7 @@ local function HideButton(button)
   button.uuiTint = nil
   button.uuiCdActive = false
   button.uuiCdShown = false
-  if button.uuiGcdShade then
-    button.uuiGcdShadeShown = false
-    button.uuiGcdShadeWidth = nil
-    button.uuiGcdShade:Hide()
-  end
+  sweep.Hide(button)
   button:Hide()
 end
 
@@ -2605,10 +2589,21 @@ local function RefreshActiveCooldown(button)
   if RefreshCooldownText(button) then activeCooldownSeen = true end
 end
 
-local function WakeGCDSweep()
-  if gcdTimerRunning then return end
-  gcdTimerRunning = true
-  U.RegisterUpdate("actionbar.gcd", 0.04, RefreshGCDSweep)
+-- `period` defaults to the fastest; a running sweep is only ever sped up here.
+function sweep.Wake(period)
+  period = period or sweep.period
+  if sweep.running and sweep.running <= period then return end
+  sweep.running = period
+  U.RegisterUpdate("actionbar.sweep", period, sweep.Tick)
+end
+
+-- Ticks a sweep of this length needs. Never past its end, so it leaves on time.
+function sweep.Pace(remaining, duration)
+  local period = duration / sweep.cells / 2
+  if period > sweep.slowPeriod then period = sweep.slowPeriod end
+  if period > remaining then period = remaining end
+  if period < sweep.period then period = sweep.period end
+  return period
 end
 
 -- The global cooldown is never reported as a value of its own. It arrives as an
@@ -2639,11 +2634,11 @@ local function NoteGCD(slot, start, duration)
   if start + duration <= now then return end
 
   gcdStart, gcdDuration = start, duration
-  WakeGCDSweep()
+  sweep.Wake()
 end
 
--- Re-reads the slot's cooldown pair and drives the countdown and the icon
--- tint. There is no native swipe to drive: see CreateButton.
+-- Re-reads the slot's cooldown pair and drives the countdown, the sweep and the
+-- icon tint.
 local function UpdateCooldown(button)
   local slot = ButtonSlot(button)
   local start, duration, enable = Call("GetActionCooldown", slot)
@@ -2666,6 +2661,8 @@ local function UpdateCooldown(button)
   end
 
   RefreshCooldownText(button)
+  local period = sweep.Draw(button)
+  if period then sweep.Wake(period) end
 end
 
 -- Empty-slot backgrounds are optional per bar (actionbarconfig.lua's "Slot
@@ -2778,164 +2775,91 @@ local function ForEachVisibleButton(callback)
 end
 
 -- ---------------------------------------------------------------------------
--- Global cooldown sweep
+-- Cooldown sweep
 -- ---------------------------------------------------------------------------
--- Whether this button can carry a borrowed native cooldown at all.
-local function NativeCooldownFrame(button)
-  local family = NATIVE_CD_FAMILY[button.uuiBar]
-  if not family then return nil end
-  return U.G(family .. button.uuiIndex .. "Cooldown"), family
+-- Seconds left and the length of what this button sweeps: its own cooldown,
+-- else the global one.
+function sweep.Remaining(button)
+  local remaining
+  if button.uuiCdActive then
+    remaining = U.CooldownRemaining(button.uuiCdStart, button.uuiCdDuration)
+    if remaining and remaining > 0 then return remaining, button.uuiCdDuration end
+  end
+  if gcdStart then
+    remaining = U.CooldownRemaining(gcdStart, gcdDuration)
+    if remaining and remaining > 0 then return remaining, gcdDuration end
+  end
+  return nil
 end
 
--- Borrows once and keeps it. Nothing writes to the frame afterwards: the client
--- owns its animation, which is the entire point of this style.
-local function BorrowNativeCooldown(button)
-  if button.uuiNativeCd then return button.uuiNativeCd end
-
-  local frame, family = NativeCooldownFrame(button)
-  if not frame then return nil end
-
-  -- The client's cooldown update runs off the stock button, so that button has
-  -- to be shown for the frame to be driven at all. Its mouse goes away with it:
-  -- unrealUI has replaced it, and a shown stock button would otherwise be a
-  -- second, invisible click target sitting under the real interface.
-  local stockName = family .. button.uuiIndex
-  if not nativeStockShown[stockName] then
-    local stock = U.G(stockName)
-    if stock then
-      pcall(stock.Show, stock)
-      pcall(stock.EnableMouse, stock, false)
-      nativeStockShown[stockName] = true
-    end
+-- The tick period the button's sweep needs, or nil without one. The texture is
+-- built on first use.
+function sweep.Draw(button)
+  local remaining, duration
+  if cfg and cfg.showGCD and not button.uuiEmpty then
+    remaining, duration = sweep.Remaining(button)
+  end
+  if not remaining then
+    sweep.Hide(button)
+    return nil
   end
 
-  if not pcall(frame.SetParent, frame, button.uuiCooldownLayer) then return nil end
-  pcall(frame.ClearAllPoints, frame)
-  pcall(frame.SetAllPoints, frame, button)
-  local ok, level = pcall(button.uuiCooldownLayer.GetFrameLevel, button.uuiCooldownLayer)
-  if ok and tonumber(level) then
-    pcall(frame.SetFrameLevel, frame, level - 1)
-  end
-  pcall(frame.SetAlpha, frame, 1)
-  pcall(frame.Hide, frame)
-
-  button.uuiNativeCd = frame
-  return frame
-end
-
--- Hidden rather than handed back: its original parent is a suppressed stock
--- button, so there is nowhere useful to return it to, and a hidden frame on a
--- hidden parent draws nothing either way.
-local function ReleaseNativeCooldown(button)
-  if not button.uuiNativeCd then return end
-  pcall(button.uuiNativeCd.Hide, button.uuiNativeCd)
-  button.uuiNativeCd = nil
-end
-
--- Both shapes are hidden, not just the active one: this is also the path a
--- style change takes (SetActionBarGlobal clears the readout before re-applying),
--- so whichever shape was on screen has to come off it.
-local function HideGCDSweep(button)
-  if button.uuiGcdShadeShown then
-    button.uuiGcdShadeShown = false
-    button.uuiGcdShade:Hide()
-  end
-end
-
--- One texture, built on first use for the same reason the wipe is: a slot that
--- never sweeps never pays for it.
---
--- BACKGROUND on the raised layer, exactly where the radial wipe sits: over the
--- icon, but under the press flash (ARTWORK) and the countdown number (OVERLAY),
--- so the two styles stack identically and neither covers the readout. Anchored
--- down both left corners rather than given a height, so it spans the slot at
--- any button size and needs no resize handling of its own.
-local function EnsureGCDShade(button)
-  local shade = button.uuiGcdShade
-  if shade then return shade end
-
-  shade = button.uuiCooldownLayer:CreateTexture(nil, "BACKGROUND")
-  pcall(shade.SetTexture, shade, M.texture.plain)
-  U.SetColor(shade, M.Unpack(GCD_SHADE_COLOR))
-  shade:Hide()
-  shade:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
-  shade:SetPoint("BOTTOMLEFT", button, "BOTTOMLEFT", 0, 0)
-  button.uuiGcdShade = shade
-  button.uuiGcdShadeWidth = nil
-  return shade
-end
-
-local function ApplyGCDShade(button)
-  local shade = EnsureGCDShade(button)
-
-  -- Whole draw units only: this client drops fractional sizes rather than
-  -- rendering them (see the Borders note in core/style.lua), and rounding here
-  -- also means a tick that has not visibly moved the edge writes nothing.
-  local width = math.floor((button.uuiSize or 0) * (1 - gcdProgress) + 0.5)
-  if width < 1 then
-    if button.uuiGcdShadeShown then
-      button.uuiGcdShadeShown = false
-      shade:Hide()
-    end
-    return
+  -- BACKGROUND on the raised layer: over the icon, under the press flash, the
+  -- Modern border and the countdown number.
+  local shade = button.uuiSweep
+  if not shade then
+    shade = button.uuiCooldownLayer:CreateTexture(nil, "BACKGROUND")
+    pcall(shade.SetTexture, shade, sweep.path)
+    shade:SetVertexColor(M.Unpack(M.color.cooldownWipe))
+    button.uuiSweep = shade
+    button.uuiSweepCell = nil
+    sweep.Place(button)
   end
 
-  if button.uuiGcdShadeWidth ~= width then
-    button.uuiGcdShadeWidth = width
-    shade:SetWidth(width)
+  local cell = math.floor((1 - remaining / duration) * sweep.cells)
+  if cell < 0 then cell = 0 end
+  if cell >= sweep.cells then cell = sweep.cells - 1 end
+  if cell ~= button.uuiSweepCell then
+    button.uuiSweepCell = cell
+    local row = math.floor(cell / sweep.columns)
+    local column = cell - row * sweep.columns
+    shade:SetTexCoord(column / sweep.columns + sweep.trimX,
+                      (column + 1) / sweep.columns - sweep.trimX,
+                      row / sweep.rows + sweep.trimY,
+                      (row + 1) / sweep.rows - sweep.trimY)
   end
-  if not button.uuiGcdShadeShown then
-    button.uuiGcdShadeShown = true
+  if not button.uuiSweepShown then
+    button.uuiSweepShown = true
     shade:Show()
   end
+  return sweep.Pace(remaining, duration)
 end
 
-local function ApplyGCDSweep(button)
-  -- An empty slot has nothing to become ready, so it stays quiet. Everything
-  -- else on screen sweeps together, which is the whole point of the readout.
-  if button.uuiEmpty then return end
-
-  -- A borrowed native cooldown is driven by the client. Writing to it is what
-  -- made it unreproducible in the first place, so this returns before the
-  -- work counter: these buttons genuinely cost nothing per tick.
-  if button.uuiNativeCd then return end
-
-  work.gcdVisits = work.gcdVisits + 1
-  ApplyGCDShade(button)
-end
-
-local function ClearGCD()
-  gcdStart, gcdDuration, gcdProgress = nil, nil, nil
-  ForEachVisibleButton(HideGCDSweep)
-  if gcdTimerRunning then
-    gcdTimerRunning = false
-    U.UnregisterUpdate("actionbar.gcd")
+function sweep.Visit(button)
+  local period = sweep.Draw(button)
+  if period then
+    if not sweep.seen or period < sweep.seen then sweep.seen = period end
+    work.gcdVisits = work.gcdVisits + 1
   end
 end
 
--- One clock read for the whole action bar, then at most one size write per
--- button. Outside a global cooldown the cost is the nil check on the first
--- line, which is why this can tick faster than the state sweep: a 1.5s sweep
--- redrawn five times a second would step rather than travel.
-RefreshGCDSweep = function()
-  if not gcdStart then
-    if gcdTimerRunning then
-      gcdTimerRunning = false
-      U.UnregisterUpdate("actionbar.gcd")
-    end
-    return
-  end
-  if not (cfg and cfg.showGCD) then ClearGCD() return end
-
-  local now = tonumber(Call("GetTime"))
-  if not now then ClearGCD() return end
-
-  local elapsed = now - gcdStart
-  if elapsed < 0 or elapsed >= gcdDuration then ClearGCD() return end
-
-  gcdProgress = elapsed / gcdDuration
+-- Runs only while something sweeps.
+function sweep.Tick()
   work.gcdSweeps = work.gcdSweeps + 1
-  ForEachVisibleButton(ApplyGCDSweep)
+  if gcdStart then
+    local remaining = U.CooldownRemaining(gcdStart, gcdDuration)
+    if not remaining or remaining <= 0 then gcdStart, gcdDuration = nil, nil end
+  end
+  sweep.seen = nil
+  ForEachVisibleButton(sweep.Visit)
+  if not sweep.seen then
+    sweep.running = false
+    U.UnregisterUpdate("actionbar.sweep")
+  elseif sweep.seen ~= sweep.running then
+    -- Slower once only long cooldowns are left, faster just before one ends.
+    sweep.running = sweep.seen
+    U.RegisterUpdate("actionbar.sweep", sweep.seen, sweep.Tick)
+  end
 end
 
 -- ---------------------------------------------------------------------------
@@ -3075,25 +2999,9 @@ local function LayoutBar(bar, previewName, previewValue)
       button.uuiTint = nil
       button.uuiActive = nil
 
-      -- Borrowed here rather than on demand: the client drives the frame
-      -- whether or not a cooldown is running, so there is no first-use moment
-      -- to hang it off, and a bar is laid out rarely.
-      -- Borrowed hidden, and left hidden. A shown Model animates on its own
-      -- internal loop whether or not a cooldown is running -- the same
-      -- self-animation that made SetSequenceTime unreproducible -- so showing
-      -- it here produced a permanent sweep with nothing cast.
-      -- CooldownFrame_SetTimer is what shows and hides one in Vanilla, so the
-      -- client showing this frame IS the signal that it is driving it.
-      if cfg and cfg.showGCD then
-        BorrowNativeCooldown(button)
-      else
-        ReleaseNativeCooldown(button)
-      end
-
       FullUpdate(button)
     else
       button.uuiShown = false
-      ReleaseNativeCooldown(button)
       HideButton(button)
     end
   end
@@ -3230,9 +3138,8 @@ end
 function U.SetActionBarGlobal(name, value)
   if not cfg or GLOBAL_DEFAULTS[name] == nil then return nil end
   cfg[name] = value and true or false
-  -- Turning the readout off has to take whatever is on screen off with it: the
-  -- shade is only redrawn by the sweep, and the sweep is about to stop running.
-  if name == "showGCD" then ClearGCD() end
+  -- ApplyAll below redraws every button, which drops the sweeps when off.
+  if name == "showGCD" then gcdStart, gcdDuration = nil, nil end
   ApplyAll()
   return U.GetActionBarGlobal(name)
 end
@@ -3344,11 +3251,7 @@ local NATIVE = {
   },
 }
 
--- "Cooldown" is deliberately absent. The native style borrows those frames, and
--- a name registered with U.SuppressNativeFrame is hidden again on every sweep
--- -- measured at about once a second, which is what the probe's keeper was
--- fighting. Leaving them unregistered is safe for the other two styles: an
--- unborrowed cooldown's parent is the stock button, which IS suppressed, so it
+-- "Cooldown" is absent: the stock button that parents it is suppressed, so it
 -- cannot draw anywhere.
 local NATIVE_BUTTON_PARTS = {
   "Icon", "NormalTexture", "NormalTexture2", "HotKey", "Count", "Border",
@@ -3526,9 +3429,8 @@ local function RegisterEvents()
   U.RegisterEvent("ACTIONBAR_SLOT_CHANGED", function(_, slot)
     reagent.Invalidate(slot)
   end)
-  U.RegisterEvent("BAG_UPDATE", function()
-    reagent.RefreshCounts()
-  end)
+  -- Fires once per bag in a burst: recounted by the next button that asks.
+  U.RegisterEvent("BAG_UPDATE", function() reagent.countsDirty = true end)
   U.RegisterEvent("PLAYER_LEAVE_COMBAT", function()
     if bindingsDirty then ApplyOverrideBindings() end
   end)
@@ -3754,8 +3656,6 @@ function U.ActionBarReport()
       native = native,
       cooldownText = (entry and entry.buttons[1] and
                       entry.buttons[1].uuiCooldownText) and true or false,
-      nativeCooldown = (entry and entry.buttons[1] and
-                        entry.buttons[1].uuiNativeCd) and true or false,
       modernWow = entry and entry.buttons[1] and
                   entry.buttons[1].uuiModernWow and true or false,
     })

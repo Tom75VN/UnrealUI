@@ -550,19 +550,17 @@ end
 
 function mail.Tick()
   local frame = U.G("MiniMapMailFrame")
-  if not frame then
-    mail.shown = false
-    pcall(mail.visual.Hide, mail.visual)
-    return
-  end
-
-  mail.HideNativeArt()
-  local ok, visible = pcall(frame.IsVisible, frame)
+  local ok, visible = false, nil
+  if frame then ok, visible = pcall(frame.IsVisible, frame) end
+  -- No mail, nearly always: nothing to draw, and Rewind hides the native art
+  -- again when the letter comes back.
   if not ok or not visible then
+    if mail.shown == false then return end
     mail.shown = false
     pcall(mail.visual.Hide, mail.visual)
     return
   end
+  mail.HideNativeArt()
 
   if not mail.Place(frame) then
     pcall(mail.visual.Hide, mail.visual)

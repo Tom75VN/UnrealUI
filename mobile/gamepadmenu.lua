@@ -37,7 +37,7 @@ local GM = {
   white = { 0.94, 0.94, 0.94 },
   grey = { 0.63, 0.63, 0.63 },
   period = 0.05,
-  elapsed = 0,
+  lastTick = 0,
   owners = {
     TargetFrameDropDown = "target",
     PlayerFrameDropDown = "player",
@@ -51,6 +51,8 @@ local GM = {
   icons = {
     SET_FOCUS = { "quick-drawer-icon-nearest-friend", 128, 23, 107, 19, 106 },
     CLEAR_FOCUS = { "quick-drawer-icon-nearest-friend", 128, 23, 107, 19, 106 },
+    UNREALUI_CLEAR_FOCUS = { "quick-drawer-icon-nearest-friend", 128, 23, 107,
+      19, 106 },
     WHISPER = { "gossip-speak", 128, 3, 123, 9, 119 },
     UNREALUI_WHISPER = { "gossip-speak", 128, 3, 123, 9, 119 },
     INSPECT = { "pad-x-inspect", 128, 4, 125, 4, 125 },
@@ -847,9 +849,11 @@ GM.Hook()
 GM.driver = CreateFrame("Frame")
 GM.driver:SetScript("OnUpdate", function()
   if not GM.open then return end
-  GM.elapsed = GM.elapsed + (arg1 or 0)
-  if GM.elapsed < GM.period then return end
-  GM.elapsed = 0
+  -- Off the clock: arg1 can hold the last event's text, an error to add
+  -- (scripts.onupdate_elapsed_only_via_arg1).
+  local now = GetTime()
+  if now - GM.lastTick < GM.period then return end
+  GM.lastTick = now
   local ok, why = pcall(GM.Sync)
   if not ok then
     GM.U.Debug("gamepad menu: " .. tostring(why))
