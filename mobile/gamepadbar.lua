@@ -1,6 +1,7 @@
 -- unrealUI :: mobile/gamepadbar.lua
 --
--- Mobile client: the action bar shown while the last input came from a
+-- Both clients (desktop: modules/gamepadhost.lua stands in for the mobile
+-- table, `bar.M.desktop`): the action bar shown while the last input came from a
 -- controller (user decision 2026-12-05, .claude/reference/gamepad.md section
 -- 12; art and geometry from sections 2, 7 and 8). Nothing held it shows the
 -- basic actions of WoW Forever's default bar and four D-pad spells; holding
@@ -22,12 +23,13 @@
 --
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
-if not UnrealUIMobile or not UnrealUI or not UnrealUI.Gamepad then return end
+if not UnrealUI or not UnrealUI.Gamepad
+  or not (UnrealUIMobile or UnrealUI.padHost) then return end
 
 local U = UnrealUI
 
 local bar = {
-  M = UnrealUIMobile,
+  M = UnrealUIMobile or UnrealUI.padHost,
   TEXTURES = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\",
   scale = 1.6,          -- Forever units (expanded bar) to UIParent units
   zoom = 1.265,         -- whole bar, help line included (user: +15%, then +10%)
@@ -99,6 +101,13 @@ bar.layout = {
 -- the middle of the bar (Forever units; their glyphs sit 20 above).
 bar.reach = { left = 180, right = 169 }
 bar.tabY = -48
+-- Page number `n`'s centre, the space between the two glyphs of LT + RT, and the
+-- glyphs' centre over the number's (Forever units). Desktop sets its own
+-- (modules/gamepadhost.lua PlaceBar), and `helpY`, its help line's row.
+bar.pairGap, bar.glyphUp = 26, 20
+function bar.TabX(n)
+  return (n - 2.5) * 40
+end
 -- Help entries of these buttons go under the left half.
 bar.leftHand = { DU = true, DD = true, DL = true, DR = true, LS = true,
   LB = true, LT = true, BACK = true }
@@ -315,7 +324,8 @@ end
 -- (.claude/rules/unreal-ui.md: never smaller). In `region`'s units when given
 -- (a frame), else UIParent's.
 function bar.GlyphSide(region)
-  local side = (tonumber(UIParent:GetHeight()) or 768) * 66 / 941
+  local height = bar.M.desktop and bar.M.ScreenHeight() or tonumber(UIParent:GetHeight())
+  local side = (height or 768) * 66 / 941
   if region then
     local _, own = Call(region, "GetEffectiveScale")
     local _, root = Call(UIParent, "GetEffectiveScale")
@@ -515,6 +525,7 @@ function bar.ViewSlot(key, index)
   if key == bar.BasicView() and binds.Moved(bar.layout[index].id) then return nil end
   -- Same slots as the HUD page `key` (hudextra.lua PageSlot: 10 per page).
   if bar.M.hudExtra then return bar.M.hudExtra.PageSlot(key, index) end
+  if bar.M.PageSlot then return bar.M.PageSlot(key, index) end
   if key == 1 then return index end
   return (key - 1) * 10 + index
 end
@@ -1538,9 +1549,10 @@ end
 -- first two stay with Escape), X starts the attack on an attackable target
 -- (Forever calls AttackTarget, a toggle here: never while it runs).
 function bar.Basic(id)
-  -- LT and LT + RT carry their main actions on the client's LT layer.
+  -- LT and LT + RT carry their main actions on the client's LT layer (desktop:
+  -- on the base, as every page).
   local apply = bar.applied
-  local layer = (apply == "LT" or apply == "LT+RT") and "LT" or nil
+  local layer = not bar.M.desktop and (apply == "LT" or apply == "LT+RT") and "LT" or nil
   local _, command = bar.M.gamepadBinds.Read(layer, id)
   if command then return end
   if id == "B" then
@@ -1563,7 +1575,8 @@ end
 
 -- Action slot a non-hold press fires itself, or nil: the D-pad with nothing
 -- held, every slot of an RT / RB page (their buttons are unbound while held;
--- gamepadbinds.lua). LB's layer keeps the buttons it binds.
+-- gamepadbinds.lua), L3 / R3 of LT and LT + RT. LB's layer keeps the buttons it
+-- binds.
 function bar.PressSlot(id)
   local binds = bar.M.gamepadBinds
   local apply = bar.applied
@@ -1579,8 +1592,21 @@ function bar.PressSlot(id)
     end
     return slot
   end
-  if not binds.byPress[apply] then return nil end
-  if bar.lb and binds.friendly[id] then return nil end
+  if not binds.byPress[apply] then
+    if id ~= "LS" and id ~= "RS" then return nil end
+    -- LB + LT with a pet is the pet bar.
+    if bar.lb and bar.ctx.pet then return nil end
+    -- Still bound (not written yet, or left to the client): never both, a
+    -- second use of a wand would stop it.
+    local _, command = binds.Read("LT", id)
+    if command then return nil end
+  end
+  if bar.M.desktop and (apply == "LT" or apply == "LT+RT") then
+    -- LB's own layer is off with LT there: the pet bar, else the plain page.
+    if bar.lb and bar.ctx.pet then return nil end
+  elseif bar.lb and binds.friendly[id] then
+    return nil
+  end
   local n
   for n = 1, table.getn(binds.slots) do
     if binds.slots[n] == id then
@@ -1588,6 +1614,14 @@ function bar.PressSlot(id)
     end
   end
   return nil
+end
+
+-- L3 with nothing held: auto-run, unless the client's own binding does it.
+function bar.AutoRun()
+  local binds = bar.M.gamepadBinds
+  local _, command = binds.Read(nil, "LS")
+  local action = not command and binds.AutoRun()
+  if action then pcall(action.run, action) end
 end
 
 -- Seconds a hold must last before it is drawn, or nil to draw it at once.
@@ -1656,10 +1690,7 @@ end
 bar.flipHold = 0.3
 
 function bar.CanFlipCamera()
-  local binds = bar.M.gamepadBinds
-  local original = binds.Store().original
-  local own = original and original.base.RS
-  return not own or own == "CAMERAZOOM"
+  return bar.M.gamepadBinds.ZoomRS()
 end
 
 function bar.FlipDown()
@@ -1687,6 +1718,7 @@ end
 bar.backHold = 0.5
 
 function bar.OpenMicro(label)
+  if bar.M.padActions then return bar.M.padActions.Open(label) end
   local qa = bar.M.quickActions
   local micro = qa and qa.micro
   if not micro or not micro.list then return end
@@ -1718,7 +1750,8 @@ end
 
 -- Start (unbound, gamepadbinds.lua): a tap on release toggles the Quick Menu,
 -- never the Game Menu, and never opens it over an interface (WP.AnyOpen); held `bar.startHold` seconds it opens the radial wheel
--- (mobile/radial.lua; as Forever's Menu button), and a tap closes an open one.
+-- (mobile/radialpad.lua; as Forever's Menu button), and a tap closes an open one.
+-- Desktop has no Quick Menu: the tap toggles the Game Menu instead.
 bar.startHold = 0.5
 
 function bar.Start(down)
@@ -1740,6 +1773,8 @@ function bar.Start(down)
     radial.Close()
   elseif qa and (qa.IsOpen() or not (windows and windows.AnyOpen())) then
     qa.Toggle()
+  elseif not qa and bar.M.padActions then
+    bar.M.padActions.Menu(windows)
   end
   -- Its bindings at once (ctx.menu), not at the next refresh.
   bar.Turn(true)
@@ -1822,6 +1857,8 @@ function bar.Press(id, down)
       bar.inspect = true
     elseif (id == "B" or id == "X") and bar.applied == bar.BasicHold() and not bar.lb then
       bar.Basic(id)
+    elseif id == "LS" and bar.applied == "" and not bar.lb then
+      bar.AutoRun()
     elseif id == "RS" and bar.applied == "" and not bar.lb then
       bar.FlipDown()
     end
@@ -1861,7 +1898,7 @@ function bar.BuildTabs()
   local s = bar.scale
   local n, i
   for n = 1, table.getn(bar.holds) do
-    local x = (n - 2.5) * 40
+    local x = bar.TabX(n)
     local tab = CreateFrame("Frame", nil, bar.frame)
     tab:SetWidth(20 * s)
     tab:SetHeight(20 * s)
@@ -1887,7 +1924,7 @@ function bar.BuildTabs()
       glyph:SetWidth(bar.rowGlyph * s)
       glyph:SetHeight(bar.rowGlyph * s)
       glyph:SetPoint("CENTER", bar.frame, "CENTER",
-        (x + (i - (count + 1) / 2) * 26) * s, (bar.tabY + 20) * s)
+        (x + (i - (count + 1) / 2) * bar.pairGap) * s, (bar.tabY + bar.glyphUp) * s)
       glyph.uuiId = ids[i]
       bar.Glyph(glyph, ids[i])
       tab.glyphs[i] = glyph
@@ -1896,7 +1933,7 @@ function bar.BuildTabs()
     if count > 1 then
       local plus = bar.Font(tab, 18)
       plus:SetPoint("CENTER", bar.frame, "CENTER", x * s - 1.75,
-        (bar.tabY + 20) * s - 1.5)
+        (bar.tabY + bar.glyphUp) * s - 1.5)
       plus:SetText("+")
     end
     bar.tabs[n] = tab
@@ -2000,7 +2037,8 @@ function bar.BuildForms()
   local n
   for n = 1, table.getn(ids) do
     local glyph = slot:CreateTexture(nil, "OVERLAY")
-    Sized(glyph, slot, bar.rowGlyph * s, (n == 1 and -13 or 13) * s, up)
+    Sized(glyph, slot, bar.rowGlyph * s,
+      (n == 1 and -0.5 or 0.5) * bar.pairGap * s, up)
     glyph.uuiId = ids[n]
     bar.Glyph(glyph, ids[n])
     slot.glyphs[n] = glyph
@@ -2102,8 +2140,14 @@ end
 
 -- The room one half of the help line has, from its side margin to the page
 -- numbers in the middle (bar units). The bar is as wide as the screen.
-function bar.HelpRoom(margin)
+-- Desktop: the line is a row of its own, so a half may take what `other`, the
+-- width of the other half's entries, leaves.
+function bar.HelpRoom(margin, other)
   local width = (tonumber(UIParent:GetWidth()) or 1365) / bar.zoom
+  if bar.M.desktop then
+    width = tonumber(bar.frame:GetWidth()) or width
+    return math.max(width / 2 - margin - 8, width - 2 * margin - 16 - other)
+  end
   local tabs = (1.5 * 40 + 10) * bar.scale   -- outer page circle's edge
   return width / 2 - tabs - margin - 8
 end
@@ -2131,17 +2175,19 @@ end
 -- their size. Returns the side's width, gap and margin.
 function bar.FitHelp(list, side)
   local gap, margin, size = 16, bar.margin, 13
-  local function Total()
+  local function Total(half)
+    half = half or side
     local total, n = 0, nil
     for n = 1, table.getn(list) do
-      if list[n].side == side then
+      if list[n].side == half then
         total = total + bar.GlyphSide(list[n].box) + 4 + list[n].textWidth
           + (list[n].extra or 0) + (total > 0 and gap or 0)
       end
     end
     return total
   end
-  while Total() > bar.HelpRoom(margin) do
+  local other = Total(side == "LEFT" and "RIGHT" or "LEFT")
+  while Total() > bar.HelpRoom(margin, other) do
     local widest, n = nil, nil
     for n = 1, table.getn(list) do
       local entry = list[n]
@@ -2154,8 +2200,8 @@ function bar.FitHelp(list, side)
     if not widest then break end
     bar.HelpSplit(widest)
   end
-  if Total() > bar.HelpRoom(margin) then gap, margin = 8, 16 end
-  while Total() > bar.HelpRoom(margin) and size > 9 do
+  if Total() > bar.HelpRoom(margin, other) then gap, margin = 8, math.min(16, margin) end
+  while Total() > bar.HelpRoom(margin, other) and size > 9 do
     size = size - 1
     local n
     for n = 1, table.getn(list) do
@@ -2268,7 +2314,7 @@ function bar.LayHelp(held, box)
   local right, gapRight, marginRight = bar.FitHelp(used, "RIGHT")
   local x = { LEFT = marginLeft, RIGHT = -marginRight - right }
   local gap = { LEFT = gapLeft, RIGHT = gapRight }
-  local y = -43 * bar.scale - bar.legendHeight / 2 - 4
+  local y = bar.helpY or -43 * bar.scale - bar.legendHeight / 2 - 4
   for n = 1, table.getn(box.legend) do
     local entry = box.legend[n]
     if n <= table.getn(shown) then
@@ -2321,12 +2367,16 @@ function bar.Create()
   local frame = CreateFrame("Frame", "UnrealUIMobileGamepadBar", UIParent)
   -- As wide as the screen; it takes no mouse, so the middle stays free.
   frame:SetHeight(86 * s)
-  frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0,
-    bar.bottom + bar.legendHeight + 4)
-  frame:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0,
-    bar.bottom + bar.legendHeight + 4)
-  frame:SetFrameStrata("MEDIUM")
-  frame:SetScale(bar.zoom)
+  if bar.M.desktop then
+    bar.M.PlaceBar(frame, bar)
+  else
+    frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0,
+      bar.bottom + bar.legendHeight + 4)
+    frame:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", 0,
+      bar.bottom + bar.legendHeight + 4)
+    frame:SetFrameStrata("MEDIUM")
+    frame:SetScale(bar.zoom)
+  end
   frame:Hide()
   bar.frame = frame
   local n
@@ -2334,6 +2384,7 @@ function bar.Create()
   bar.BuildTabs()
   bar.BuildShoulders()
   bar.BuildForms()
+  if bar.M.BarMade then bar.M.BarMade(frame) end
 end
 
 -- "Controller buttons" setting: the family the player forces, nil for Auto.
@@ -2418,6 +2469,7 @@ function bar.SetActive(active)
     if bar.frame then bar.frame:Hide() end
   end
   bar.MoveTouchHud()
+  if bar.M.OnPadActive then bar.M.OnPadActive(active) end
 end
 
 function bar.SetBound(bound)
@@ -2472,7 +2524,8 @@ function bar.InUse()
     bar.HoldStick(false)
     return true
   end
-  if not bar.active then return false end
+  -- Desktop: a key is the keyboard taking over, Shift or not.
+  if not bar.active or bar.M.desktop then return false end
   local x, y = bar.Pointer()
   if not bar.keyHeld then
     if not bar.ShiftDown() then return false end
@@ -2496,6 +2549,7 @@ end
 bar.interactAway = 20000
 
 function bar.MoveInteract(on)
+  if bar.M.desktop then return end
   if not on and not bar.interactHome then return end
   local frame = U.G("InteractFrame")
   if not frame then return end
@@ -2524,6 +2578,7 @@ end
 
 -- Follows the client's own HUD: hidden whenever its spell buttons are.
 function bar.HudVisible()
+  if bar.M.desktop then return true end
   if bar.M.chat and bar.M.chat.full then return false end
   local _, main = Call(U.G("ActionButton1"), "IsVisible")
   local _, bonus = Call(U.G("BonusActionButton1"), "IsVisible")
@@ -2537,7 +2592,10 @@ function bar.Update(full)
   bar.drawn = bar.shown
   bar.SetActive(bar.InUse())
   bar.MoveInteract(bar.active)
-  if not bar.active then return end
+  if not bar.active then
+    if bar.M.EditShow then bar.M.EditShow() end
+    return
+  end
   if not bar.HudVisible() then
     if bar.frame:IsShown() then bar.frame:Hide() end
     return
@@ -2699,6 +2757,9 @@ bar.driver:SetScript("OnUpdate", function()
   local now = GetTime()
   if bar.lastTick then bar.elapsed = bar.elapsed + (now - bar.lastTick) end
   bar.lastTick = now
+  -- Set in a loading event of a reload, where GetTime() reads 0 (knowledge.json
+  -- / api.gettime_zero_at_entering_world): the wait starts now.
+  if bar.readyAt <= bar.settle then bar.readyAt = now + bar.settle end
   -- Every frame only while the pad drives the HUD: LT and LB are seen only by
   -- polling GetGamepadHeldModifiers. RT / RB come from button events, the
   -- input source from GAMEPAD_ACTIVE_CHANGED; both are polled at bar.period.

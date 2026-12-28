@@ -953,17 +953,24 @@ end
 -- Places the button once the map has a size. Minimap can still read 0 wide
 -- when the module enables -- the button then appeared beside the map instead
 -- of on it (user report, 2026-11-26) -- so a short retry follows the fallback.
+-- An anchor set while the UI loads does not always hold either (user report on
+-- Warfront's icon, 2026-12-25), so the stored angles of this button and of the
+-- grouped-icons launcher are applied again once a second for a few seconds.
 function rim.PlaceWhenReady(button)
   local anchor = AnchorButton(button)
-  if anchor == "the minimap rim" then return anchor end
-
-  local tries = 0
+  local onRim = anchor == "the minimap rim"
+  local tries, settled = 0, 0
   U.RegisterUpdate(rim.placeId, 0.1, function()
     tries = tries + 1
-    if rim.dragging or rim.grouped or
-       rim.Place(button, MinimapConfig().buttonAngle) or tries >= 100 then
-      U.UnregisterUpdate(rim.placeId)
+    local again = math.floor(tries / 10) * 10 == tries
+    if not rim.dragging and not rim.grouped and (again or not onRim) then
+      onRim = rim.Place(button, MinimapConfig().buttonAngle) and true or false
     end
+    if again then
+      if U.MinimapGroup then U.MinimapGroup.PlaceLauncher() end
+      if onRim or rim.grouped then settled = settled + 1 end
+    end
+    if settled >= 5 or tries >= 100 then U.UnregisterUpdate(rim.placeId) end
   end)
   return anchor
 end

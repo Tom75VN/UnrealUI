@@ -1,6 +1,6 @@
 -- unrealUI :: mobile/padglow.lua
 --
--- Mobile client: the controller focus glow (user request 2026-12-06), shown
+-- Both clients (desktop: modules/gamepadhost.lua): the controller focus glow (user request 2026-12-06), shown
 -- wherever the pad moves from element to element, around the one that A
 -- would press. A soft gold 9-slice glow (media/Textures/Mobile/pad-glow,
 -- built by tools/make_mobile_pad_glow.py from the user's image) that pulses
@@ -20,10 +20,10 @@
 --
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
-if not UnrealUIMobile or not UnrealUI then return end
+if not UnrealUI or not (UnrealUIMobile or UnrealUI.padHost) then return end
 
 local PG = {
-  M = UnrealUIMobile,
+  M = UnrealUIMobile or UnrealUI.padHost,
   U = UnrealUI,
   texture = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\pad-glow",
   -- Texture geometry (make_mobile_pad_glow.py): 256 square, the line 48
@@ -57,7 +57,7 @@ local PG = {
   -- The client's cursor box, hidden while the glow stands in for it.
   box = "GamepadCursorHighlight",
 }
-UnrealUIMobile.padGlow = PG
+PG.M.padGlow = PG
 
 local Glow = {}
 
@@ -224,7 +224,7 @@ end
 -- glow sat on another row than the window's own); they follow its node
 -- instead (PG.node), and its glow stays off them.
 PG.claims = {}
--- The radial wheel loads before this file (mobile/radial.lua).
+-- The radial wheel loads before this file (mobile/radialpad.lua).
 if PG.M.radialPad and PG.M.radialPad.Owns then table.insert(PG.claims, PG.M.radialPad.Owns) end
 
 function PG.Claimed(node)

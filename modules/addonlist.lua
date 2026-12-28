@@ -22,6 +22,7 @@ A.GREEN_HEX = "5cd648"
 
 A.LIST = {
   { folder = "unrealWarfront", name = "Unreal Warfront", note = "ADDONS_WARFRONT_NOTE" },
+  { folder = "unrealHomefront", name = "Unreal Homefront", note = "ADDONS_HOMEFRONT_NOTE" },
   { folder = "unrealQuest", name = "Unreal Quest", note = "ADDONS_QUEST_NOTE" },
   { folder = "unrealMap", name = "Unreal Map", note = "ADDONS_MAP_NOTE" },
 }
@@ -59,6 +60,25 @@ function A.Installed(folder)
   if A.folders == nil then A.folders = A.Read() end
   if not A.folders then return nil end
   return A.folders[string.lower(folder)] == true
+end
+
+-- False when the client cannot tell. Read each time: it can change in game.
+function A.Disabled(folder)
+  local state = U.G("GetAddOnEnableState")
+  if type(state) ~= "function" then return false end
+  local ok, value = pcall(state, nil, folder)
+  return ok and value == 0
+end
+
+-- Text key, colour (nil: the caller's dim one) and icon; nil when unknown.
+function A.Status(folder)
+  local installed = A.Installed(folder)
+  if installed == nil then return nil end
+  if not installed then return "ADDONS_NOT_INSTALLED", nil, A.ICON_MISSING end
+  if A.Disabled(folder) then
+    return "ADDONS_STATE_DISABLED", M.color.accent, A.ICON_NOTICE
+  end
+  return "ADDONS_INSTALLED", A.GREEN, A.ICON_INSTALLED
 end
 
 function A.Count()
@@ -112,13 +132,11 @@ local function Row(frame, addon, y, width)
   Label(frame, U.L(addon.note), M.color.textDim, textWidth - desk.indent, "LEFT")
     :SetPoint("TOPLEFT", frame, "TOPLEFT", desk.indent, y - 26)
 
-  local installed = A.Installed(addon.folder)
-  if installed ~= nil then
+  local key, color, icon = A.Status(addon.folder)
+  if key then
     local middle = y - desk.row / 2
-    Icon(frame, installed and A.ICON_INSTALLED or A.ICON_MISSING, desk.icon,
-         statusLeft, middle + desk.icon / 2)
-    Label(frame, U.L(installed and "ADDONS_INSTALLED" or "ADDONS_NOT_INSTALLED"),
-          installed and A.GREEN or M.color.textDim, desk.status, "LEFT")
+    Icon(frame, icon, desk.icon, statusLeft, middle + desk.icon / 2)
+    Label(frame, U.L(key), color or M.color.textDim, desk.status, "LEFT")
       :SetPoint("LEFT", frame, "TOPLEFT", statusLeft + desk.icon + 6, middle)
   end
   Rule(frame, y - desk.row, width)

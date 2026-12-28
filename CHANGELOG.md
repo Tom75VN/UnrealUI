@@ -4,6 +4,82 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
+### Added
+
+- A window tells you to update when a guild or group member has a newer UnrealUI.
+- A window presents Unreal Homefront while missing or off, together with Warfront when both are.
+- General settings: the Unreal addons list now includes Unreal Homefront.
+
+#### Desktop
+
+- Game Settings: Homefront has its own category, like Warfront.
+- Game Settings: flags stand before the languages in the Warfront and Homefront menus.
+
+#### Mobile
+
+- Flight map: Chinese place names with unrealMap's Chinese World Maps pack.
+
+#### Gamepad
+
+- PC: the controller action bar from mobile, replacing the action bars while you play with a pad.
+- PC: move through windows with the D-pad, change tabs, scroll, use items and close them.
+- PC: Start opens the Game Menu, or the radial menu when held; Back opens bags or the map.
+- PC: a Gamepad page in Game Settings turns the bar off and changes its buttons.
+
+### Changed
+
+- The Warfront window is clearer: each promise has its icon, and the button says where it leads.
+- Game Settings: Warfront and Homefront each have a card at the top while missing or off.
+- Party and raid frames: members too far to heal (40 yd) get darker, name included.
+- Warfront: the welcome window and Settings banner also show when it is disabled.
+
+#### Desktop
+
+- The window asking for a like is easier to read, and its button opens UnrealUI's page.
+- Like reminders: only one Unreal addon asks per login, each in turn.
+- Like reminder: a close button at the top right, to decide later.
+
+#### Mobile
+
+- Stable master: new window to swap, stable or take out a pet with one tap.
+- Unit frames: player and target buffs and debuffs now show their time left.
+- Spellbook: many tabs now spread over two rows, so their names stay readable.
+- Bags: using your Hearthstone closes them, so you see the cast.
+- Merchant: the "Sell" button now shows coins, like "Buy".
+
+### Fixed
+
+- Party frames: with Modern WoW, the health value was too large for its bar.
+- Bags and bank: sorting could swap the same two items back and forth, then stop.
+- General settings: a disabled Unreal addon still showed as "Installed".
+
+#### Desktop
+
+- Tooltips: they sometimes flickered and switched to another style while shown.
+- Tooltips: a creature's health bar could show the last player's health.
+- Minimap: after a /reload, the icons you moved could go back to their first place.
+- Bags: after a /reload, an item kept in your backpack could move to a special bag on its own.
+- Game Settings: opening an addon's settings did not scroll the left menu to it.
+
+#### Mobile
+
+- Auto-run: on some phones, swiping turned neither the camera nor your character.
+- Merchant: the "Sell" button was sometimes missing from your items.
+- Hunter aspect bar: Aspect of the Monkey was missing when the game is not in English.
+- Professions: the progress bar could disappear before your item was finished.
+- Bags: the "Try on" window and the "..." menu could open under your items, for example after a merchant.
+- Bags: the "Equip in which hand?" window opened behind your bags.
+- Quick Menu: the Addons tab missed the minimap icons of some addons.
+- Edit mode: the buffs frame ran off the screen and did not fit your icons.
+- Game Settings: Unreal Quest's "Background opacity" did nothing, and "Nearest quests first" was missing.
+
+#### Gamepad
+
+- Action bar: a spell or wand on the left or right stick press did nothing while holding the left trigger.
+- D-pad Up: after a /reload, your mount could replace the action you had put there.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added

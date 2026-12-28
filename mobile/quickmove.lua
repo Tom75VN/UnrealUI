@@ -273,6 +273,7 @@ function mv.Covered()
   return Shown(qa.drawer) or Shown(picker and picker.frame)
     or Shown(bags and bags.frame) or Shown(Global("UnrealUIMobileProfessions"))
     or Visible(Global("UnrealUIMobileEmotes"))
+    or (M.stableWindow and M.stableWindow.Covers()) or false
 end
 
 -- A press on an icon; mv.Watch starts the move once it is held there.

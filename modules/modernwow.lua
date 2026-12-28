@@ -1209,6 +1209,12 @@ do
       -- partyLayout because it is a placement preference on these rows, not a
       -- property of the canvas.
       header = { name = -2, level = -2 },
+      -- Health value fitted to its opening (user request, 2026-12-28): 9 units
+      -- are clear between the rims, and the inherited size reached over the
+      -- lower one. The size is the drawn one; the lift cancels the shared -2,
+      -- which centred the digits below the opening.
+      healthValueSize = M.fontSize.tiny,
+      healthLabelY = 2,
       -- 15% over the authored size, by request. DragonflightUI's party rows
       -- are deliberately half the linear size of its player and target frames;
       -- this keeps that relationship but makes the block easier to read.
@@ -1418,6 +1424,14 @@ function U.ModernWowSpecOverride(spec)
     spec.healthLabels = { left = "healthpct", right = "healthval" }
   end
   if L.healthLabelSize then spec.healthLabelSize = L.healthLabelSize end
+  -- A drawn size, so the mobile text scale (core/compat.lua fontScale) is
+  -- divided out; exact, so it holds under the "Original" font too.
+  if entry.healthValueSize then
+    local textScale = U.GetActiveThemeStyle() == mw.THEME and
+                      tonumber(M.mobileUnitFrameTextScale) or 1
+    spec.healthLabelSize = math.floor(entry.healthValueSize / textScale + 0.5)
+    spec.healthLabelExact = true
+  end
 
   if spec.powerLabels then
     if L.powerText == false then
@@ -2347,6 +2361,7 @@ function U.ModernWowRefreshHeader(frame)
         nr, ng, nb = reactionR, reactionG, reactionB
       end
     end
+    nr, ng, nb = U.UnitDistantColor(data, nr, ng, nb)
     text.name:SetText(mw.FitName(text, value))
     -- After SetText, so a text change cannot leave the old paint behind.
     mw.PaintHeaderLabel(text.name, nr, ng, nb)
@@ -2379,7 +2394,7 @@ function U.ModernWowRefreshHeader(frame)
         pcall(tint.SetVertexColor, tint, dr, dg, db, 1)
         pcall(tint.Show, tint)
       elseif not text.ink then
-        mw.PaintHeaderLabel(text.level, dr, dg, db)
+        mw.PaintHeaderLabel(text.level, U.UnitDistantColor(data, dr, dg, db))
       end
     end
     if text.ink then mw.PaintHeaderLabel(text.level, M.Unpack(text.ink)) end

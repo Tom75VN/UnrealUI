@@ -31,8 +31,10 @@ local function Global(name)
   return nil
 end
 
+-- `name` is a global name, or the frame itself when it has none.
 local function Handler(name, script)
-  local target = name and Global(name)
+  local target = name
+  if type(name) == "string" then target = Global(name) end
   if not target or type(target.GetScript) ~= "function" then return nil end
   local ok, handler = pcall(target.GetScript, target, script)
   if ok and type(handler) == "function" then return handler, target end

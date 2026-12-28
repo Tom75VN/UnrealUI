@@ -599,7 +599,15 @@ mm.debuffFactor = 1
 -- Each anchor's layout at 100%, as desktop modules\buffframe.lua reserves it:
 -- two rows of buffs, one of debuffs.
 mm.auraColumns, mm.auraRows = 8, 2
-mm.auraGap, mm.auraRowGap = 3, 15
+-- Between icons, in the buttons' units. A row's gap holds the duration text,
+-- which keeps its size when Edit Mode makes the icons smaller.
+mm.auraGap, mm.auraRowGap = 3, 21
+mm.auraUnit = 1    -- a button's scale / UIParent's
+mm.buffInset = 15  -- UIParent units above the first row, where it always sat
+
+function mm.RowGap(factor)
+  return mm.auraRowGap * math.max(1, factor)
+end
 
 -- Dimensions rather than SetScale, which a Button does not honour here. Each
 -- button's icon and border are sized with it.
@@ -673,38 +681,103 @@ end
 -- columns 10 units apart at its native size (measured 2026-12-11: 56 wide,
 -- TempEnchant2 at x -66), so shrunken icons end up far apart. Each column
 -- offset is scaled down to leave mm.auraGap between buttons (user request
--- 2026-12-11). Rows keep their place: the duration text sits between them.
+-- 2026-12-11). The rows are laid from the anchor's top, mm.RowGap apart, so
+-- they fill the Edit Mode anchor (user request 2026-12-28): the client's own
+-- first row starts well below BuffFrame's top.
 mm.auraNativeGap = 10
-mm.auraX = {}  -- button name -> { native x, written x }
+mm.auraPlaces = {}  -- button name -> the client's offsets and our last write
 
-function mm.TightenAura(name)
-  local button, native = Global(name), mm.auraSizes[name]
-  if not button or not native then return end
+-- The client's offsets of one button: anything but our own last write.
+function mm.ReadAura(name)
+  local button = Global(name)
+  if not button or not mm.auraSizes[name] then return nil end
   -- This client reads y back in SetPoint's own sign (same measurement).
   local ok, point, rel, relPoint, x, y = pcall(button.GetPoint, button, 1)
-  if not ok or not point or not x then return end
-  if rel ~= "BuffFrame" and rel ~= Global("BuffFrame") then return end
-  local record = mm.auraX[name]
-  if not record then
-    record = {}
-    mm.auraX[name] = record
+  if not ok or not point or not x or not y then return nil end
+  if rel ~= "BuffFrame" and rel ~= Global("BuffFrame") then return nil end
+  local place = mm.auraPlaces[name]
+  if not place then
+    place = {}
+    mm.auraPlaces[name] = place
   end
-  -- Anything but our own last write is a fresh offset from the client.
-  if not record.written or math.abs(x - record.written) > 0.05 then
-    record.native = x
+  if not place.wantX or math.abs(x - place.wantX) > 0.05
+    or math.abs(y - place.wantY) > 0.05 then
+    place.nativeX, place.nativeY = x, y
   end
-  local want = record.native * mm.buffFactor
+  place.point, place.rel, place.relPoint = point, rel, relPoint
+  place.x, place.y = x, y
+  return place, button
+end
+
+-- The client's first row and row pitch, from the shown buttons only: a hidden
+-- one may keep an old place. The pitch is unknown until a second row shows.
+function mm.ReadAuraRows()
+  local top, pitch, i = nil, nil, nil
+  for i = 1, table.getn(mm.auraButtons) do
+    local place, button = mm.ReadAura(mm.auraButtons[i])
+    if place and Shown(button) and (not top or place.nativeY > top) then
+      top = place.nativeY
+    end
+  end
+  if not top then return end
+  for i = 1, table.getn(mm.auraButtons) do
+    local name = mm.auraButtons[i]
+    local place, button = mm.auraPlaces[name], Global(name)
+    if place and button and Shown(button) then
+      local drop = top - place.nativeY
+      if drop > 1 and (not pitch or drop < pitch) then pitch = drop end
+    end
+  end
+  mm.auraTop, mm.auraPitch = top, pitch
+end
+
+-- `lift` is BuffFrame's top above the anchor's, `height` BuffFrame's own, both
+-- in the button's units.
+function mm.TightenAura(name, lift, height)
+  local place, button = mm.auraPlaces[name], Global(name)
+  local native = mm.auraSizes[name]
+  if not place or not button or not native then return end
+  local factor = mm.buffFactor
+  local x = place.nativeX * factor
     * (native[1] * mm.auraShare + mm.auraGap) / (native[1] + mm.auraNativeGap)
-  record.written = want
-  if math.abs(x - want) > 0.05 then
+  local y = place.y
+  if mm.auraTop and lift then
+    local row = 0
+    if mm.auraPitch then
+      row = math.max(0, math.floor((mm.auraTop - place.nativeY) / mm.auraPitch + 0.5))
+    end
+    local side = native[2] * mm.auraShare * factor
+    -- From the button's top edge to the points it hangs by.
+    y = -lift - row * (side + mm.RowGap(factor))
+    if string.find(place.point, "BOTTOM") then y = y - side
+    elseif not string.find(place.point, "TOP") then y = y - side / 2 end
+    local to = place.relPoint or place.point
+    if string.find(to, "BOTTOM") then y = y + height
+    elseif not string.find(to, "TOP") then y = y + height / 2 end
+  end
+  place.wantX, place.wantY = x, y
+  if math.abs(place.x - x) > 0.05 or math.abs(place.y - y) > 0.05 then
     pcall(button.ClearAllPoints, button)
-    pcall(button.SetPoint, button, point, rel, relPoint, want, y)
+    pcall(button.SetPoint, button, place.point, place.rel, place.relPoint, x, y)
   end
 end
 
 function mm.TightenAuras()
-  local i
-  for i = 1, table.getn(mm.auraButtons) do mm.TightenAura(mm.auraButtons[i]) end
+  mm.ReadAuraRows()
+  local frame, first = Global("BuffFrame"), Global("BuffButton0")
+  local lift, height, i
+  if frame and first and mm.buffAnchor then
+    local _, _, top = ScreenRect(frame)
+    local _, _, anchorTop = ScreenRect(mm.buffAnchor)
+    local ok, h = pcall(frame.GetHeight, frame)
+    if top and anchorTop and ok and tonumber(h) then
+      lift = (top - anchorTop) / Scale(first)
+      height = h * Scale(frame) / Scale(first)
+    end
+  end
+  for i = 1, table.getn(mm.auraButtons) do
+    mm.TightenAura(mm.auraButtons[i], lift, height)
+  end
   mm.PlaceDebuffs()
 end
 
@@ -726,8 +799,8 @@ local function RelativeName(f)
   return okName and name or nil
 end
 
--- Where the client has the two containers, before the first write: the row's
--- top, and each one's offset from the row's top right corner. UIParent units.
+-- Where the client has the two containers, before the first write: each one's
+-- offset from their common top right corner. UIParent units.
 function mm.CaptureBuffs()
   local found, right, top = {}, nil, nil
   local name
@@ -742,15 +815,14 @@ function mm.CaptureBuffs()
       end
     end
   end
-  local _, _, uiTop = ScreenRect(UIParent)
-  if not right or not uiTop then return false end
+  if not right then return false end
   local ui = Scale(UIParent)
   local i
   for i = 1, table.getn(found) do
     local e = found[i]
     e.x, e.y = (e.right - right) / ui, (e.top - top) / ui
   end
-  mm.buffRoots, mm.buffTop = found, (top - uiTop) / ui
+  mm.buffRoots = found
   return true
 end
 
@@ -777,28 +849,34 @@ function mm.DriveBuffs()
   end
 end
 
+-- An anchor's height for `rows`, in its own units: `factor` is its scale.
+function mm.SizeAuraAnchor(anchor, rows, factor)
+  if not anchor then return end
+  anchor:SetHeight(rows * (mm.auraSide + mm.RowGap(factor) * mm.auraUnit / factor))
+end
+
 function mm.RescaleBuffs(factor)
   mm.buffFactor = factor
+  pcall(mm.SizeAuraAnchor, mm.buffAnchor, mm.auraRows, factor)
   pcall(mm.ShrinkAuras)
-  pcall(mm.TightenAuras)
   if not mm.registeringBuffs then pcall(mm.DriveBuffs) end
+  pcall(mm.TightenAuras)
 end
 
 function mm.RescaleDebuffs(factor)
   mm.debuffFactor = factor
+  pcall(mm.SizeAuraAnchor, mm.debuffAnchor, 1, factor)
   pcall(mm.ShrinkAuras)
   pcall(mm.PlaceDebuffs)
 end
 
--- Its default place is under the two buff rows, which keep the client's row
--- spacing, so the drop is measured with the native icon side.
-function mm.DebuffAnchor(U, side, x)
-  local nativeSide = side / mm.auraShare
-  mm.debuffDrop = mm.auraRows * (nativeSide + mm.auraRowGap)
-  local y = mm.buffTop - mm.debuffDrop
+-- Its default place is right under the two buff rows.
+function mm.DebuffAnchor(U, x)
+  local y = -mm.buffInset
+    - mm.auraRows * (mm.auraSide + mm.auraRowGap * mm.auraUnit)
   local anchor = CreateFrame("Frame", "UnrealUIMobileDebuffAnchor", UIParent)
-  anchor:SetWidth(mm.auraColumns * side + (mm.auraColumns - 1) * mm.auraGap)
-  anchor:SetHeight(side + mm.auraRowGap)
+  anchor:SetWidth(mm.AuraWidth())
+  mm.SizeAuraAnchor(anchor, 1, 1)
   anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
   mm.debuffAnchor = anchor
   U.RegisterMover(mm.debuffMoverId, anchor, {
@@ -817,10 +895,12 @@ function mm.FollowBuffs()
   local _, right, top = ScreenRect(mm.buffAnchor)
   local _, uiRight, uiTop = ScreenRect(UIParent)
   if not anchor or not right or not uiRight then return end
+  local drop = mm.auraRows * (mm.auraSide * mm.buffFactor
+    + mm.RowGap(mm.buffFactor) * mm.auraUnit)
   local ui = Scale(UIParent)
   local unit = ui / Scale(anchor)
   local x = (right - uiRight) / ui * unit
-  local y = ((top - uiTop) / ui - mm.debuffDrop * math.max(1, mm.buffFactor)) * unit
+  local y = ((top - uiTop) / ui - drop) * unit
   local ok, point, rel, _, px, py = pcall(anchor.GetPoint, anchor, 1)
   if ok and point == "TOPRIGHT" and rel == UIParent and px and py
     and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5 then
@@ -828,6 +908,11 @@ function mm.FollowBuffs()
   end
   anchor:ClearAllPoints()
   anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
+end
+
+function mm.AuraWidth()
+  return mm.auraColumns * mm.auraSide
+    + (mm.auraColumns - 1) * mm.auraGap * mm.auraUnit
 end
 
 -- Registered once the profile is loaded and the containers are readable.
@@ -839,26 +924,26 @@ function mm.BuffAnchor()
   end
   local button = Global("BuffButton0")
   local native = mm.auraSizes.BuffButton0
-  local side = (native and native[1] or 30) * mm.auraShare
-  if button then side = side * Scale(button) / Scale(UIParent) end
+  if button then mm.auraUnit = Scale(button) / Scale(UIParent) end
+  mm.auraSide = (native and native[1] or 30) * mm.auraShare * mm.auraUnit
   local x = -(mm.rightGap + mm.baseWidth + mm.buffGap)
   local anchor = CreateFrame("Frame", "UnrealUIMobileBuffAnchor", UIParent)
-  anchor:SetWidth(mm.auraColumns * side + (mm.auraColumns - 1) * mm.auraGap)
-  anchor:SetHeight(mm.auraRows * (side + mm.auraRowGap))
-  anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, mm.buffTop)
+  anchor:SetWidth(mm.AuraWidth())
+  mm.SizeAuraAnchor(anchor, mm.auraRows, 1)
+  anchor:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, -mm.buffInset)
   mm.buffAnchor = anchor
   mm.registeringBuffs = true
   U.RegisterMover(mm.buffMoverId, anchor, {
     label = U.L("MOVER_LABEL_BUFF_ROW"),
     default = { point = "TOPRIGHT", relativePoint = "TOPRIGHT", x = x,
-      y = mm.buffTop },
+      y = -mm.buffInset },
     inputStrata = "HIGH",
     scalable = true,
     onScale = mm.RescaleBuffs,
     resettable = true,
   })
   mm.registeringBuffs = nil
-  mm.DebuffAnchor(U, side, x)
+  mm.DebuffAnchor(U, x)
   return anchor
 end
 
@@ -877,7 +962,7 @@ function mm.FollowMap(minimap)
   local anchor = mm.buffAnchor
   local unit = ui / Scale(anchor)
   local x = ((left - uiRight) / ui - mm.buffGap) * unit
-  local y = mm.buffTop * unit
+  local y = -mm.buffInset * unit
   local ok, point, rel, _, px, py = pcall(anchor.GetPoint, anchor, 1)
   if ok and point == "TOPRIGHT" and rel == UIParent and px and py
     and math.abs(px - x) < 0.5 and math.abs(py - y) < 0.5 then

@@ -613,12 +613,11 @@ local function ReadIdentity(frame)
   else
     data.connected = true
   end
-  -- Only party-member frames use distance styling. The same object-visibility
-  -- guard already protects party auras; nil means the check was unreadable.
+  -- Only party-member frames use distance styling (core/targetrange.lua).
   data.outOfRange = frame.spec.rangeCheck and data.connected ~= false and
-                   U.UnitObjectVisible(unit) == false or false
+                   U.PartyOutOfRange(unit) or false
   -- Distant members still report live health. Reserve grey for offline units;
-  -- distance only darkens the background and the existing bar colours.
+  -- distance only darkens the row's own colours, never its health value.
   data.muted = data.connected == false
   data.class = UnitClassToken(unit)
   data.reaction = ApiNumber("UnitReaction", unit, "player")
@@ -767,6 +766,13 @@ local function LevelString(data)
   return text
 end
 
+-- Darkens a name or level colour while its party member is out of range.
+function U.UnitDistantColor(data, r, g, b)
+  if not data.outOfRange then return r, g, b end
+  local k = M.unitFrame.distantTextBrightness
+  return r * k, g * k, b * k
+end
+
 -- Shared by StatusText's name/level tokens and the target frame's split
 -- name/level labels (BuildBarLabels), so both colour text identically.
 -- `shown` replaces the capped name with one already fitted (UF.nameFit).
@@ -795,7 +801,7 @@ local function ColoredName(data, nameClassColor, targetReactionName, shown)
      not (nameClassColor and data.isPlayer and data.class) then
     nr, ng, nb = PastelText(nr, ng, nb)
   end
-  return Hex(nr, ng, nb) .. name, truncated
+  return Hex(U.UnitDistantColor(data, nr, ng, nb)) .. name, truncated
 end
 
 -- Difficulty colours are used exactly as specified rather than through
@@ -806,7 +812,8 @@ local function ColoredLevel(data)
   if data.muted then
     return Hex(M.Unpack(M.color.textDim)) .. LevelString(data)
   end
-  return Hex(U.UnitDifficultyColor(data.level)) .. LevelString(data)
+  return Hex(U.UnitDistantColor(data, U.UnitDifficultyColor(data.level))) ..
+         LevelString(data)
 end
 
 -- Builds one of the pfUI text tokens this module supports. Only the tokens the
@@ -1081,14 +1088,17 @@ function UF.powerText.ApplySize(frame, box, kind)
 
   local labels = { box.leftLabel, box.rightLabel }
   local shadow = frame.uuiModernWowLabelShadow or M.compactTextShadowOffset
+  -- exactSize while a size is chosen; back to default it is dropped, unless
+  -- the spec's own size is exact.
+  local exact = want > 0 or
+                (kind == "health" and frame.spec.healthLabelExact == true)
   local i
   for i = 1, 2 do
     if labels[i] then
-      -- exactSize only while a size is chosen; back to default it is dropped.
       if labels[i].uuiOutline then
-        pcall(U.SetFont, labels[i], size, "OUTLINE", "unitframe", nil, want > 0)
+        pcall(U.SetFont, labels[i], size, "OUTLINE", "unitframe", nil, exact)
       else
-        pcall(U.SetFont, labels[i], size, nil, "unitframe", nil, want > 0)
+        pcall(U.SetFont, labels[i], size, nil, "unitframe", nil, exact)
         pcall(U.SetTextShadow, labels[i], shadow,
               shadow.color or M.color.shadowStrong)
       end
@@ -3578,6 +3588,12 @@ local function BuildFrame(spec, parent)
     BuildBarLabels(health, spec.healthLabels, nil,
                    spec.healthLabelSize, spec.healthLabelInherits,
                    spec.healthLabelOutline)
+    if spec.healthLabelExact and health.rightLabel then
+      pcall(U.SetFont, health.rightLabel, spec.healthLabelSize, nil,
+            "unitframe", nil, true)
+      pcall(U.SetTextShadow, health.rightLabel, M.compactTextShadowOffset,
+            M.color.shadowStrong)
+    end
   end
 
   BuildClassificationIcon(frame, health)
@@ -4930,6 +4946,13 @@ local function ApplyAvailabilityStyle(frame, muted, distant)
   end
   if frame.uuiMuted == muted and frame.uuiDistant == distant then return end
   frame.uuiMuted = muted
+  if (frame.uuiDistant or false) ~= (distant or false) then
+    local icon = frame.portrait and frame.portrait.icon
+    if icon then
+      local k = distant and M.unitFrame.distantBrightness or 1
+      pcall(icon.SetVertexColor, icon, k, k, k)
+    end
+  end
   frame.uuiDistant = distant
   local color = M.color.healthBg
   if muted then color = M.unitFrame.inactiveBackground
@@ -5693,6 +5716,16 @@ function UF.distance.Refresh()
   end
 end
 
+-- True when a shown party member crossed the range limit since its last full
+-- refresh, so the row changes on this 0.2 s tick rather than the 1 s one.
+function UF.RangeChanged(frame)
+  local data = frame.data
+  if not frame.uuiShown or not data.initialised or data.connected == false then
+    return false
+  end
+  return U.PartyOutOfRange(frame.unit) ~= data.outOfRange
+end
+
 local function RefreshScheduledUnits()
   if U.PerfDisabled and U.PerfDisabled("frames") then return end
 
@@ -5764,7 +5797,7 @@ local function RefreshScheduledUnits()
       local id = "party" .. i
       local mode = dirtyUnits[id]
       dirtyUnits[id] = nil
-      if mode == "full" then
+      if mode == "full" or UF.RangeChanged(frames[id]) then
         RefreshFrame(frames[id], "full")
       else
         RefreshFrame(frames[id], "vitals")
@@ -6066,6 +6099,8 @@ function unitMouse.StartTooltipRefresh(frame, unit)
       return
     end
     pcall(tooltip.SetUnit, tooltip, unit)
+    -- SetUnit puts the client's own text and colours back.
+    if type(U.RestyleTooltip) == "function" then U.RestyleTooltip() end
   end)
 end
 

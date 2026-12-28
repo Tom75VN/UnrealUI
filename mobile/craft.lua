@@ -1812,7 +1812,9 @@ function CR:DrawProgress()
   local spec = CR.SPEC
   local cast = self.cast
   local now = GetTime()
-  if cast and now > cast.start + cast.duration + 0.5 then
+  -- After a stop signal the client's own query says whether this cast ended.
+  if cast and (now > cast.start + cast.duration + 0.5
+      or cast.stopped and not CR.Read("UnitCastingInfo", "player")) then
     self.cast, cast = nil, nil
   end
   CR.Show(self.progress, cast ~= nil)
@@ -2423,8 +2425,13 @@ function CR.OnEvent(name, a1, a2)
     end
   elseif name == "SPELLCAST_DELAYED" then
     if CR.cast then CR.cast.start = CR.cast.start + (tonumber(a1) or 0) / 1000 end
-  elseif name == "SPELLCAST_STOP" or name == "SPELLCAST_FAILED"
-      or name == "SPELLCAST_INTERRUPTED" then
+  elseif name == "SPELLCAST_STOP" or name == "SPELLCAST_FAILED" then
+    -- They name no spell: a refused second press raises them too, while the
+    -- craft goes on. The query still holds a finished cast during the event,
+    -- so the next frame's DrawProgress decides.
+    if CR.cast then CR.cast.stopped = true end
+    CR.dirty = true
+  elseif name == "SPELLCAST_INTERRUPTED" then
     CR.cast = nil
     CR.dirty = true
     CR:DrawProgress()

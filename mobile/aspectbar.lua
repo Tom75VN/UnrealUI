@@ -35,8 +35,13 @@ local A = {
   haloShare = 0.62,         -- disc radius in qa-active-halo (quickactions.lua)
   haloPath = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\qa-active-halo",
   fallbackIcon = "Interface\\Icons\\Spell_Nature_RavenForm",
-  prefix = "aspect of",     -- lower case; the localized name's start
-  -- Icon names of the hunter aspects, for clients whose names are not English.
+  -- What an aspect's name starts with, or ends with, in each client language.
+  -- The icon alone is not enough: Monkey's book icon is wrong (see override),
+  -- so a Chinese client's bar missed it (player report 2026-12-28).
+  prefixes = { "aspect of", "aspect d", "aspekt de", "aspecto de", "aspecto do", "aspecto da",
+    "Дух ", "дух ", "Аспект ", "аспект " },
+  suffixes = { "守护", "守護", "의 상" },
+  -- Icon names of the hunter aspects, for a name none of these match.
   icons = {
     ["spell_nature_ravenform"] = true,               -- Hawk
     ["ability_hunter_aspectofthemonkey"] = true,     -- Monkey
@@ -50,10 +55,12 @@ local A = {
   },
   -- The spellbook answers a wrong icon for some aspects (Monkey: a white
   -- starburst, user screenshot 2026-12-09); the aspect's own buff shows the
-  -- real one. Lower-case English names; other names learn it from the buff.
+  -- real one. Lower-case names; one not listed learns it from the buff.
   override = {
     ["aspect of the monkey"] = "Interface\\Icons\\Ability_Hunter_AspectOfTheMonkey",
   },
+  monkeys = { "灵猴守护", "靈猴守護", "aspect du singe", "aspekt des affen", "aspecto del mono",
+    "aspecto do macaco", "Дух обезьяны", "원숭이의 상" },
   known = {},               -- buff icon key -> true once resolved (A.Learn)
   scans = 0,
   list = {},                -- { name, icon, slot } in book order, one per name
@@ -64,6 +71,13 @@ local A = {
   signature = "",
 }
 M.aspectBar = A
+
+do
+  local i
+  for i = 1, table.getn(A.monkeys) do
+    A.override[A.monkeys[i]] = A.override["aspect of the monkey"]
+  end
+end
 
 function A.Config()
   local U = UnrealUI
@@ -78,7 +92,7 @@ function A.IconFor(name, spellIcon)
   local config = A.Config()
   local learned = config and type(config.icons) == "table" and config.icons[lower]
   if type(learned) == "string" then return (string.gsub(learned, "|", "\\")) end
-  return A.override[lower] or spellIcon
+  return A.override[lower] or A.override[name] or spellIcon
 end
 
 function A.Enabled()
@@ -144,9 +158,25 @@ end
 -- The spellbook
 -- ---------------------------------------------------------------------------
 
+-- string.lower only serves the Latin names; the others are compared as they are.
+function A.IsAspectName(name)
+  local lower = string.lower(name)
+  local i
+  for i = 1, table.getn(A.prefixes) do
+    local part = A.prefixes[i]
+    local size = string.len(part)
+    if string.sub(lower, 1, size) == part or string.sub(name, 1, size) == part then return true end
+  end
+  for i = 1, table.getn(A.suffixes) do
+    local part = A.suffixes[i]
+    if string.sub(name, -string.len(part)) == part then return true end
+  end
+  return false
+end
+
 function A.IsAspect(name, icon)
   if type(name) ~= "string" then return false end
-  if string.sub(string.lower(name), 1, string.len(A.prefix)) == A.prefix then return true end
+  if A.IsAspectName(name) then return true end
   local key = A.Key(icon)
   return key and A.icons[key] and true or false
 end
@@ -171,7 +201,8 @@ function A.Scan()
   local same = table.getn(found) == table.getn(A.list)
   local i
   for i = 1, same and table.getn(found) or 0 do
-    if found[i].name ~= A.list[i].name or found[i].slot ~= A.list[i].slot then same = false end
+    if found[i].name ~= A.list[i].name or found[i].slot ~= A.list[i].slot
+      or found[i].icon ~= A.list[i].icon then same = false end
   end
   if not same then
     A.list = found

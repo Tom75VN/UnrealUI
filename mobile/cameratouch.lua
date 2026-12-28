@@ -292,7 +292,8 @@ local function MapOpen()
 end
 
 -- cam.steerFailed: the stick missed cam.missLimit drags this auto-run
--- (cam.StickMissed); the right side is left to the camera until it ends.
+-- (cam.StickMissed) or took them for nothing (cam.GiveUp); the right side is
+-- left to the camera until it ends, or until a reload (cam.untrusted).
 local function SteerWanted()
   if type(UnrealUIDiagDB) == "table" and UnrealUIDiagDB.autoRunStickOff then
     return false
@@ -300,9 +301,10 @@ local function SteerWanted()
   if StickOn() then return false end
   if not AutoRunning() then
     cam.steerFailed, cam.misses = false, 0
+    cam.idlePushes, cam.lostTouches = 0, 0
     return false
   end
-  return not cam.steerFailed and not MapOpen()
+  return not cam.steerFailed and not cam.untrusted and not MapOpen()
 end
 
 -- Player report on 0.15.1 (not reproduced on MuMu): during auto-run the
@@ -336,6 +338,86 @@ function cam.StickMissed(now)
   local _, scale = Call(UIParent, "GetEffectiveScale")
   local y = downY * (tonumber(scale) or 1)
   return not cam.areaTop or (y <= cam.areaTop and y >= cam.areaBottom)
+end
+
+-- The stick may also take the touch and turn nothing: the view then looks
+-- locked in every direction, as the stick owns every swipe (player report
+-- 2026-12-25, a phone; not reproduced on MuMu). StickMissed cannot see that,
+-- so steering has to show that it works, by GetPlayerFacing:
+--   * a push: held sideways past pushSide for pushTime, the character must have
+--     turned by pushTurn;
+--   * a lost touch: the stick reported the touch-down only (or never left its
+--     centre for restTime), as if re-centring it had dropped the finger.
+-- Before it has turned the character once since login (cam.turned), one idle
+-- push or lostLimit lost touches end steering until a reload. After that, only
+-- idleLimit idle pushes in a row, and until this auto-run ends.
+cam.pushSide, cam.pushTime, cam.pushTurn = 0.35, 0.6, 0.05
+cam.pushMoves = 5       -- moves a push needs too: one slow frame proves nothing
+cam.idleLimit, cam.lostLimit = 3, 2
+cam.restSide, cam.restTime = 0.05, 0.4
+cam.idlePushes, cam.lostTouches = 0, 0
+
+local function Facing()
+  if not GetPlayerFacing then return nil end
+  local ok, facing = pcall(GetPlayerFacing)
+  return ok and tonumber(facing) or nil
+end
+
+function cam.GiveUp(reason)
+  cam.steerFailed = true
+  if not cam.turned then cam.untrusted = true end
+  cam.Trace("gave up", { reason = reason })
+end
+
+function cam.TouchBegin(now)
+  cam.touching, cam.touchStart = true, now
+  cam.passed, cam.peak = 0, 0
+  cam.pushAt, cam.pushIdle = nil, false
+end
+
+-- Each move given to the client's handler while steering.
+function cam.TouchMove(now, angle, magnitude)
+  if not cam.touching then return end
+  angle, magnitude = tonumber(angle) or 0, tonumber(magnitude) or 0
+  cam.passed = cam.passed + 1
+  if magnitude > cam.peak then cam.peak = magnitude end
+  if math.abs(magnitude * math.sin(math.rad(angle))) < cam.pushSide then
+    cam.pushAt = nil
+    return
+  end
+  local facing = Facing()
+  if not facing then return end
+  if not cam.pushAt then
+    cam.pushAt, cam.pushFacing, cam.pushCount = now, facing, 0
+    return
+  end
+  cam.pushCount = cam.pushCount + 1
+  local d = math.abs(facing - cam.pushFacing)
+  if d > math.pi then d = 2 * math.pi - d end
+  if d >= cam.pushTurn then
+    cam.turned, cam.idlePushes, cam.lostTouches = true, 0, 0
+    cam.pushAt = nil
+  elseif not cam.pushIdle and now - cam.pushAt >= cam.pushTime and
+         cam.pushCount >= cam.pushMoves then
+    cam.pushIdle = true -- one per touch
+    cam.idlePushes = cam.idlePushes + 1
+    cam.Trace("idle push", { angle = math.floor(angle), n = cam.idlePushes })
+    if cam.idlePushes >= (cam.turned and cam.idleLimit or 1) then cam.GiveUp("no turn") end
+  end
+end
+
+function cam.TouchEnd()
+  if not cam.touching then return end
+  cam.touching = false
+  if cam.turned then return end
+  local rested = cam.peak < cam.restSide and cam.lastMove - cam.touchStart >= cam.restTime
+  if cam.passed > 1 and not rested then
+    cam.lostTouches = 0
+    return
+  end
+  cam.lostTouches = cam.lostTouches + 1
+  cam.Trace("lost touch", { n = cam.lostTouches })
+  if cam.lostTouches >= cam.lostLimit then cam.GiveUp("lost touch") end
 end
 
 -- Trace UnrealUIDiagDB.autoRunStick, printed by /uui steer (core/commands.lua;
@@ -573,7 +655,10 @@ function cam.Suppress()
       -- whether the stick centres on the finger or keeps its own centre.
       local first = not cam.lastMove or now - cam.lastMove > cam.releaseGap
       cam.lastMove = now
-      if first then cam.touchAt, cam.catches = now, 0 end
+      if first then
+        cam.touchAt, cam.catches = now, 0
+        if cam.steering then cam.TouchBegin(now) end
+      end
       -- Magnitude stops at 1, so a touch-down beyond the grown stick's
       -- half-width is placed short of the finger: the first moves after it
       -- re-centre again from the small stick's reading (cam.settle).
@@ -591,6 +676,7 @@ function cam.Suppress()
           onMove(a, b, c, d, e)
         end
       end
+      if cam.steering and not catch then cam.TouchMove(now, angle, magnitude) end
       if M.moveStick and M.moveStick.blankPath then
         Call(native, "SetCursorTexture", M.moveStick.blankPath)
       end
@@ -644,11 +730,12 @@ function cam.Suppress()
       -- rest): wait over the whole area for the next touch-down.
       cam.Grow(native)
       cam.Trace("release")
+      cam.TouchEnd()
     end
     return
   end
   if cam.steering then
-    cam.steering = false
+    cam.steering, cam.touching = false, false
     Call(native, "EnableMouse", false)
     Call(native, "Hide")
     cam.Shrink(native)

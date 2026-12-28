@@ -60,6 +60,9 @@ SB.SPEC = {
   TAB_TOP = 132, TAB_HEIGHT = 62, TAB_INSET = 20, TAB_GAP = 14,
   TAB_ICON = 38, TAB_ICON_X = 16, TAB_SIZE = 28,
   TAB_TIGHT_GAP = 8, TAB_PAD = 8, TAB_ICON_GAP = 6, TAB_SHORT_SIZE = 26,
+  -- More tabs than TAB_ROW_MAX whose names do not fit one row take two, and
+  -- everything below moves down by the second one (SB:LayoutLeft).
+  TAB_ROW_MAX = 4, TAB_ROW_GAP = 8,
   FILTER_TOP = 222, FILTER_HEIGHT = 52, FILTER_WIDTH = 214, FILTER_GAP = 16, FILTER_INSET = 28,
   FILTER_SIZE = 25, FILTER_TEXT_X = 20, ARROW_HEIGHT = 30, ARROW_RIGHT = 14,
   -- Bronze-framed bands: the filter row and the spell list, SECTION_X in
@@ -1008,6 +1011,11 @@ end
 
 function SB:LayoutLeft(spec, journal)
   local W, H = self.W, self.H
+  -- The second row of tabs (SB:DrawTabs) takes one row of tiles.
+  local extra = (self.tabRows or 1) - 1
+  local drop = extra * (spec.TAB_HEIGHT + spec.TAB_ROW_GAP)
+  local filterTop, listTop = spec.FILTER_TOP + drop, spec.LIST_BAND_TOP + drop
+  local gridTop, rows = spec.GRID_TOP + drop, spec.ROWS - extra
   local unit = S(journal.FRAME_UNIT)
   local panelHeight = H - journal.PANEL_TOP - journal.PANEL_BOTTOM
   local leftWidth = math.floor((W - journal.MARGIN * 2 - journal.GUTTER) * spec.LEFT_SHARE)
@@ -1015,10 +1023,10 @@ function SB:LayoutLeft(spec, journal)
   At(self.left, journal.MARGIN, journal.PANEL_TOP, leftWidth, panelHeight)
   Client.LayMobileJournalFrame(self.leftFrame, self.left, unit)
   local bandX, bandWidth = journal.MARGIN + spec.SECTION_X, leftWidth - spec.SECTION_X * 2
-  At(self.filterBand, bandX, spec.FILTER_BAND_TOP, bandWidth, spec.FILTER_BAND_HEIGHT)
+  At(self.filterBand, bandX, spec.FILTER_BAND_TOP + drop, bandWidth, spec.FILTER_BAND_HEIGHT)
   Client.LayMobileJournalFrame(self.filterBandFrame, self.filterBand, unit)
   local listBottom = H - journal.PANEL_BOTTOM - spec.LIST_BAND_BOTTOM
-  At(self.listBand, bandX, spec.LIST_BAND_TOP, bandWidth, listBottom - spec.LIST_BAND_TOP)
+  At(self.listBand, bandX, listTop, bandWidth, listBottom - listTop)
   Client.LayMobileJournalFrame(self.listBandFrame, self.listBand, unit)
   self:FadeBand(self.listBandFrame, S(spec.BAND_FADE))
 
@@ -1029,7 +1037,7 @@ function SB:LayoutLeft(spec, journal)
   for n = 1, 2 do
     local button = drops[n]
     if button then
-      At(button, x, spec.FILTER_TOP, spec.FILTER_WIDTH, spec.FILTER_HEIGHT)
+      At(button, x, filterTop, spec.FILTER_WIDTH, spec.FILTER_HEIGHT)
       Client.PlaceMobileJournalSlices(button.slices, button, S(spec.FILTER_HEIGHT))
       Pin(button.label, "LEFT", button, "LEFT", spec.FILTER_TEXT_X, 1)
       Pin(button.arrow, "RIGHT", button, "RIGHT", -spec.ARROW_RIGHT, -1)
@@ -1042,7 +1050,7 @@ function SB:LayoutLeft(spec, journal)
   self.searchWidth = searchWidth
   if self.searchHolder then
     local field = journal.FIELD_HEIGHT
-    At(self.searchHolder, x, spec.FILTER_TOP + (spec.FILTER_HEIGHT - field) / 2, searchWidth, field)
+    At(self.searchHolder, x, filterTop + (spec.FILTER_HEIGHT - field) / 2, searchWidth, field)
     Client.PlaceMobileJournalSlices(self.searchSlices, self.searchHolder, S(field))
     Pin(self.searchGlass, "LEFT", self.searchHolder, "LEFT", journal.FIELD_GLASS_X, 0)
     Client.SetObjectSize(self.searchGlass, S(journal.FIELD_GLASS), S(journal.FIELD_GLASS))
@@ -1060,13 +1068,13 @@ function SB:LayoutLeft(spec, journal)
   local gridWidth = leftWidth - spec.GRID_LEFT - spec.GRID_RIGHT
   local gridBottom = H - journal.PANEL_BOTTOM - spec.GRID_BOTTOM
   local tileWidth = (gridWidth - spec.TILE_GAP_X * (spec.COLUMNS - 1)) / spec.COLUMNS
-  local tileHeight = (gridBottom - spec.GRID_TOP - spec.TILE_GAP_Y * (spec.ROWS - 1)) / spec.ROWS
+  local tileHeight = (gridBottom - gridTop - spec.TILE_GAP_Y * (rows - 1)) / rows
   self.tileWidth, self.tileHeight = tileWidth, tileHeight
   -- Tiles made before this layout are laid again as they are drawn.
   self.tileLayout = (self.tileLayout or 0) + 1
-  self.list:Lay(gridLeft, spec.GRID_TOP, gridWidth, gridBottom - spec.GRID_TOP, self.root)
-  Pin(self.emptyList, "TOP", self.left, "TOP", 0, -(spec.GRID_TOP - journal.PANEL_TOP + 40))
-  self.gridTop, self.gridBottom = spec.GRID_TOP, gridBottom
+  self.list:Lay(gridLeft, gridTop, gridWidth, gridBottom - gridTop, self.root)
+  Pin(self.emptyList, "TOP", self.left, "TOP", 0, -(gridTop - journal.PANEL_TOP + 40))
+  self.gridTop, self.gridBottom = gridTop, gridBottom
   self.scrollX = journal.MARGIN + leftWidth - spec.SCROLL_RIGHT - journal.SCROLL_WIDTH
 end
 
@@ -1534,7 +1542,8 @@ function SB.SetTabIcon(texture, info)
 end
 
 -- Equal tabs: icon and whole name, the name centred right of the icon. When
--- the names do not fit, every tab is its icon and a short name, centred as one.
+-- the names do not fit, many tabs are split over two rows; when they still do
+-- not, every tab is its icon and a short name, centred as one.
 function SB:DrawTabs(tabs)
   local spec, journal = SB.SPEC, Client.MOBILE_JOURNAL
   local count = table.getn(tabs)
@@ -1543,9 +1552,19 @@ function SB:DrawTabs(tabs)
   local gap = spec.TAB_GAP
   local tabWidth = count > 0 and (width - gap * (count - 1)) / count or width
   local crowded = self:TabsCrowded(tabs, tabWidth)
+  local rows, perRow = 1, count
+  if crowded and count > spec.TAB_ROW_MAX then
+    rows, perRow = 2, math.ceil(count / 2)
+    tabWidth = (width - gap * (perRow - 1)) / perRow
+    crowded = self:TabsCrowded(tabs, tabWidth)
+  end
   if crowded then
     gap = spec.TAB_TIGHT_GAP
-    tabWidth = (width - gap * (count - 1)) / count
+    tabWidth = (width - gap * (perRow - 1)) / perRow
+  end
+  if rows ~= (self.tabRows or 1) then
+    self.tabRows = rows
+    self:LayoutLeft(spec, journal)
   end
   local n
   for n = 1, count do
@@ -1555,7 +1574,9 @@ function SB:DrawTabs(tabs)
       local selected = self.tab == info.key and (self.searchText == "" or info.key == "pet")
       local color = selected and Color("tabSelected") or Color("tab")
       tab.uuiSubject = info.key
-      At(tab, left + (n - 1) * (tabWidth + gap), spec.TAB_TOP, tabWidth, spec.TAB_HEIGHT)
+      local row = math.floor((n - 1) / perRow)
+      At(tab, left + (n - 1 - row * perRow) * (tabWidth + gap),
+        spec.TAB_TOP + row * (spec.TAB_HEIGHT + spec.TAB_ROW_GAP), tabWidth, spec.TAB_HEIGHT)
       Client.SetMobileJournalSlicesFamily(tab.slices, selected and "Tab_Selected" or "Tab_Normal")
       Client.PlaceMobileJournalSlices(tab.slices, tab, S(spec.TAB_HEIGHT))
       local hasIcon = (crowded or tabWidth > 150) and SB.SetTabIcon(tab.icon, info)

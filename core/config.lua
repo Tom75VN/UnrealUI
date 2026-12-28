@@ -540,6 +540,9 @@ function U.LoadConfig()
   local storedLanguage = UnrealUIProfiles.language
   -- Same for the support popup's "Don't show again" (modules/supportpopup.lua).
   local storedSupportDismissed = UnrealUIProfiles.supportPopupDismissed == true
+  local storedLikeTurn, storedLikeAt = U.SupportPopupTurn()
+  -- And for the newer version already announced (core/versioncheck.lua).
+  local storedNoticedVersion = U.NoticedVersion()
 
   UnrealUIProfiles = {
     version = PROFILE_STORE_VERSION,
@@ -547,6 +550,9 @@ function U.LoadConfig()
     assignments = assignments,
     language = IsSafeLanguage(storedLanguage) and storedLanguage or nil,
     supportPopupDismissed = storedSupportDismissed or nil,
+    supportPopupTurn = storedLikeTurn,
+    supportPopupAt = storedLikeAt,
+    noticedVersion = storedNoticedVersion,
   }
   SetActiveProfile(active)
   return U.db
@@ -591,7 +597,38 @@ function U.SetSupportPopupDismissed(value)
   UnrealUIProfiles.supportPopupDismissed = value and true or nil
 end
 
--- The Unreal Warfront window (modules/warfrontpromo.lua), per character:
+-- The number and the time of its last showing, nil before the first one: the
+-- Unreal addons take turns, one a login.
+function U.SupportPopupTurn()
+  if type(UnrealUIProfiles) ~= "table" then return nil, nil end
+  return tonumber(UnrealUIProfiles.supportPopupTurn),
+         tonumber(UnrealUIProfiles.supportPopupAt)
+end
+
+function U.SetSupportPopupTurn(turn, at)
+  if type(UnrealUIProfiles) ~= "table" then UnrealUIProfiles = {} end
+  UnrealUIProfiles.supportPopupTurn = turn
+  UnrealUIProfiles.supportPopupAt = at
+end
+
+-- The newer UnrealUI version the chat already announced
+-- (core/versioncheck.lua), account-wide: one notice per version.
+function U.NoticedVersion()
+  if type(UnrealUIProfiles) ~= "table" then return nil end
+  local version = UnrealUIProfiles.noticedVersion
+  if type(version) == "string" and string.find(version, "^%d+%.%d+%.%d+$") then
+    return version
+  end
+  return nil
+end
+
+function U.SetNoticedVersion(version)
+  if type(UnrealUIProfiles) ~= "table" then UnrealUIProfiles = {} end
+  UnrealUIProfiles.noticedVersion = version
+end
+
+-- The Unreal Warfront and Homefront windows (modules/warfrontpromo.lua), one
+-- count for all, per character:
 -- counts one login and returns whether the window is due. A load less than
 -- `gap` seconds after the last counted one is a /reload or a quick relog
 -- (PLAYER_LOGOUT writes are lost on reload, so neither can be told apart).
@@ -608,7 +645,7 @@ function U.WarfrontPromoLogin(now, gap)
   return wait <= 0
 end
 
--- The window showed: `every` logins before the next time.
+-- A window showed: `every` logins before one shows again.
 function U.WarfrontPromoShown(now, every)
   if type(UnrealUIProfileDB) ~= "table" then UnrealUIProfileDB = {} end
   UnrealUIProfileDB.warfrontPromoWait = every

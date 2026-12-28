@@ -8,7 +8,7 @@
 --
 -- Forever picks a segment with the right stick and releases to confirm. Here
 -- a segment is chosen by pointing (mouse hover, a tap) or, with a controller,
--- by the right stick (R.StickDir, fed by mobile/radial.lua) and the D-pad
+-- by the right stick (R.StickDir, fed by mobile/radialpad.lua) and the D-pad
 -- (R.StepFocus).
 --
 -- OPie's interaction options (RADIAL_ROADMAP.md, Phase 1), in the profile:
@@ -2161,7 +2161,7 @@ end
 function R.OpenPicker(slot, tab, page)
   if not slot then return end
   local p = R.BuildPicker()
-  -- A controller's cursor starts on the current choice (mobile/radial.lua).
+  -- A controller's cursor starts on the current choice (mobile/radialpad.lua).
   if not R.pickSlot then R.openedAt, R.pickMove = R.Now(), true end
   R.pickCurrent = nil
   R.Tip(nil) -- a segment's tooltip would stay over the list
@@ -2791,7 +2791,7 @@ function R.Build()
   end)
   root:SetScript("OnMouseWheel", function(a, b)
     -- The client's pad cursor scrolls with the right stick's up / down
-    -- (MuMu 2026-12-13): that stick points at segments (mobile/radial.lua),
+    -- (MuMu 2026-12-13): that stick points at segments (mobile/radialpad.lua),
     -- LB / RB turn the page.
     if R.Pad() then return end
     local delta = tonumber(b) or tonumber(arg1) or 0
@@ -2829,7 +2829,7 @@ end
 -- without it the left stick walked the character and never reached the wheel
 -- (user 2026-12-12). The client's B also closes that list's windows (MuMu
 -- 2026-12-11) while the wheel's B means "back one level" (R.Handle): the
--- mobile client keeps the client's B off the open wheel (mobile/radial.lua).
+-- mobile client keeps the client's B off the open wheel (mobile/radialpad.lua).
 function R.EscapeCloses(on)
   local special = U.G("UISpecialFrames")
   if type(special) ~= "table" then return end
@@ -3174,7 +3174,8 @@ end
 -- Where the disc's centre goes, in UIParent units: under the pointer with
 -- "atMouse" (desktop), kept whole on the screen; nil for the screen centre.
 function R.MousePoint()
-  if U.mobile or not R.Option("atMouse") then return nil end
+  -- With a controller the mouse rests anywhere: the wheel keeps its place.
+  if U.mobile or R.Pad() or not R.Option("atMouse") then return nil end
   local get = U.G("GetCursorPosition")
   if type(get) ~= "function" then return nil end
   local ok, x, y = pcall(get)
@@ -4021,7 +4022,7 @@ end
 -- The right stick picks the segment it points at, as Forever's stick does
 -- (GamepadRadial ProcessInput: the 45 degree sector of the stick's angle).
 -- The mobile client reads the stick through its pad cursor
--- (mobile/radial.lua) and hands the slot that way here; the left stick picks
+-- (mobile/radialpad.lua) and hands the slot that way here; the left stick picks
 -- nothing (user 2026-12-13). An empty slot lights
 -- nothing; the focus stays for A (or Start's release).
 function R.StickDir(slot)
@@ -4057,7 +4058,7 @@ function R.Handle(id, down)
   if id == "START" then return false end
   if not down then return true end
   -- The picker is the client's pad cursor's: it moves and presses. B is taken
-  -- here, the client's kept off the wheel (mobile/radial.lua); LB / RB turn
+  -- here, the client's kept off the wheel (mobile/radialpad.lua); LB / RB turn
   -- its tabs.
   if R.pickSlot then
     if id == "B" then
@@ -4082,7 +4083,7 @@ function R.Handle(id, down)
   elseif id == "A" then
     if R.focus then R.Trigger(R.focus) end
   elseif id == "B" then
-    R.padBackAt = GetTime() -- the client's own B follows (mobile/radial.lua)
+    R.padBackAt = GetTime() -- the client's own B follows (mobile/radialpad.lua)
     R.Back()
   elseif id == "LB" then
     R.Turn(-1)

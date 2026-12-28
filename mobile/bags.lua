@@ -1908,18 +1908,29 @@ end
 -- keeps the absolute level it was given (tabs, search, grid, slots), so the
 -- window alone at the Character window's level left them all under that
 -- window's art (user screenshot 2026-12-02: docked Inventory empty).
-function bw.ShiftLevels(frame, delta, depth)
-  if depth > 8 then return end
-  local list = { pcall(frame.GetChildren, frame) }
-  if not list[1] then return end
-  local i
-  for i = 2, table.getn(list) do
-    local child = list[i]
-    if child and type(child.GetFrameLevel) == "function" then
-      local ok, level = pcall(child.GetFrameLevel, child)
-      if ok and tonumber(level) then pcall(child.SetFrameLevel, child, level + delta) end
-      bw.ShiftLevels(child, delta, depth + 1)
+-- Every level is read before any is set: a client that moves the children along
+-- with their parent would otherwise move them twice.
+function bw.ShiftLevels(frame, delta, depth, levels)
+  local first = not levels
+  levels = levels or {}
+  if depth <= 8 then
+    local list = { pcall(frame.GetChildren, frame) }
+    local i
+    for i = 2, list[1] and table.getn(list) or 1 do
+      local child = list[i]
+      if child and type(child.GetFrameLevel) == "function" then
+        local ok, level = pcall(child.GetFrameLevel, child)
+        if ok and tonumber(level) then
+          table.insert(levels, { frame = child, level = level + delta })
+        end
+        bw.ShiftLevels(child, delta, depth + 1, levels)
+      end
     end
+  end
+  if not first then return end
+  local n
+  for n = 1, table.getn(levels) do -- parents first
+    pcall(levels[n].frame.SetFrameLevel, levels[n].frame, levels[n].level)
   end
 end
 
@@ -1940,6 +1951,39 @@ function bw.SetLevel(level, frame, probe)
   if delta ~= 0 and not moved then bw.ShiftLevels(frame, delta, 1) end
 end
 
+-- The window under another parent, its children kept at the same distance above
+-- it. SetParent may change the window's level alone, so the distance is read
+-- before it: measured after, each Dock and Undock left the slots higher, up over
+-- the "Try on" window (user screenshot 2026-12-28, after a merchant).
+function bw.Rehome(parent, strata, level)
+  local frame, probe = bw.frame, bw.scroll
+  local gap = (tonumber(probe:GetFrameLevel()) or 0) - (tonumber(frame:GetFrameLevel()) or 0)
+  frame:SetParent(parent)
+  frame:SetFrameStrata(strata)
+  frame:SetFrameLevel(level)
+  local delta = level + gap - (tonumber(probe:GetFrameLevel()) or level + gap)
+  if delta ~= 0 then bw.ShiftLevels(frame, delta, 1) end
+end
+
+-- The highest frame level in `frame` and everything under it, but the frames
+-- marked uuiOverlay: they are placed from this level, so counting them would
+-- raise them on every open.
+function bw.TopLevel(frame, depth)
+  local ok, top = pcall(frame.GetFrameLevel, frame)
+  top = ok and tonumber(top) or 0
+  if depth > 8 then return top end
+  local list = { pcall(frame.GetChildren, frame) }
+  if not list[1] then return top end
+  local i
+  for i = 2, table.getn(list) do
+    local child = list[i]
+    if child and not child.uuiOverlay and type(child.GetFrameLevel) == "function" then
+      top = math.max(top, bw.TopLevel(child, depth + 1))
+    end
+  end
+  return top
+end
+
 -- Docked (mobile/merchant.lua, mobile/bank.lua): over `area`, an addon frame
 -- of the window `owner`, as the owner's child so it shows, hides and raises
 -- with it, sized to the area. Closing undocks it. `wide` keeps the Sort and
@@ -1954,9 +1998,7 @@ function bw.Dock(owner, area, wide, onClose)
     if not width or not height or width <= 0 or height <= 0 then error("dock area has no size") end
     bw.docked = { owner = owner, area = area, wide = wide and true or nil,
                   onClose = onClose }
-    bw.frame:SetParent(owner)
-    bw.frame:SetFrameStrata(owner:GetFrameStrata())
-    bw.SetLevel(owner:GetFrameLevel() + 20)
+    bw.Rehome(owner, owner:GetFrameStrata(), owner:GetFrameLevel() + 20)
     if bw.detail and bw.detail.panel then bw.detail.Restrata(bw.detail.panel, 1) end
     bw.Fit(width / bw.k, height / bw.k)
     bw.Anchor()
@@ -1978,9 +2020,7 @@ function bw.Undock()
   bw.docked = nil
   local frame = bw.frame
   if frame:IsShown() then frame:Hide() end
-  frame:SetParent(UIParent)
-  frame:SetFrameStrata(bw.STRATA)
-  bw.SetLevel(bw.LEVEL)
+  bw.Rehome(UIParent, bw.STRATA, bw.LEVEL)
   if bw.detail and bw.detail.panel then bw.detail.Restrata(bw.detail.panel, 1) end
   bw.Fit(bw.normal.width, bw.normal.height)
   bw.Anchor()

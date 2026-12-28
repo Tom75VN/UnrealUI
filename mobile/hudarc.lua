@@ -1162,6 +1162,9 @@ driver:SetScript("OnUpdate", function()
   local now = GetTime()
   if lastTick then elapsed = elapsed + (now - lastTick) end
   lastTick = now
+  -- Set in a loading event of a reload, where GetTime() reads 0 (knowledge.json
+  -- / api.gettime_zero_at_entering_world): the settling starts now.
+  if arc.settleUntil <= arc.settle then arc.Settle() end
   if now >= arc.settleUntil and elapsed < arc.period and not arc.pending then return end
   elapsed = 0
   arc.pending = false

@@ -816,13 +816,38 @@ end
 -- so no stock template art or shared native popup state can leak into them.
 -- ---------------------------------------------------------------------------
 local activeDropdown
+local DROPDOWN_ICON = { width = 16, height = 12, gap = 5 }
 
 local function SetDropdownPartShown(region, shown)
   if not region then return end
   if shown then region:Show() else region:Hide() end
   U.SetBackdropShown(region, shown)
+  if region.uuiItemIcon then
+    if shown and region.uuiItemIconPath then region.uuiItemIcon:Show()
+    else region.uuiItemIcon:Hide() end
+  end
   if region.label then
     if shown then region.label:Show() else region.label:Hide() end
+  end
+end
+
+-- An item's `icon` (a language flag), before its text.
+local function SetDropdownIcon(region, path, x)
+  local icon = region.uuiItemIcon
+  if region.uuiItemIconPath == path then return end
+  region.uuiItemIconPath = path
+  if not icon then
+    icon = region:CreateTexture(nil, "OVERLAY")
+    icon:SetWidth(DROPDOWN_ICON.width)
+    icon:SetHeight(DROPDOWN_ICON.height)
+    icon:SetPoint("LEFT", region, "LEFT", x, 0)
+    region.uuiItemIcon = icon
+  end
+  if path then
+    icon:SetTexture(path)
+    icon:Show()
+  else
+    icon:Hide()
   end
 end
 
@@ -834,6 +859,12 @@ function U.CreateDropdown(parent, options)
   local width = options.width or 220
   local height = options.height or 28
   local rowHeight = options.rowHeight or 22
+  -- Room before every text when an item has an icon; a skin reads it too.
+  local iconRoom, n = 0
+  for n = 1, table.getn(items) do
+    if items[n].icon then iconRoom = DROPDOWN_ICON.width + DROPDOWN_ICON.gap end
+  end
+  control.iconRoom = iconRoom
 
   -- In a settings window the value and rows take the checkbox labels' font
   -- object: under the client's own face that object, not M.fontSize, sets the
@@ -851,8 +882,8 @@ function U.CreateDropdown(parent, options)
 
   if button.label then
     button.label:ClearAllPoints()
-    button.label:SetPoint("LEFT", button, "LEFT", 8, U.BUTTON_LABEL_OFFSET_Y)
-    pcall(button.label.SetWidth, button.label, width - 30)
+    button.label:SetPoint("LEFT", button, "LEFT", 8 + iconRoom, U.BUTTON_LABEL_OFFSET_Y)
+    pcall(button.label.SetWidth, button.label, width - 30 - iconRoom)
     pcall(button.label.SetJustifyH, button.label, "LEFT")
   end
 
@@ -960,6 +991,7 @@ function U.CreateDropdown(parent, options)
     if button.label then
       button.label:SetText(selected and selected.text or "")
     end
+    SetDropdownIcon(button, selected and selected.icon or nil, 8)
 
     for i = 1, table.getn(control.rows) do
       local row = control.rows[i]
@@ -1127,12 +1159,13 @@ function U.CreateDropdown(parent, options)
     row:SetPoint("TOPLEFT", menu, "TOPLEFT", 1, -1 - (i - 1) * rowHeight)
     if row.label then
       row.label:ClearAllPoints()
-      row.label:SetPoint("LEFT", row, "LEFT", 7, U.BUTTON_LABEL_OFFSET_Y)
-      pcall(row.label.SetWidth, row.label, rowWidth - 16)
+      row.label:SetPoint("LEFT", row, "LEFT", 7 + iconRoom, U.BUTTON_LABEL_OFFSET_Y)
+      pcall(row.label.SetWidth, row.label, rowWidth - 16 - iconRoom)
       pcall(row.label.SetJustifyH, row.label, "LEFT")
       -- item.fontId draws this row in that face (the font dropdown's preview).
       if item.fontId then U.SetFontFace(row.label, item.fontId) end
     end
+    SetDropdownIcon(row, item.icon, 7)
     if levelOk and tonumber(level) then
       pcall(row.SetFrameLevel, row, level + 41)
     end
@@ -1182,6 +1215,7 @@ function U.CreateDropdown(parent, options)
       row.item = item
       pcall(row.EnableMouse, row, not item.disabled)
       if row.label then row.label:SetText(item.text or tostring(item.value or "")) end
+      SetDropdownIcon(row, item.icon, 7)
       rows[k] = row
     end
     for k = table.getn(items) + 1, table.getn(control.pool) do

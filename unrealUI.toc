@@ -2,7 +2,7 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.19.0
+## Version: 0.20.0
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB, UnrealUIMailDB
@@ -75,6 +75,8 @@ core\bulkmail.lua
 core\autorank.lua
 core\profileshare.lua
 core\profilesend.lua
+# One chat line when a guild or group member has a newer UnrealUI; both clients.
+core\versioncheck.lua
 core\style.lua
 core\easing.lua
 core\statusbarfx.lua
@@ -166,6 +168,8 @@ modules\supportpopup.lua
 # One-time Unreal Warfront window when Warfront is not installed; both clients.
 modules\addonlist.lua
 modules\warfrontpromo.lua
+# The "update UnrealUI" window (core\versioncheck.lua); both clients.
+modules\updatepopup.lua
 modules\minimap.lua
 modules\minimapgroup.lua
 modules\durabilityframe.lua
@@ -340,9 +344,13 @@ modules\windowmove.lua
 # modules through the same complete drawing paths.
 modules\modernwow.lua
 
-# Mobile client only. Each file returns at once unless core\init.lua found
-# the Android client and created UnrealUIMobile (the desktop files above are
-# then all off). Features are added here one at a time as they are adapted.
+# Desktop: stands in for UnrealUIMobile under the controller files below
+# (gamepad, radialpad, padglow, gamepadlocale to windowpad). Before all of them.
+modules\gamepadhost.lua
+
+# Mobile client only, but the controller files named above. Each file returns at
+# once unless core\init.lua found the Android client and created UnrealUIMobile
+# (the desktop files above are then all off). Features are added here one at a time as they are adapted.
 mobile\widgetread.lua
 mobile\locale.lua
 mobile\theme.lua
@@ -399,6 +407,9 @@ mobile\mail.lua
 # The trade window; docks the Inventory beside it.
 mobile\tradelocale.lua
 mobile\trade.lua
+# The stable master's window: pets swapped by a tap.
+mobile\stablelocale.lua
+mobile\stable.lua
 # The loot window, drawn under the client's own loot buttons.
 mobile\lootlocale.lua
 mobile\loot.lua
@@ -449,6 +460,8 @@ mobile\quickhud.lua
 # The radial wheel's segments and controller input; the Game Menu tab's
 # "Radial menu" entry (quickmicrobar.lua) opens it.
 mobile\radial.lua
+# Its controller input; both clients.
+mobile\radialpad.lua
 mobile\padglow.lua
 mobile\quickpad.lua
 mobile\hudarc.lua
@@ -479,6 +492,8 @@ mobile\breathbar.lua
 mobile\popups.lua
 # The Unreal Warfront window in the mobile frame style.
 mobile\warfrontpromo.lua
+# The "update UnrealUI" window in the mobile frame style.
+mobile\updatepopup.lua
 # The flight master's map in the mobile design, with unrealMap's world art.
 mobile\taxi.lua
 mobile\nameplates.lua

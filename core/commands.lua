@@ -1737,6 +1737,15 @@ handlers["roll"] = function(rest)
   end
   mobile.lootRoll.Test(tonumber(Trim(rest or "")))
 end
+-- Mobile: the stable window with made-up pets (mobile/stable.lua).
+handlers["stable"] = function(rest)
+  local mobile = U.G("UnrealUIMobile")
+  if not (mobile and mobile.stableWindow) then
+    U.Print("stable test is only for the mobile client")
+    return
+  end
+  mobile.stableWindow.Test(tonumber(Trim(rest or "")))
+end
 -- Mobile: the auto-run steering trace (mobile/cameratouch.lua), printed to
 -- chat: players' clients have no /dump (player report 2026-12-11).
 handlers["steer"] = function(rest)
@@ -2586,19 +2595,39 @@ handlers["debug"] = function()
   U.Print("debug output " .. (U.db.debug and "|cff55ff55on|r" or "|cffff5555off|r"))
 end
 
+-- The Homefront login window, whatever its conditions.
+handlers["homefront"] = function()
+  local promo = U.GetModule("warfrontpromo")
+  if promo then promo.Show(true, promo.HOMEFRONT) end
+end
+
 -- Tests of modules/warfrontpromo.lua, whatever its conditions: the login
--- window, or with "settings" the settings header banner (again to stop).
+-- window, with "both" the one of the two addons, or with "settings" the
+-- settings header cards (again to stop).
 handlers["warfront"] = function(rest)
   local promo = U.GetModule("warfrontpromo")
   if not promo then return end
-  if Trim(rest or "") ~= "settings" then
-    promo.Show(true)
+  local what = Trim(rest or "")
+  if what ~= "settings" then
+    promo.Show(true, what == "both" and promo.BOTH or nil)
     return
   end
   promo.bannerForced = not promo.bannerForced
   U.Print("Warfront settings banner: " .. (promo.bannerForced and "forced" or "normal"))
   if type(U.CloseSettings) == "function" then pcall(U.CloseSettings) end
   if type(U.OpenSettings) == "function" then U.OpenSettings(true) end
+end
+
+-- Test of modules/supportpopup.lua: the like window, even once dismissed.
+handlers["like"] = function()
+  local popup = U.GetModule("supportpopup")
+  if popup then popup.Show(true) end
+end
+
+-- Test of modules/updatepopup.lua: the window with a sample version.
+handlers["update"] = function()
+  local popup = U.GetModule("updatepopup")
+  if popup then popup.Show("9.9.9") end
 end
 
 local function HandleCommand(message)

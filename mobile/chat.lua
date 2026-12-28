@@ -138,7 +138,7 @@ chat.hooked = {}
 chat.settle = 2
 chat.settleUntil = 0
 chat.grace = 5
-chat.holdFrom = nil         -- set on PLAYER_ENTERING_WORLD
+chat.holdFrom = nil         -- set on the first update after a loading screen
 chat.holdNames = { "ChatFrameMenuButton", "ChatFrame1" }
 chat.hookMethods = { "SetPoint", "SetWidth", "SetHeight", "SetAllPoints" }
 
@@ -1503,7 +1503,9 @@ pcall(driver.RegisterEvent, driver, "CHAT_MSG_WHISPER")
 pcall(driver.RegisterEvent, driver, "PLAYER_ENTERING_WORLD")
 driver:SetScript("OnEvent", function()
   if event == "PLAYER_ENTERING_WORLD" then
-    chat.holdFrom = GetTime() + chat.grace
+    -- GetTime() reads 0 here after a reload (knowledge.json /
+    -- api.gettime_zero_at_entering_world): the grace starts on an update.
+    chat.holdFrom, chat.entered = nil, true
     return
   end
   lastScan = math.min(lastScan, GetTime() - chat.scanPeriod + 0.5)
@@ -1513,6 +1515,9 @@ driver:SetScript("OnUpdate", function()
   local now = GetTime()
   if lastTick then elapsed = elapsed + (now - lastTick) end
   lastTick = now
+  if chat.entered and now > 0 then
+    chat.holdFrom, chat.entered = now + chat.grace, nil
+  end
   if chat.full and chat.scroll then chat.scroll.Step() end
   if chat.list then
     chat.StepScan()

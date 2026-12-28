@@ -5,9 +5,9 @@
 -- Accept the share string (core/profileshare.lua) arrives in pieces and is
 -- imported as a new profile, as a pasted string is.
 --
--- Transport: SendAddonMessage (documentation.json global:Communication:
--- SendAddonMessage, DOCUMENTED_NOT_RUNTIME_VERIFIED; CHAT_MSG_ADDON has no
--- capture yet). The client documents no whisper-target argument, so messages
+-- Transport: SendAddonMessage and CHAT_MSG_ADDON
+-- (comm.addon_message_group_delivery, BEHAVIOR_PARTIALLY_TESTED; a whole
+-- profile transfer is not confirmed). The client documents no whisper-target argument, so messages
 -- go to the PARTY or RAID channel and carry the receiver's name; every other
 -- member's UnrealUI drops them. Both players must be in the same group.
 --

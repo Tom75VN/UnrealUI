@@ -5,7 +5,8 @@
 -- real controls; only its chrome is replaced.
 --
 -- With unrealMap and its world pack installed, the pack's continent map is
--- drawn in place of the client's flight art, under the same flight points.
+-- drawn in place of the client's flight art, under the same flight points. Its
+-- Chinese edition comes first when it is installed and on, as in unrealMap.
 --
 -- Client structure (emulator dump 2026-12-14): TaxiFrame's mobile chrome is
 -- textures named "TaxiFrameMUI_*"; TaxiMap (the texture TAXIMAP1 is Kalimdor,
@@ -102,16 +103,31 @@ end
 -- unrealMap's world pack
 -- ---------------------------------------------------------------------------
 
-function taxi.PackUsable()
+-- In order of preference; `prefix` starts each of the pack's file names.
+taxi.packs = {
+  { name = "unrealMap_World_zhCN", prefix = "zhCN_" },
+  { name = "unrealMap_World", prefix = "" },
+}
+
+function taxi.PackUsable(pack)
   local map = U.G("unrealMap")
   if type(map) ~= "table" or type(map.IsPackInstalled) ~= "function" then return false end
-  local ok, installed = pcall(map.IsPackInstalled, "unrealMap_World")
+  local ok, installed = pcall(map.IsPackInstalled, pack)
   if not ok or not installed then return false end
   if type(map.IsPackDisabled) == "function" then
-    local asked, off = pcall(map.IsPackDisabled, "unrealMap_World")
+    local asked, off = pcall(map.IsPackDisabled, pack)
     if asked and off then return false end
   end
   return true
+end
+
+-- The pack to draw from, or nil.
+function taxi.Pack()
+  local i
+  for i = 1, table.getn(taxi.packs) do
+    if taxi.PackUsable(taxi.packs[i].name) then return taxi.packs[i] end
+  end
+  return nil
 end
 
 -- ---------------------------------------------------------------------------
@@ -127,7 +143,7 @@ local function HideTiles()
   if native then native:SetAlpha(1) end
 end
 
-function taxi.LayMap(native, map, c)
+function taxi.LayMap(native, map, c, pack)
   local width, height = native:GetWidth(), native:GetHeight()
   if not map or not width or width <= 0 then return HideTiles() end
   local y0, x0, size = map.y0, map.x0, map.size
@@ -155,8 +171,8 @@ function taxi.LayMap(native, map, c)
       end
       if tile.uuiMap ~= map.name then
         tile.uuiMap = map.name
-        tile:SetTexture("Interface\\AddOns\\unrealMap_World\\Continents\\" .. map.name
-                        .. "\\" .. map.name .. i)
+        tile:SetTexture("Interface\\AddOns\\" .. pack.name .. "\\Continents\\" .. map.name
+                        .. "\\" .. pack.prefix .. map.name .. i)
       end
       tile:ClearAllPoints()
       tile:SetPoint("TOPLEFT", native, "TOPLEFT", (a - left) / (right - left) * width,
@@ -189,13 +205,14 @@ function taxi.UpdateMap()
   taxi.path, taxi.width, taxi.height = path, width, height
   c[1], c[2], c[3], c[4], c[5] = ulx, uly, llx, lly, urx
   local map
-  if type(path) == "string" and taxi.PackUsable() then
+  local pack = type(path) == "string" and taxi.Pack()
+  if pack then
     local name, art
     for name, art in pairs(taxi.maps) do
       if string.find(string.upper(path), name, 1, true) then map = art end
     end
   end
-  taxi.LayMap(native, map, c)
+  taxi.LayMap(native, map, c, pack)
 end
 
 -- ---------------------------------------------------------------------------

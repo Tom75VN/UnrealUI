@@ -1,6 +1,6 @@
 -- unrealUI :: mobile/windowpad.lua
 --
--- Mobile client: every other window with a controller (user request
+-- Both clients: every other window with a controller (user request
 -- 2026-12-11: "move between each interaction element with the gamepad on all
 -- interface"). The Quick Menu, NPC dialogue, merchant, unit menu and radial
 -- wheel keep their own pad code (quickpad.lua, dialogpad.lua, merchantpad.lua,
@@ -63,19 +63,22 @@
 --
 -- The Quest Log's list, page and shortcuts are questlogpad.lua's.
 --
+-- Desktop (modules/gamepadhost.lua, `WP.M.desktop`): the client's own windows.
+-- The host lists them (PadWindows, PadSkip), their tabs (PadTabs) and their
+-- scroll frames (scroll.Note); X is a right click (PadUse) and Back stays the
+-- bags' and the map's.
+--
 -- A pad press sets UnrealUIMobile.padPress around the click: the finger tap
 -- guards (scroll.lua, settingswindow.lua, editmode.lua) read the finger's
 -- place and would drop it. NOT_TESTED in game.
 --
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
-if not UnrealUIMobile or not UnrealUI then return end
+if not UnrealUI or not (UnrealUIMobile or UnrealUI.padHost) then return end
 
 local WP = {
-  M = UnrealUIMobile,
+  M = UnrealUIMobile or UnrealUI.padHost,
   U = UnrealUI,
-  DP = UnrealUIMobile.dialogPad,
-  PG = UnrealUIMobile.padGlow,
   period = 0.1, last = 0,
   -- Elements are walked again at most this often without input.
   rescan = 0.5, scanned = 0,
@@ -121,6 +124,7 @@ local WP = {
   windows = {}, items = {}, hits = {}, none = {}, scrolling = {},
   scripts = { "OnClick", "OnMouseUp", "OnMouseDown" },
 }
+WP.DP, WP.PG = WP.M.dialogPad, WP.M.padGlow
 if not WP.DP or not WP.PG then return end
 WP.M.windowPad = WP
 
@@ -181,6 +185,7 @@ end
 
 function WP.Add(list, frame)
   if not WP.Shown(frame) or WP.Parked(frame) then return end
+  if WP.M.PadSkip and WP.M.PadSkip(frame) then return end
   local n
   for n = 1, table.getn(list) do
     if list[n] == frame or WP.DP.Under(frame, list[n]) then return end
@@ -225,6 +230,7 @@ function WP.Collect(list)
     for n = 1, table.getn(special) do WP.Add(list, G(special[n])) end
   end
   for n = 1, table.getn(WP.extra) do WP.Add(list, G(WP.extra[n])) end
+  if WP.M.PadWindows then WP.M.PadWindows(WP.Add, list) end
 end
 
 -- Every popup, window and page on screen, in a list of its own: the pad's
@@ -385,7 +391,10 @@ function WP.Walk(frame, depth, clip, limit)
   WP.count = WP.count + 1
   if frame.uuiPadModal then WP.Found(frame) end
   if WP.IsScrollbar(frame) or frame.unrealQuestAction == "scroll" then return end
-  if WP.Is(frame, "ScrollFrame") then clip = WP.DP.Rect(frame) or clip end
+  if WP.Is(frame, "ScrollFrame") then
+    clip = WP.DP.Rect(frame) or clip
+    if WP.M.desktop then WP.M.scroll.Note(frame) end
+  end
   if WP.Pressable(frame) then
     local rect = WP.DP.Rect(frame)
     if rect and rect.w >= WP.minSize and rect.h >= WP.minSize
@@ -419,6 +428,7 @@ function WP.Scan()
   local items = WP.items
   while table.getn(items) > 0 do table.remove(items) end
   WP.count, WP.modal = 0, nil
+  if WP.M.desktop then WP.M.scroll.Reset() end
   -- The Quest Log's buttons with a shortcut stay out (questlogpad.lua).
   if WP.M.questPad then WP.M.questPad.Skip() end
   local list = WP.windows
@@ -1622,12 +1632,13 @@ end
 -- Input ----------------------------------------------------------------------
 
 -- `script` of `frame` run as a click: `this` and arg1 as the client sets them.
-function WP.Run(frame, script)
+function WP.Run(frame, script, button)
+  button = button or "LeftButton"
   local ok, fn = pcall(frame.GetScript, frame, script)
   if not ok or not fn then return false end
   local previous, previousArg = this, arg1
-  this, arg1 = frame, "LeftButton"
-  local done, why = pcall(fn, frame, "LeftButton")
+  this, arg1 = frame, button
+  local done, why = pcall(fn, frame, button)
   this, arg1 = previous, previousArg
   if not done then WP.Debug(why) end
   return true
@@ -1912,6 +1923,7 @@ function WP.Tab(step)
       if frame.slices and frame.slices.family == "Tab_Selected" then selected = table.getn(tabs) end
     end
   end
+  if WP.M.PadTabs then tabs, selected = WP.M.PadTabs(items, WP.focus) end
   local count = table.getn(tabs)
   if count == 0 then return end
   local at = selected or WP.tab or 1
@@ -1943,7 +1955,7 @@ end
 
 -- Called by gamepadbar.lua for each button while a window is open.
 function WP.Handle(id, down)
-  if id == "START" then return false end
+  if id == "START" or (id == "BACK" and WP.M.desktop) then return false end
   if not WP.Active() then return false end
   local quests = WP.M.questPad
   if not down then
@@ -1995,7 +2007,12 @@ function WP.Handle(id, down)
     WP.Press(WP.Focus())
   elseif id == "X" or id == "BACK" then
     WP.Focus(true)
-    WP.Press(WP.Shortcut(id))
+    local button = WP.Shortcut(id)
+    if not button and WP.M.PadUse then
+      WP.M.PadUse(WP.focus)
+    else
+      WP.Press(button)
+    end
   elseif id == "Y" then
     WP.Focus(true)
     local button = WP.Shortcut(id)

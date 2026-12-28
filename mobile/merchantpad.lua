@@ -77,14 +77,18 @@ table.insert(MP.M.padGlow.claims, MP.Owns)
 -- The client lists its cursor's windows as "Name;Name;"
 -- (GamepadCursor_GetWindows). The concealed MerchantFrame is left out: the
 -- cursor walked it unseen, and Y there raised a client Lua error in
--- ContainerFrame.lua (MuMu 2026-12-12).
+-- ContainerFrame.lua (MuMu 2026-12-12). So is the PetStableFrame (stable.lua).
 function MP.StripNative(names, ...)
-  local frame = names and MP.M.G("MerchantFrame")
+  if not names then return names, ... end
+  local frame, name = MP.M.G("MerchantFrame"), "MerchantFrame"
+  if not frame or not frame.uuiScreenGuardOff then
+    frame, name = MP.M.G("PetStableFrame"), "PetStableFrame"
+  end
   if not frame or not frame.uuiScreenGuardOff then return names, ... end
-  if names ~= MP.namesIn then
+  if names ~= MP.namesIn or name ~= MP.nameOff then
     local list, found = ";" .. names, 1
-    while found > 0 do list, found = string.gsub(list, ";MerchantFrame;", ";") end
-    MP.namesIn, MP.namesOut = names, string.sub(list, 2)
+    while found > 0 do list, found = string.gsub(list, ";" .. name .. ";", ";") end
+    MP.namesIn, MP.nameOff, MP.namesOut = names, name, string.sub(list, 2)
   end
   return MP.namesOut, ...
 end

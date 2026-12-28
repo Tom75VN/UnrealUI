@@ -134,10 +134,19 @@ function SD.UqItems()
   SD.UqMobileToggle(items, "trackerMobileCompact", "MobileTracker",
     "SET_UQ_COMPACT", "SET_UQ_COMPACT_HINT")
   SD.UqToggle(items, "trackerCurrentZoneOnly", "SETTINGS_TRACKER_CURRENT_ZONE")
+  if SD.UqGet("trackerNearestFirst") ~= nil then
+    SD.UqToggle(items, "trackerNearestFirst", "SETTINGS_TRACKER_NEAREST_FIRST")
+  end
   SD.UqToggle(items, "trackerHideUnstartedQuests", "SETTINGS_TRACKER_HIDE_UNSTARTED")
   SD.UqToggle(items, "trackerProgressBar", "SETTINGS_TRACKER_PROGRESS_BAR")
-  SD.UqStepper(items, "trackerBackgroundOpacity", "SETTINGS_TRACKER_OPACITY", 0, 100, 5,
-    "TrackerFrame", "ApplyBackgroundOpacity")
+  -- The mobile tracker has its own opacity; an older UnrealQuest had one for both.
+  if SD.UqGet("trackerMobileOpacity") ~= nil then
+    SD.UqStepper(items, "trackerMobileOpacity", "SETTINGS_TRACKER_OPACITY", 0, 100, 5,
+      "MobileTracker", "ApplyBackgroundOpacity")
+  else
+    SD.UqStepper(items, "trackerBackgroundOpacity", "SETTINGS_TRACKER_OPACITY", 0, 100, 5,
+      "TrackerFrame", "ApplyBackgroundOpacity")
+  end
 
   SD.UqSection(items, SD.L("SET_UQ_RARE"))
   SD.UqToggle(items, "rareAlertRares", "SETTINGS_RARE_ALERT_RARES")
@@ -364,6 +373,7 @@ SD.UM = {
   -- PACK_INFO); a pack missing here is listed by its folder name.
   PACKS = {
     unrealMap_World = { "PACK_WORLD_NAME", "PACK_WORLD_NOTE" },
+    unrealMap_World_zhCN = { "PACK_CHINESE_NAME", "PACK_CHINESE_NOTE" },
     unrealMap_Unexplored = { "PACK_UNEXPLORED_NAME", "PACK_UNEXPLORED_NOTE" },
     unrealMap_Instances = { "PACK_INSTANCES_NAME", "PACK_INSTANCES_NOTE" },
   },

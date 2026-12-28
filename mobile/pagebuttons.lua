@@ -495,6 +495,9 @@ driver:SetScript("OnUpdate", function()
   local reassert = elapsed >= pages.period
   if reassert then elapsed = 0 end
   pages.EditMouse()
+  -- Set in a loading event of a reload, where GetTime() reads 0 (knowledge.json
+  -- / api.gettime_zero_at_entering_world): the settling starts now.
+  if pages.settleUntil <= pages.settle then pages.settleUntil = now + pages.settle end
   local place = reassert or pages.editing or now < pages.settleUntil
   pages.FirstButton()
   -- Own buttons show with the client's page buttons (Page 2 visible).

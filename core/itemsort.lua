@@ -63,12 +63,12 @@ IS.UPDATE_ID = "bags.sort"
 
 -- PACE
 --
--- The tick rate does not decide how hard this hits the server. The run holds
--- at most one move in flight -- IS.Step will not issue a swap while run.pending
--- is set, and pending only clears when the destination is read back holding the
--- item -- so moves are issued no faster than the server confirms the previous
--- one, whatever the interval is. The interval decides one thing only: how long
--- an already-finished move sits unnoticed before the next is issued.
+-- The tick rate does not decide how hard this hits the server. IS.Step will not
+-- issue a swap while run.pending is set, and pending only clears when the
+-- destination is read back holding the item. The interval decides one thing
+-- only: how long an already-finished move sits unnoticed before the next is
+-- issued. A read-back is not always final, though: see "Moves that do not
+-- stick" for the moves a slot shows and then loses again.
 --
 -- At 0.15s that dead time was the whole cost of a sort. Every move took two
 -- ticks, one to issue and one to notice, so a bag set needing sixty moves spent
@@ -87,6 +87,10 @@ IS.INTERVAL = 0.03
 IS.SWAP_TIMEOUT = 1.0  -- seconds a swap may take to appear in its destination
 IS.LOCK_TIMEOUT = 3.0  -- seconds a slot may stay locked by the server
 IS.MAX_REPLANS = 4     -- times the plan may be rebuilt against changed bags
+IS.MAX_REFUSALS = 12   -- moves that may fail to stick before the run gives up
+IS.SETTLE_BASE = 0.35  -- seconds a move must stay in place, plus two latencies
+IS.SETTLE_MAX = 1.5
+IS.UNDO_TICKS = 3      -- ticks a move must read as undone before it counts
 
 -- Ticks in `seconds`, at least one. A slow frame makes a tick longer than the
 -- interval, never shorter, so the real budget can only come out longer than
@@ -507,7 +511,11 @@ end
 --
 -- excluded: optional set of container ids to leave out, which is how a
 -- container that refused a drop is taken back out of the pool mid-run.
-function IS.Plan(bagIds, excluded)
+--
+-- pinned: optional [slot id] = item key of items that would not move. Such a
+-- slot is left out while it still holds that item, and the rest is sorted
+-- around it.
+function IS.Plan(bagIds, excluded, pinned)
   local order = IS.CategoryOrder()
   local positions, items = {}, {}
   local i
@@ -521,12 +529,13 @@ function IS.Plan(bagIds, excluded)
 
       local slot
       for slot = 1, n do
-        table.insert(positions, { bag = bag, slot = slot })
-
         local link = U.ContainerSlotLink(bag, slot)
         local key = IS.ItemKey(link)
-        if key then
-          table.insert(items, { key = key, sort = IS.SortKey(order, link) })
+        if not (key and pinned and pinned[IS.SlotId(bag, slot)] == key) then
+          table.insert(positions, { bag = bag, slot = slot })
+          if key then
+            table.insert(items, { key = key, sort = IS.SortKey(order, link) })
+          end
         end
       end
     end
@@ -565,6 +574,10 @@ function IS.ItemKey(link)
   return link
 end
 
+function IS.SlotId(bag, slot)
+  return bag .. ":" .. slot
+end
+
 function IS.KeyAt(position)
   return IS.ItemKey(U.ContainerSlotLink(position.bag, position.slot))
 end
@@ -592,7 +605,11 @@ function IS.Finish(suffix)
   end
   if U.CursorHasItem() then pcall(ClearCursor) end
 
-  if suffix then U.Print(IS.Message(run and run.prefix, suffix)) end
+  if suffix == "PARTIAL" then
+    U.Print(string.format(IS.Message(run.prefix, suffix), run.pins))
+  elseif suffix then
+    U.Print(IS.Message(run and run.prefix, suffix))
+  end
   if run and type(run.onFinish) == "function" then pcall(run.onFinish) end
 end
 
@@ -631,13 +648,25 @@ function IS.Replan(run, dropBag)
   end
   run.replans = run.replans + 1
 
-  if dropBag and dropBag ~= 0 and dropBag ~= IS.BANK_CONTAINER then
-    run.excluded[dropBag] = true
-  end
+  if IS.Droppable(dropBag) then run.excluded[dropBag] = true end
 
-  local positions, desired = IS.Plan(run.bagIds, run.excluded)
+  return IS.Rebuild(run)
+end
+
+function IS.Droppable(bag)
+  return bag and bag ~= 0 and bag ~= IS.BANK_CONTAINER and true or false
+end
+
+-- The outcome of a run with nothing left to move.
+function IS.Outcome(run)
+  if run.pins > 0 then return "PARTIAL" end
+  return run.moves > 0 and "DONE" or "NOTHING"
+end
+
+function IS.Rebuild(run)
+  local positions, desired = IS.Plan(run.bagIds, run.excluded, run.pinned)
   if table.getn(positions) == 0 then
-    IS.Finish(run.moves > 0 and "DONE" or "NOTHING")
+    IS.Finish(IS.Outcome(run))
     return false
   end
 
@@ -651,6 +680,125 @@ function IS.Replan(run, dropBag)
   run.retries = 0
   run.waits = 0
   return true
+end
+
+-- ---------------------------------------------------------------------------
+-- Moves that do not stick
+--
+-- A player's video (2026-12-28, phone, 171 ms, 26 free slots) showed two
+-- backpack slots exchange their items and change back about 0.3 s later, five
+-- times, then "Sorting stopped". Five is one plan plus MAX_REPLANS: the swap
+-- was read as landed, was undone, and every new plan issued the same swap
+-- again. Neither slot was drawn locked meanwhile, so the lock check does not
+-- cover this. WHY that swap is undone is not measured; what follows only
+-- relies on the slots being read again.
+--
+--   * A landed move stays in run.recent until it has held for run.settle, and
+--     the run cannot end before then.
+--   * An undone move is not simply issued again. That pair is next exchanged
+--     through a free slot (IS.StagedSwap, clear), one item at a time and always
+--     into an empty slot, each leg having to hold before the next.
+--   * An item that will not move even so is pinned: it stays where it is and
+--     the rest is sorted around it.
+--   * Whatever the cause, the same exchange into the same slot is made at most
+--     twice in a run, the second time the careful way (run.tried).
+--   * After a second undone move, every move of the run has to hold before the
+--     next is issued, in case overlapping moves are what the server refuses.
+-- ---------------------------------------------------------------------------
+function IS.Now()
+  local ok, now = pcall(GetTime)
+  return ok and tonumber(now) or 0
+end
+
+-- Latency in seconds, 0 when unknown.
+function IS.Latency()
+  local net = U.G("GetNetStats")
+  if not net then return 0 end
+  local ok, _, _, lag = pcall(net)
+  lag = ok and tonumber(lag) or 0
+  if lag < 0 then lag = 0 end
+  return lag / 1000
+end
+
+function IS.PairId(a, b)
+  a, b = a or "", b or ""
+  if a < b then return a .. ">" .. b end
+  return b .. ">" .. a
+end
+
+-- Record the move just issued. other: what the destination held before it.
+-- A slot the run itself moves again is no longer watched for its last move.
+function IS.Issued(run, src, dst, key, other, settle, final)
+  local i
+  for i = table.getn(run.recent), 1, -1 do
+    local at = run.recent[i].dst
+    if (at.bag == src.bag and at.slot == src.slot) or
+       (at.bag == dst.bag and at.slot == dst.slot) then
+      table.remove(run.recent, i)
+    end
+  end
+  run.pending = { src = src, dst = dst, key = key, other = other,
+                  settle = settle, final = final }
+end
+
+-- A landed move that has since been undone, or nil. The second return is true
+-- while one looks undone but has not for long enough to be sure.
+function IS.Undone(run)
+  local now = IS.Now()
+  local i = 1
+  while i <= table.getn(run.recent) do
+    local move = run.recent[i]
+    if IS.KeyAt(move.dst) ~= move.key then
+      move.undone = (move.undone or 0) + 1
+      if move.undone >= IS.UNDO_TICKS then return move end
+      return nil, true
+    end
+    move.undone = nil
+    if now - move.at >= run.settle then
+      table.remove(run.recent, i)
+    else
+      i = i + 1
+    end
+  end
+  return nil
+end
+
+-- A move did not stick. careful: it already went the careful way, so its item
+-- is pinned instead of being tried again.
+function IS.Refused(run, move, careful)
+  run.pending = nil
+  run.staged = nil
+  run.recent = {}
+  run.retries = 0
+  if not IS.ReleaseCursor(run) then
+    IS.Finish("FAILED")
+    return
+  end
+
+  run.refusals = run.refusals + 1
+  if run.refusals > IS.MAX_REFUSALS then
+    IS.Finish("FAILED")
+    return
+  end
+
+  if careful then
+    if IS.KeyAt(move.src) == move.key then
+      run.pinned[IS.SlotId(move.src.bag, move.src.slot)] = move.key
+      run.pins = run.pins + 1
+    end
+  else
+    run.distrust[IS.PairId(move.key, move.other)] = true
+  end
+
+  if type(U.Debug) == "function" then
+    U.Debug("sort: " .. (careful and "left in place " or "undone ") ..
+            tostring(move.key) .. " " .. IS.SlotId(move.src.bag, move.src.slot) ..
+            " to " .. IS.SlotId(move.dst.bag, move.dst.slot) .. " holding " ..
+            tostring(move.other))
+  end
+
+  -- Whatever is still in flight answers before the next plan reads the slots.
+  run.rebuildAt = IS.Now() + run.settle
 end
 
 -- ---------------------------------------------------------------------------
@@ -726,7 +874,15 @@ function IS.CanExchange(from, to)
 end
 
 -- The two ends of the leg the sequence is currently on, or nil when it is done.
+-- clear: the position is emptied into the stage first, so that no leg drops
+-- onto an occupied slot. The main bank pane cannot use that order.
 function IS.StagedLeg(staged)
+  if staged.clear then
+    if staged.phase == 1 then return staged.position, staged.stage end
+    if staged.phase == 2 then return staged.source, staged.position end
+    if staged.phase == 3 then return staged.stage, staged.source end
+    return nil
+  end
   if staged.phase == 1 then return staged.source, staged.stage end
   if staged.phase == 2 then return staged.stage, staged.position end
   if staged.phase == 3 then return staged.stage, staged.source end
@@ -784,19 +940,68 @@ function IS.StagedSwap(run)
   end
   run.waits = 0
 
+  local other = IS.KeyAt(to)
   local swapped, suspect = IS.Swap(run, from, to)
+  IS.Issued(run, from, to, key, other, staged.settle, to == staged.position)
   if not swapped then
-    run.staged = nil
-    if IS.ReleaseCursor(run) then
-      IS.Replan(run, suspect)
-    else
-      IS.Finish("FAILED")
-    end
+    IS.NotMoved(run, suspect)
     return false
   end
 
-  run.pending = { dst = to, key = key }
   staged.phase = staged.phase + 1
+  return false
+end
+
+-- The pending move never happened. A bag that takes no drop leaves the pool.
+-- The backpack and the main bank pane always stay in it, so there the item is
+-- the suspect: replanning alone would only issue the same move again.
+function IS.NotMoved(run, suspect)
+  local move = run.pending
+  if not IS.Droppable(suspect) then
+    IS.Refused(run, move, move.settle)
+    return
+  end
+
+  run.pending = nil
+  run.staged = nil
+  if IS.ReleaseCursor(run) then
+    IS.Replan(run, suspect)
+  else
+    IS.Finish("FAILED")
+  end
+end
+
+-- Has the pending move landed? Handles the one that has not.
+function IS.Landed(run)
+  local move = run.pending
+  if IS.KeyAt(move.dst) == move.key then
+    move.undone = nil
+    if move.settle then
+      move.seenAt = move.seenAt or IS.Now()
+      if IS.Now() - move.seenAt < run.settle then return false end
+    end
+
+    run.pending = nil
+    run.retries = 0
+    run.moves = run.moves + 1
+    if move.final and not move.settle then
+      move.at = IS.Now()
+      table.insert(run.recent, move)
+    end
+    return true
+  end
+
+  if move.seenAt then
+    move.undone = (move.undone or 0) + 1
+    if move.undone >= IS.UNDO_TICKS then IS.Refused(run, move, true) end
+    return false
+  end
+
+  run.retries = run.retries + 1
+  if run.retries > run.swapBudget then
+    -- The destination never took the item.
+    IS.NotMoved(run, move.dst.bag)
+  end
   return false
 end
 
@@ -810,31 +1015,23 @@ function IS.Step()
     return
   end
 
-  -- Verify the swap issued last tick actually landed before doing anything
-  -- else. This is the whole safety story: an API that quietly does nothing
-  -- stops the run here instead of being issued another hundred times.
-  if run.pending then
-    if IS.KeyAt(run.pending.dst) == run.pending.key then
-      run.pending = nil
-      run.retries = 0
-      run.moves = run.moves + 1
-    else
-      run.retries = run.retries + 1
-      if run.retries > IS.TickBudget(IS.SWAP_TIMEOUT) then
-        -- The destination never took the item. Suspect that container, drop it
-        -- from the pool and sort the rest rather than ending the run here.
-        local dst = run.pending.dst
-        run.pending = nil
-        run.staged = nil
-        if IS.ReleaseCursor(run) then
-          IS.Replan(run, dst.bag)
-        else
-          IS.Finish("FAILED")
-        end
-      end
-      return
-    end
+  if run.rebuildAt then
+    if IS.Now() < run.rebuildAt then return end
+    run.rebuildAt = nil
+    if not IS.Rebuild(run) then return end
   end
+
+  -- Verify the moves already issued before doing anything else. This is the
+  -- whole safety story: an API that quietly does nothing, or a server that
+  -- takes a move back, is noticed here instead of being asked again forever.
+  local undone, unsure = IS.Undone(run)
+  if undone then
+    IS.Refused(run, undone, false)
+    return
+  end
+  if unsure then return end
+
+  if run.pending and not IS.Landed(run) then return end
 
   -- A staged swap owns the run until its legs are done: its middle legs leave
   -- the containers in a state the plan below would misread as an unrelated
@@ -896,44 +1093,60 @@ function IS.Step()
       run.waits = 0
 
       -- Two main-bank slots cannot exchange on this client, and that is most
-      -- of a bank sort. Borrow a free slot and do it in three legal legs.
-      if not IS.CanExchange(source, position) then
+      -- of a bank sort. Borrow a free slot and do it in three legal legs. A
+      -- pair whose exchange was undone borrows one too; without a free slot it
+      -- is exchanged directly once more.
+      local direct = IS.CanExchange(source, position)
+      local pair = IS.PairId(want, have)
+      local move = pair .. "@" .. IS.SlotId(position.bag, position.slot)
+      local tried = run.tried[move] or 0
+      if tried >= 2 then
+        IS.Refused(run, { src = source, dst = position, key = want, other = have }, true)
+        return
+      end
+      run.tried[move] = tried + 1
+      local distrusted = (tried > 0 or run.distrust[pair]) and true or false
+      local settle = distrusted or run.refusals >= 2
+      if not direct or (distrusted and have) then
         local stage = IS.StagingSlot(run, source, position)
-        if not stage then
+        if not stage and not direct then
           IS.Finish("NOSTAGE")
           return
         end
 
-        run.staged = {
-          source = source,
-          position = position,
-          stage = stage,
-          phase = 1,
-        }
-        IS.StagedSwap(run)
-        return
+        if stage then
+          run.staged = {
+            source = source,
+            position = position,
+            stage = stage,
+            phase = 1,
+            clear = direct,
+            settle = settle,
+          }
+          IS.StagedSwap(run)
+          return
+        end
       end
 
       local swapped, suspect = IS.Swap(run, source, position)
-      if not swapped then
-        if IS.ReleaseCursor(run) then
-          IS.Replan(run, suspect)
-        else
-          IS.Finish("FAILED")
-        end
-        return
-      end
-
-      run.pending = { dst = position, key = want }
+      IS.Issued(run, source, position, want, have, settle, true)
+      if not swapped then IS.NotMoved(run, suspect) end
       return
     end
   end
 
-  if run.moves > 0 then
-    IS.Finish("DONE")
-  else
-    IS.Finish("NOTHING")
+  -- The last moves may still be undone: end only once they have held.
+  if table.getn(run.recent) > 0 then return end
+
+  local i
+  for i = 1, total do
+    if IS.KeyAt(run.positions[i]) ~= run.desired[i] then
+      IS.Replan(run)
+      return
+    end
   end
+
+  IS.Finish(IS.Outcome(run))
 end
 
 -- ---------------------------------------------------------------------------
@@ -993,9 +1206,18 @@ function U.SortBags(bagIds, options)
     return false
   end
 
+  local lag = IS.Latency()
   IS.run = {
     bagIds = bagIds,
     excluded = excluded,
+    pinned = {},     -- [slot id] = key of an item that would not move
+    pins = 0,
+    distrust = {},   -- [pair id] = true once their exchange was undone
+    tried = {},      -- [pair id @ slot id] = times that exchange was made
+    refusals = 0,
+    recent = {},     -- landed moves that have not held for `settle` yet
+    settle = math.min(IS.SETTLE_MAX, IS.SETTLE_BASE + 2 * lag),
+    swapBudget = IS.TickBudget(IS.SWAP_TIMEOUT + math.min(2, 4 * lag)),
     positions = positions,
     desired = desired,
     index = 1,

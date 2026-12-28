@@ -26,7 +26,7 @@ local HD = {
   dualIcon = "ability_dualwield",
   -- Design units of the bag window (bw.k), as characteritem.lua's panel.
   width = 440, pad = 24, buttonHeight = 58, rowGap = 12, titleSize = 24, nameSize = 22,
-  shade = 0.72, level = 200,
+  shade = 0.72, level = 200, -- the least level (HD.Choose)
 }
 HD.M.hands = HD
 
@@ -131,8 +131,10 @@ end
 function HD.Build(bw)
   if HD.panel then return true end
   local k = bw.k
+  -- The bag window's own strata (TOOLTIP): a lower one leaves the question
+  -- under the Inventory (user screenshot 2026-12-28). Levels: HD.Choose.
   local veil = CreateFrame("Button", nil, UIParent)
-  veil:SetFrameStrata("FULLSCREEN_DIALOG")
+  veil:SetFrameStrata(bw.STRATA)
   veil:SetFrameLevel(HD.level)
   veil:SetAllPoints(UIParent)
   veil:EnableMouse(true)
@@ -145,7 +147,7 @@ function HD.Build(bw)
   HD.veil = veil
 
   local panel = CreateFrame("Frame", "UnrealUIMobileHands", UIParent)
-  panel:SetFrameStrata("FULLSCREEN_DIALOG")
+  panel:SetFrameStrata(bw.STRATA)
   panel:SetFrameLevel(HD.level + 2)
   panel:SetWidth(HD.width * k)
   panel:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
@@ -189,6 +191,11 @@ function HD.Choose(link, onPick)
   bw.FitText(HD.name, PlainName(link), HD.room)
   HD.veil:Show()
   HD.panel:Show()
+  -- Over whatever level the bag's slots and panels have reached (dressup.lua).
+  if bw.detail then bw.detail.Restrata(HD.panel, 1) end
+  local level = math.max(HD.level, bw.TopLevel(bw.frame, 1) + 10)
+  HD.veil:SetFrameLevel(level)
+  bw.SetLevel(level + 2, HD.panel, HD.main)
   return true
 end
 

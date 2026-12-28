@@ -2045,6 +2045,11 @@ end
 function MobileJournal:OnUpdate()
     local now = Client.Now() or 0
     local ticker = self.ticker
+    -- Set in a loading event of a reload, where GetTime() reads 0
+    -- (knowledge.json / api.gettime_zero_at_entering_world): it starts now.
+    if self.prebuildAt and self.prebuildAt <= PREBUILD_DELAY then
+        self.prebuildAt = now + PREBUILD_DELAY
+    end
     if self.prebuildAt and now >= self.prebuildAt then
         self.prebuildAt = nil
         self:Prebuild(now)

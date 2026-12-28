@@ -32,6 +32,7 @@ menu.cream = { 0.96, 0.86, 0.66 }
 function menu.Panel(title)
   local k = bw.k
   local p = CreateFrame("Frame", nil, bw.frame)
+  p.uuiOverlay = true
   p:Hide()
   p:EnableMouse(true)
   p:SetWidth(menu.width * k)
@@ -108,13 +109,14 @@ function menu.PaintRow(row, label, icon)
   row.label:SetPoint("LEFT", row, "LEFT", 94 * k, 0)
 end
 
--- The panel and its catcher go a strata above the window, so no frame level in
--- it can lie over them (user report 2026-12-09: the menu under the bag slots).
--- Run on every open: Dock and Undock change the window's strata and levels. The
--- offsets also clear a docked item panel, in the same strata (dt.Raise).
+-- The panel and its catcher go over everything in the window (user reports
+-- 2026-12-09 and 2026-12-28: the menu under the bag slots). The strata is only
+-- above a docked window's: the normal one is already in it, so the level counts
+-- from the highest one the slots and the item panel have reached (bw.TopLevel).
+-- Run on every open: Dock and Undock change the window's strata and levels.
 function menu.Lift(frame, offset)
   bw.detail.Restrata(frame, 1)
-  local level = bw.frame:GetFrameLevel() + offset
+  local level = bw.TopLevel(bw.frame, 1) + offset
   frame:SetFrameLevel(level)
   local children = { frame:GetChildren() }
   local i
@@ -126,12 +128,13 @@ function menu.Catch(shown)
   if not menu.catcher then
     local catcher = CreateFrame("Button", nil, bw.frame)
     menu.catcher = catcher
+    catcher.uuiOverlay = true
     catcher:SetAllPoints(bw.frame)
     catcher:EnableMouse(true)
     catcher:SetScript("OnClick", function() bw.CloseMenu() end)
   end
   if shown then
-    menu.Lift(menu.catcher, 60)
+    menu.Lift(menu.catcher, 10)
     menu.catcher:Show()
   else
     menu.catcher:Hide()
@@ -142,7 +145,7 @@ function menu.Show(panel)
   bw.CloseMenu()
   menu.Catch(true)
   bw.more.SetOpen(true)
-  menu.Lift(panel, 70)
+  menu.Lift(panel, 20)
   panel:Show()
   menu.open = panel
   panel.uuiPadModal = bw.CloseMenu

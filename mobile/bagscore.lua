@@ -233,11 +233,18 @@ function U.BagInventorySlot(bag)
   return id or (19 + bag)
 end
 
+-- The client's MerchantFrame is shown, or ours is (merchant.lua) with a vendor
+-- list loaded: the client's panel manager refuses its own frame while a centre
+-- or fullscreen panel holds the screen, and "Sell" was then missing (player
+-- report 2026-12-28).
 function U.MerchantOpen()
   local frame = U.G("MerchantFrame")
-  if not frame then return false end
-  local ok, shown = pcall(frame.IsShown, frame)
-  return ok and shown and true or false
+  if frame then
+    local ok, shown = pcall(frame.IsShown, frame)
+    if ok and shown then return true end
+  end
+  local own = U.merchant and U.merchant.frame
+  return own and own:IsShown() and U.merchant.Listed() or false
 end
 
 -- ---------------------------------------------------------------------------

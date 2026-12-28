@@ -1189,6 +1189,9 @@ driver:SetScript("OnUpdate", function()
   local now = GetTime()
   if lastTick then elapsed = elapsed + (now - lastTick) end
   lastTick = now
+  -- Set in a loading event of a reload, where GetTime() reads 0 (knowledge.json
+  -- / api.gettime_zero_at_entering_world): the settling starts now.
+  if pet.settleUntil <= pet.settle then pet.settleUntil = now + pet.settle end
   -- Settling re-places at settlePeriod, not every frame: the SetPoint /
   -- SetScale / OnShow hooks already catch the client's own moves at once.
   local period = now < pet.settleUntil and pet.settlePeriod or pet.period

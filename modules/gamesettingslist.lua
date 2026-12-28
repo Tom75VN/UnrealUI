@@ -911,12 +911,12 @@ function L.BuildSearch()
   })
   if not search then return false end
   search:Hide()
-  -- Centre the field in the strip between the window header and the recessed
-  -- content plate. It is aligned to the plate's right edge, but is not part of
-  -- the content canvas and therefore takes no height away from the option list.
+  -- Centre the field in the strip between the title bar and the recessed
+  -- content plate (gs.StripCentre). It is aligned to the plate's right edge,
+  -- but is not part of the content canvas and therefore takes no height away
+  -- from the option list.
   local height = gs.Number(search, "GetHeight") or 0
-  local lane = gs.PLATE_TOP - gs.HEADER_HEIGHT
-  local top = gs.HEADER_HEIGHT + math.max(0, (lane - height) / 2)
+  local top = gs.StripCentre() - height / 2
   search:SetPoint("TOPRIGHT", gs.panel, "TOPRIGHT", -gs.PLATE_SIDE, -top)
   U.LevelSearchBox(search, (gs.Number(gs.panel, "GetFrameLevel") or 1) +
                            L.LEVEL_GAP)

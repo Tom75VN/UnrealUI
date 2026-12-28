@@ -1,50 +1,67 @@
 -- unrealUI :: modules/supportpopup.lua
 --
 -- A one-time reminder, a few seconds after login, asking the player to like
--- UnrealUI in the launcher (user request, 2026-11-26, after unrealMap's
+-- UnrealUI (user request, 2026-11-26, after unrealMap's
 -- SupportPopup.lua). "I already liked it" stops it for good, account-wide
--- (U.SupportPopupDismissed in core/config.lua); "OK, I will add a like" only
--- closes it until the next login.
+-- (U.SupportPopupDismissed in core/config.lua); "OK, I will add a like"
+-- opens its page and closes it until the next login.
 --
--- Drawn with UnrealUI's shared components rather than unrealMap's copied art:
--- under `modern-wow` the metal housing and the game settings 128RedButton
--- face (U.StyleGameSettingsWidgets); under the other themes the flat panel
--- and buttons. Nothing is built for a dismissed popup.
---
--- On the mobile client the text renders larger and wraps further, so the popup
--- is wider and taller and stacks its two buttons (same sizes in unrealMap and
--- unrealQuest).
+-- Made of the pieces of modules/warfrontpromo.lua (user request, 2026-12-28), as
+-- wide as unrealMap's and unrealQuest's, so three still fit side by side.
+-- "/uui like" shows it whatever was answered. Nothing is built for a dismissed
+-- popup.
 
 if not UnrealUI or UnrealUI.mobile then return end -- mobile: see core/init.lua
 local U = UnrealUI
-local M = U.media
 
 local G = U.RegisterModule("supportpopup")
 
 local support = {
-  delay = 6,
-  width = 368,
-  height = 148,
-  textWidth = 312,
-  buttonHeight = 30,
-  buttonBottom = 16,
-  thanksGap = 6,
+  -- Seconds after the first frame, a long one of the loading counting for
+  -- `frame`: every addon joined the turns before anyone decides.
+  delay = 6, frame = 0.5,
+  id = "unrealui", sameSession = 1800,
   title = "|cffffffffUnreal |cfff5ae0aUI|r",
-  mobile = {
-    width = 420,
-    height = 230,
-    textTop = 58,
-    textWidth = 372,
-    buttonWidth = 300,
-    buttonGap = 8,
-  },
+  -- Under promo.NOTICE's row: 8, a line of 16, 16, the buttons of 34, 16. The
+  -- buttons: 16 at each side, 8 between.
+  width = 368, height = 246,
+  noteY = -172,
+  buttonWidth = 164, buttonSide = 16, arrowRight = 10,
+  url = "https://emberveil.org/wiki/addons/unrealui",
 }
 
--- IsAndroidClient is the only mobile build check the client documents.
-function support.IsMobile()
-  if type(IsAndroidClient) ~= "function" then return false end
-  local ok, mobile = pcall(IsAndroidClient)
-  return ok and mobile and mobile ~= 0 and true or false
+-- One addon a login asks for a like, each in turn (user request, 2026-12-28).
+-- Shared protocol, the same as libs/UnrealSettings/Like.lua of the other Unreal
+-- addons: before anyone decides, each is in the global UnrealLikeTurns as
+-- [id] = { turn, at, asks }, the number and the time of its last window and
+-- whether it still asks. The lowest number shows and saves the highest one plus
+-- 1. Nobody asks within `sameSession` seconds of the last window: that is a
+-- /reload or another character.
+function support.Join()
+  if type(UnrealLikeTurns) ~= "table" then UnrealLikeTurns = {} end
+  local turn, at = U.SupportPopupTurn()
+  UnrealLikeTurns[support.id] = { turn = turn or 0, at = at or 0,
+                                  asks = not U.SupportPopupDismissed() }
+end
+
+-- Whether the window shows at this login, which is then saved.
+function support.TakeTurn()
+  local id, own = support.id, UnrealLikeTurns[support.id]
+  local now, highest = U.GetModule("warfrontpromo").Now(), 0
+  local other, entry
+  for other, entry in pairs(UnrealLikeTurns) do
+    local since = now - entry.at
+    if entry.at > 0 and since >= 0 and since < support.sameSession then
+      return false
+    end
+    if entry.asks and (entry.turn < own.turn or
+                       entry.turn == own.turn and other < id) then
+      return false
+    end
+    highest = math.max(highest, entry.turn)
+  end
+  U.SetSupportPopupTurn(highest + 1, now)
+  return true
 end
 
 -- Side by side with the other Unreal addons' like popups (unrealQuest,
@@ -106,178 +123,76 @@ function support.Register(frame)
   table.insert(UnrealSupportPopups, frame)
 end
 
-function support.ModernWow()
-  return type(U.GetActiveThemeStyle) == "function" and
-         U.GetActiveThemeStyle() == "modern-wow" and
-         type(U.ModernWowMetalFrame) == "function" and
-         type(U.StyleGameSettingsWidgets) == "function"
-end
-
--- Fonts and colours are the stock templates unrealQuest's and unrealMap's
--- popups use, so the three read as one set side by side (user request,
--- 2026-11-26): GameFontNormalLarge title, GameFontHighlight lines, white
--- GameFontNormal button text.
-function support.Label(frame, template, text)
-  local ok, label = pcall(frame.CreateFontString, frame, nil, "OVERLAY", template)
-  if not ok or not label then return nil end
-  pcall(label.SetWidth, label, support.IsMobile() and
-        support.mobile.textWidth or support.textWidth)
-  pcall(label.SetJustifyH, label, "CENTER")
-  pcall(label.SetText, label, text)
-  return label
-end
-
--- The button's own label is retired: the game settings face repaints
--- button.label in its gold on every state change (gs.PaintButton).
-function support.ButtonText(button, text)
-  if button.label then
-    pcall(button.label.SetText, button.label, "")
-    pcall(button.label.Hide, button.label)
-    button.label = nil
-  end
-  local ok, label = pcall(button.CreateFontString, button, nil, "OVERLAY",
-                          "GameFontNormal")
-  if not ok or not label then return nil end
-  pcall(label.SetPoint, label, "CENTER", button, "CENTER", 0, 0)
-  pcall(label.SetTextColor, label, 1, 1, 1)
-  pcall(label.SetText, label, text)
-  return label
-end
-
 function support.Build()
-  local modernWow = support.ModernWow()
-  local mobile = support.IsMobile() and support.mobile
-  local width = mobile and mobile.width or support.width
-  local height = mobile and mobile.height or support.height
-
-  local frame = U.CreatePanel(UIParent, {
-    name = "UnrealUISupportPopup",
-    width = width,
-    height = height,
-  })
-  pcall(frame.SetFrameStrata, frame, "DIALOG")
-  pcall(frame.SetPoint, frame, "CENTER", UIParent, "CENTER", 0, 0)
-  pcall(frame.EnableMouse, frame, true)
-  if modernWow and U.ModernWowMetalFrame(frame, width, height, true) then
-    U.SetBackdropShown(frame, false)
-  end
-
-  local parts = {}
-  local title = support.Label(frame, "GameFontNormalLarge", support.title)
-  if title then
-    pcall(title.SetPoint, title, "TOP", frame, "TOP", 0, -20)
-    table.insert(parts, title)
-  end
-
-  local lines = {
-    { U.L("SUPPORT_POPUP_QUESTION"), 0 },
-    { U.L("SUPPORT_POPUP_MESSAGE"), 0 },
-    { U.L("SUPPORT_POPUP_THANKS"), support.thanksGap },
-  }
-  local previous
-  local i
-  for i = 1, table.getn(lines) do
-    local line = support.Label(frame, "GameFontHighlight", lines[i][1])
-    if line then
-      if previous then
-        pcall(line.SetPoint, line, "TOP", previous, "BOTTOM", 0, -lines[i][2])
-      else
-        pcall(line.SetPoint, line, "TOP", frame, "TOP", 0,
-              mobile and -mobile.textTop or -46)
-      end
-      table.insert(parts, line)
-      previous = line
-    end
-  end
-
-  -- Two answers side by side, the shared popup pair geometry
-  -- (M.modernWow.corpsePopupButton). Left: already liked, never shown again
-  -- on any profile. Right: closed for now, shown again at the next login.
-  -- On mobile they are stacked, "already liked" on top.
-  local pair = M.modernWow and M.modernWow.corpsePopupButton
-  local sideInset = pair and pair.sideInset or 18
-  local pairGap = pair and pair.pairGap or 19
-  local buttonWidth = mobile and mobile.buttonWidth or
-                      (width - 2 * sideInset - pairGap) / 2
+  local promo = U.GetModule("warfrontpromo")
+  local page = promo.Extend(promo.NOTICE, support)
+  local frame, modernWow, inset =
+    promo.DesktopFrame("UnrealUISupportPopup", page.width, page)
+  local notice = promo.Notice(frame, page, promo.NoticeKit(frame, inset),
+                              promo.ICON_LIKE)
+  notice.title:SetText(support.title)
+  notice.subtitle:SetText(U.L("SUPPORT_POPUP_QUESTION"))
+  notice.Line("text", page.rowY):SetText(U.L("SUPPORT_POPUP_MESSAGE"))
+  notice.Line("gold", page.noteY):SetText(U.L("SUPPORT_POPUP_THANKS"))
 
   local function Close()
-    local j
-    for j = 1, table.getn(parts) do pcall(parts[j].Hide, parts[j]) end
-    pcall(frame.Hide, frame)
+    frame:Hide()
     support.Layout()
   end
-
-  local liked = U.CreateButton(frame, {
-    name = "UnrealUISupportPopupLiked",
-    text = "",
-    width = buttonWidth,
-    height = support.buttonHeight,
-  })
-  if mobile then
-    liked:SetPoint("BOTTOM", frame, "BOTTOM", 0,
-                   support.buttonBottom + support.buttonHeight + mobile.buttonGap)
-  else
-    liked:SetPoint("BOTTOMRIGHT", frame, "BOTTOM", -pairGap / 2, support.buttonBottom)
+  local function Button(name, text, side, onClick)
+    local button = promo.Button(frame, "UnrealUISupportPopup" .. name,
+                                page.buttonWidth, page.buttonHeight, modernWow,
+                                "GameFontNormal", onClick, U.L(text))
+    button:SetPoint("BOTTOM" .. side, frame, "BOTTOM" .. side,
+                    side == "LEFT" and page.buttonSide or -page.buttonSide,
+                    page.buttonBottom)
+    return button
   end
-
-  local later = U.CreateButton(frame, {
-    name = "UnrealUISupportPopupLater",
-    text = "",
-    width = buttonWidth,
-    height = support.buttonHeight,
-  })
-  if mobile then
-    later:SetPoint("BOTTOM", frame, "BOTTOM", 0, support.buttonBottom)
-  else
-    later:SetPoint("BOTTOMLEFT", frame, "BOTTOM", pairGap / 2, support.buttonBottom)
-  end
-  table.insert(parts, liked)
-  table.insert(parts, later)
-
-  if modernWow then U.StyleGameSettingsWidgets({ liked, later }, true) end
-  local likedText = support.ButtonText(liked, U.L("SUPPORT_POPUP_ALREADY_LIKED"))
-  local laterText = support.ButtonText(later, U.L("SUPPORT_POPUP_WILL_LIKE"))
-  if likedText then table.insert(parts, likedText) end
-  if laterText then table.insert(parts, laterText) end
-
-  -- rendering.parent_alpha_not_propagated: every part is shown and hidden
-  -- explicitly rather than left to follow the panel.
-  liked:SetScript("OnClick", function()
+  -- Left: never shown again, on any profile. Right: closed until the next
+  -- login, and its page opens, where the player presses the heart (user request,
+  -- 2026-12-28): an addon cannot like by itself.
+  Button("Liked", "SUPPORT_POPUP_ALREADY_LIKED", "LEFT", function()
     U.SetSupportPopupDismissed(true)
     Close()
   end)
-  later:SetScript("OnClick", Close)
-
-  frame.parts = parts
-  frame:Hide()
+  local like = Button("Later", "SUPPORT_POPUP_WILL_LIKE", "RIGHT", function()
+    Close()
+    promo.Open(support.url)
+  end)
+  like.uuiText:SetPoint("CENTER", like, "CENTER", -8, 0)
+  promo.Arrow(like, "OVERLAY"):SetPoint("RIGHT", like, "RIGHT", -support.arrowRight, 0)
+  -- No answer: asked again at a later login.
+  promo.CloseButton(frame, modernWow, Close)
   return frame
 end
 
-function support.Show()
-  if U.SupportPopupDismissed() then return end
-  local ok, frame = pcall(support.Build)
-  if not ok then
-    U.Error("supportpopup: " .. tostring(frame))
-    return
+-- `force`: "/uui like", even once dismissed.
+function G.Show(force)
+  if not force and U.SupportPopupDismissed() then return end
+  if G.frame == nil then
+    local ok, frame = pcall(support.Build)
+    if not ok then U.Error("supportpopup: " .. tostring(frame)) end
+    G.frame = ok and frame or false
   end
-  if not frame then return end
-  support.Register(frame)
-  pcall(frame.Show, frame)
-  local i
-  for i = 1, table.getn(frame.parts) do pcall(frame.parts[i].Show, frame.parts[i]) end
+  if not G.frame then return end
+  support.Register(G.frame)
+  G.frame:Show()
   support.Layout()
 end
 
 function G:OnEnable()
+  -- Dismissed too: its last showing still counts for the others.
+  support.Join()
   if U.SupportPopupDismissed() then return end
   local timer = CreateFrame("Frame", nil, UIParent)
-  local started
+  local waited, last = 0, nil
   timer:SetScript("OnUpdate", function()
     local now = type(GetTime) == "function" and GetTime() or 0
-    if not started then started = now end
-    if now - started < support.delay then return end
+    waited = waited + math.min(now - (last or now), support.frame)
+    last = now
+    if waited < support.delay then return end
     timer:SetScript("OnUpdate", nil)
     timer:Hide()
-    support.Show()
+    if not U.SupportPopupDismissed() and support.TakeTurn() then G.Show() end
   end)
 end

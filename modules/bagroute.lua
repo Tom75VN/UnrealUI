@@ -37,7 +37,7 @@ local R = {
   SETTLE = 5,
   BAGS = { 0, 1, 2, 3, 4 },
   baseline = nil,       -- [itemId] = carried count at the last complete read
-  armAt = 0,
+  armAt = nil,          -- end of the settling; nil until a tick starts it
   dirty = true,
   route = {},           -- [itemId] = true: arrived, still to be routed
   -- A just-looted slot can stay locked for a moment, so the queue is kept this
@@ -131,7 +131,7 @@ function R.Scan()
   local before = R.baseline
   R.baseline = totals
   if not before then return true end
-  if R.Now() < R.armAt then
+  if not R.armAt or R.Now() < R.armAt then
     R.Trace("settling after loading screen; arrivals ignored")
     return true
   end
@@ -255,6 +255,10 @@ function R.Issue(move)
 end
 
 function R.Step()
+  -- GetTime() reads 0 in the loading events of a reload (knowledge.json /
+  -- api.gettime_zero_at_entering_world), so the settling starts on a tick.
+  if not R.armAt and R.Now() > 0 then R.armAt = R.Now() + R.SETTLE end
+
   if R.pending then
     local move = R.pending
     local landed = U.ItemLinkId(U.ContainerSlotLink(move.dst.bag, move.dst.slot))
@@ -340,12 +344,11 @@ function BR:OnEnable()
   if type(U.BagsEnabled) ~= "function" or not U.BagsEnabled() then return end
 
   U.RegisterEvent("PLAYER_ENTERING_WORLD", function()
-    R.armAt = R.Now() + R.SETTLE
+    R.armAt = nil
     R.dirty = true
   end)
   U.RegisterEvent("BAG_UPDATE", R.MarkDirty)
   U.RegisterEvent("ITEM_LOCK_CHANGED", R.MarkDirty)
 
-  R.armAt = R.Now() + R.SETTLE
   U.RegisterUpdate(R.UPDATE_ID, R.INTERVAL, R.Step)
 end

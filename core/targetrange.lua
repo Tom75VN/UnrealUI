@@ -559,6 +559,64 @@ function U.TargetRangeDebug()
   end
 end
 
+-- ---------------------------------------------------------------------------
+-- Group members out of range (user request, 2026-12-28): the party rows
+-- (modules/unitframes.lua) and the raid cells (modules/raidframes.lua)
+--
+-- One limit for every class: 40 yd, the reach of the healing spells. Spells
+-- differ, but one frame shows one state, as Retail's group frames do. Layers,
+-- first answer wins:
+--   1. No world object (U.UnitObjectVisible): far away.
+--   2. The member is the current target: the action-bar band says which side
+--      of the limit. Works in dungeons.
+--   3. Both map positions, in yards. A party member's position is documented,
+--      not runtime-verified; 0, 0 is no answer (dungeons, another map).
+-- No answer means in range: a row is never dimmed on a guess. The player's
+-- own row or cell is never out of range, whatever a spell says of oneself.
+-- ---------------------------------------------------------------------------
+local PR = {
+  RANGE = 40,
+  BACK = 2,       -- yards past RANGE before a member in range counts as out
+  CONFIRM = 12,   -- moves behind the map's yard; more than the target's number,
+                  -- because an even pace can fake a scale of 2 yards at first
+  out = {},       -- unit -> last answer from the positions
+}
+
+function PR.ByTarget(unit)
+  if not Truthy(TR.Query("UnitIsUnit", "target", unit)) then return nil end
+  local low, high = TR.Band()
+  if high and high <= PR.RANGE then return false end
+  if low >= PR.RANGE then return true end
+  return nil
+end
+
+function PR.ByPosition(unit)
+  -- One player read per tick serves every member; it also learns the yard.
+  local now = GetTime()
+  if PR.at ~= now then
+    PR.at = now
+    PR.x, PR.y, PR.key = TR.Position()
+  end
+  if not PR.x or TR.agree[PR.key] < PR.CONFIRM then return nil end
+  local fn = U.G("GetPlayerMapPosition")
+  local ok, x, y = pcall(fn, unit)
+  x, y = tonumber(x), tonumber(y)
+  if not ok or not x or not y or (x == 0 and y == 0) then return nil end
+  local yards = 1 / TR.scale[PR.key]
+  local dx, dy = x * yards - PR.x, y * yards / TR.ASPECT - PR.y
+  local limit = PR.out[unit] and PR.RANGE or PR.RANGE + PR.BACK
+  return dx * dx + dy * dy > limit * limit
+end
+
+function U.PartyOutOfRange(unit)
+  if Truthy(TR.Query("UnitIsUnit", unit, "player")) then return false end
+  if U.UnitObjectVisible(unit) == false then return true end
+  local out = PR.ByTarget(unit)
+  if out == nil then out = PR.ByPosition(unit) end
+  PR.out[unit] = out
+  return out == true
+end
+
 function TR.TargetChanged()
   TR.at, TR.seenAt = nil, nil
   TR.Forget()

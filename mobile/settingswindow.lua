@@ -112,11 +112,16 @@ S.ART = {
 -- Header emblem (mobile/character.lua CH.EMBLEM).
 S.EMBLEM = { canvas = { 256, 128 }, box = { 141, 112 }, centre = { 74, 54.5 }, logo = 86 }
 
--- Unreal Warfront's logo, title and download button left of Close
--- (modules/warfrontpromo.lua). `room`: what the window's own title keeps.
-S.WARFRONT = {
-  art = 52, gap = 8, buttonGap = 16, buttonWidth = 230, buttonHeight = 54,
-  textSize = 22, closeGap = 20, y = 51, room = 320,
+-- The Warfront and Homefront cards left of Close (modules/warfrontpromo.lua,
+-- its desktop cards on this window's dark button). Touch has no hover, so their
+-- colour shows at rest. `room`: what the window's own title keeps.
+S.PROMO = {
+  width = 372, height = 76, gap = 16, closeGap = 20, y = 51, room = 320,
+  inset = 9, tintShare = 0.85, tintAlpha = 0.5,
+  emblem = 56, emblemX = 20,
+  textX = 92, wordY = 11, wordHeight = 26,
+  labelY = 53, labelSize = 22, labelMin = 18,
+  arrowHeight = 30, arrowRight = 22,
 }
 
 -- Design units (Client.MOBILE_JOURNAL: 941-high screen).
@@ -654,20 +659,7 @@ function S:Build()
     S.Cover(self.close.art, self.close)
   end
 
-  local promo = S.U.GetModule("warfrontpromo")
-  if promo then
-    self.warLogo = S.Texture(chrome, "OVERLAY", promo.LOGO)
-    self.warTitle = S.Texture(chrome, "OVERLAY", promo.TITLE)
-    local coords = promo.TITLE_COORDS
-    if self.warTitle then
-      pcall(self.warTitle.SetTexCoord, self.warTitle, coords[1], coords[2], coords[3], coords[4])
-    end
-    self.warButton = self:FacedButton("Warfront", chrome, "Button_Gold")
-    if self.warButton then
-      self.warButton.uuiAction = "warfront"
-      Client.ClearMobileJournalLabelShadow(self.warButton.label)
-    end
-  end
+  self:BuildPromos(chrome)
 
   -- The left menu: its touch area (size only, no mouse), and the covers
   -- a tab scrolls under at the top and bottom.
@@ -1077,7 +1069,7 @@ function S:Layout()
   S.Pin(self.subtitle, "LEFT", root, "TOPLEFT", spec.NAME_X + spec.DIAMOND + spec.DIAMOND_GAP, -spec.SUB_Y)
   S.At(self.close, W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH, journal.CLOSE_TOP,
     journal.CLOSE_WIDTH, journal.CLOSE_HEIGHT)
-  self:PlaceWarfront()
+  self:PlacePromos()
 
   self.navX = safe
   local contentX = safe + spec.NAV_WIDTH + spec.CONTENT_GAP
@@ -1133,26 +1125,89 @@ function S:Layout()
   M.frameBorder.Lay(foot.border, foot.target, unit)
 end
 
--- Right to left from Close; smaller on a narrow screen, so that the window's
--- title keeps its room.
-function S:PlaceWarfront()
+function S:BuildPromos(chrome)
+  self.promos = {}
   local promo = S.U.GetModule("warfrontpromo")
-  if not promo or not self.warButton then return end
-  local war, spec, journal = S.WARFRONT, S.SPEC, self.Client.MOBILE_JOURNAL
-  local ratio = promo.TITLE_WIDTH / promo.TITLE_HEIGHT
-  local right = self.W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH - war.closeGap
-  local full = war.art + war.gap + war.art * ratio + war.buttonGap + war.buttonWidth
-  local k = math.min(1, (right - spec.NAME_X - war.room) / full)
-  local art, buttonWidth, buttonHeight = war.art * k, war.buttonWidth * k, war.buttonHeight * k
-  local x = right - buttonWidth
-  S.At(self.warButton, x, war.y - buttonHeight / 2, buttonWidth, buttonHeight)
-  self.Client.PlaceMobileJournalSlices(self.warButton.slices, self.warButton, S.S(buttonHeight))
-  x = x - war.buttonGap * k - art * ratio
-  S.At(self.warTitle, x, war.y - art / 2, art * ratio, art)
-  x = x - war.gap * k - art
-  S.At(self.warLogo, x, war.y - art / 2, art, art)
-  self.warLeft = x
-  self.warTextSize, self.warTextWidth = war.textSize * k, buttonWidth - 30 * k
+  if not promo then return end
+  local i
+  for i = 1, table.getn(promo.PROMOS) do
+    local info = promo.PROMOS[i]
+    local button = self:FacedButton("Promo" .. i, chrome, "Button_Dark")
+    if button then
+      button.uuiAction, button.uuiSubject = "promo", info
+      if button.label then pcall(button.label.SetJustifyH, button.label, "LEFT") end
+      local c = { info = info, button = button }
+      -- One layer, in drawing order: colour, emblem, name, light.
+      c.tint = S.Texture(button, "ARTWORK")
+      if c.tint then promo.PaintTint(c.tint, info, S.PROMO.tintAlpha) end
+      c.emblem = S.Texture(button, "ARTWORK", info.logo)
+      c.word = S.Texture(button, "ARTWORK", info.title)
+      local u1, u2, v1, v2, ratio = promo.WordCoords(info)
+      c.ratio = ratio
+      if c.word then pcall(c.word.SetTexCoord, c.word, u1, u2, v1, v2) end
+      promo.BuildWordShine(c, button, info)
+      c.arrow = promo.Arrow(button, "ARTWORK")
+      table.insert(self.promos, c)
+    end
+  end
+  self.lightPromos = promo.Lights("warfrontpromo.mobilecards", self.root, self.promos)
+end
+
+-- Side by side up to Close; smaller on a narrow screen, so that the window's
+-- title keeps its room.
+function S:PlacePromos()
+  local count = table.getn(self.promos)
+  if count == 0 then return end
+  local p, journal = S.PROMO, self.Client.MOBILE_JOURNAL
+  local right = self.W - journal.CLOSE_RIGHT - journal.CLOSE_WIDTH - p.closeGap
+  local full = count * p.width + (count - 1) * p.gap
+  local k = math.min(1, (right - S.SPEC.NAME_X - p.room) / full)
+  self.promoScale = k
+  local width, height, inset = p.width * k, p.height * k, p.inset * k
+  local i, n
+  for i = 1, count do
+    local c = self.promos[i]
+    local button = c.button
+    c.x = right - full * k + (i - 1) * (p.width + p.gap) * k
+    S.At(button, c.x, p.y - height / 2, width, height)
+    self.Client.PlaceMobileJournalSlices(button.slices, button, S.S(height))
+    S.At(c.tint, inset, inset, (width - 2 * inset) * p.tintShare, height - 2 * inset, button)
+    S.At(c.emblem, p.emblemX * k, (p.height - p.emblem) / 2 * k, p.emblem * k, p.emblem * k, button)
+    local wordHeight = p.wordHeight * k
+    local wordWidth = wordHeight * c.ratio
+    S.At(c.word, p.textX * k, p.wordY * k, wordWidth, wordHeight, button)
+    local strips = table.getn(c.strips)
+    for n = 1, strips do
+      S.At(c.strips[n], p.textX * k + (n - 1) * wordWidth / strips, p.wordY * k,
+        wordWidth / strips, wordHeight, button)
+    end
+    local arrowWidth = p.arrowHeight * 21 / 33   -- the glyph's own shape
+    S.At(c.arrow, (p.width - p.arrowRight - arrowWidth) * k, (p.height - p.arrowHeight) / 2 * k,
+      arrowWidth * k, p.arrowHeight * k, button)
+    c.labelRoom = p.width - p.arrowRight - arrowWidth - 12 - p.textX
+  end
+end
+
+-- No card for an addon that is there and on; the other keeps its place.
+-- Returns the left edge of the first card shown.
+function S:DrawPromos()
+  local promo = S.U.GetModule("warfrontpromo")
+  local p, k = S.PROMO, self.promoScale
+  local left
+  local i
+  for i = 1, table.getn(self.promos) do
+    local c = self.promos[i]
+    c.present = promo.CardShown(c.info) and true or false
+    S.Show(c.button, c.present)
+    if c.present then
+      left = left or c.x
+      S.FitShrink(c.button.label, S.U.L(c.info.card), p.labelSize * k, p.labelMin * k,
+        c.labelRoom * k, S.COLOR.title)
+      S.Pin(c.button.label, "LEFT", c.button, "TOPLEFT", p.textX * k, -p.labelY * k)
+    end
+  end
+  if left then self.lightPromos() end
+  return left
 end
 
 function S:UpdateScale()
@@ -1177,19 +1232,8 @@ function S:DrawHeader()
   S.Show(self.logo, media and media.texture and media.texture.addonLogo and true or false)
   S.Fit(self.title, "Unreal UI", spec.NAME_SIZE, 620, S.COLOR.gold)
   local room = self.W - spec.NAME_X - self.safe * 2 - 360
-  local promo = S.U.GetModule("warfrontpromo")
-  if promo and self.warButton then
-    local shown = promo.BannerShown() and true or false
-    S.Show(self.warLogo, shown)
-    S.Show(self.warTitle, shown)
-    S.Show(self.warButton, shown)
-    if shown then
-      room = self.warLeft - spec.NAME_X - 20
-      S.Fit(self.warButton.label, S.U.L("WARFRONT_PROMO_BUTTON"), self.warTextSize,
-        self.warTextWidth, self.Client.MOBILE_JOURNAL.COLOR.dark)
-      S.Pin(self.warButton.label, "CENTER", self.warButton, "CENTER", 0, 2)
-    end
-  end
+  local promos = self:DrawPromos()
+  if promos then room = promos - spec.NAME_X - 20 end
   S.Fit(self.subtitle, S.L("SET_SUBTITLE", tostring(S.U.version or "")), spec.SUB_SIZE,
     room, S.COLOR.title)
 end
@@ -1667,7 +1711,7 @@ function S:DrawChoices(row, item, value, top)
       else
         S.Show(choice.sub, false)
         if not self:ChoiceGlyphs(choice, option.glyphs, each, textColor) then
-          local textWidth = S.Fit(choice.label, option.text or "", spec.SEGMENT_SIZE,
+          local textWidth = S.FitShrink(choice.label, option.text or "", spec.SEGMENT_SIZE, 20,
             each - 28 - iconWidth, textColor)
           local start = (each - textWidth - iconWidth) / 2
           if swatch then
@@ -2199,10 +2243,8 @@ function S:OnTap(button)
     return
   end
   if action == "tab" and self:TapBlocked(self.navScroll) then return end
-  if action == "warfront" then
-    S.Press(button)
-    local promo = S.U.GetModule("warfrontpromo")
-    if promo then promo.Download() end
+  if action == "promo" and subject then
+    S.U.GetModule("warfrontpromo").Open(subject.url)
     return
   end
   if action == "close" or action == "cancel" then

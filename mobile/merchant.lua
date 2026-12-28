@@ -88,6 +88,12 @@ function mc.LinkColor(link)
   return { tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255 }
 end
 
+-- Whether the client holds a vendor's list (documented: 0 items without one).
+function mc.Listed()
+  local ok, count = M.CallGlobal("GetMerchantNumItems")
+  return ok and (tonumber(count) or 0) > 0
+end
+
 function mc.ReadMerchant()
   local list = {}
   local ok, count = M.CallGlobal("GetMerchantNumItems")
@@ -486,6 +492,13 @@ function mc.Refresh()
   mc.dirty = false
   local native = M.G("MerchantFrame")
   if native and mc.nativePoints then mc.NativeText(native, 0) end
+  -- The vendor's list can load after the window opened: the bag's open item
+  -- panel then gets its "Sell".
+  local open = M.MerchantOpen()
+  if open ~= mc.wasOpen then
+    mc.wasOpen = open
+    bw.dirty = true
+  end
   mc.Layout()
   mc.PaintChrome()
   if not mc.selected then
@@ -1074,7 +1087,7 @@ function mc.Build()
     bw.StopScroll(mc)
     if mc.edit then pcall(mc.edit.ClearFocus, mc.edit) end
     mc.ReleaseAmount()
-    if not mc.quiet and M.MerchantOpen() then M.CallGlobal("CloseMerchant") end
+    if not mc.quiet and (M.MerchantOpen() or mc.Listed()) then M.CallGlobal("CloseMerchant") end
     mc.Conceal(false)
   end)
   local special = M.G("UISpecialFrames")

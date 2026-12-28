@@ -1,16 +1,17 @@
 -- unrealUI :: mobile/gamepad.lua
 --
--- Mobile client: whether a game controller is in use, for features that adapt
--- the HUD to it. M.gamepad.OnChange(fn) calls fn(on) at once and on each
+-- Both clients (desktop: modules/gamepadhost.lua): whether a game controller is
+-- in use, for features that adapt the HUD to it. M.gamepad.OnChange(fn) calls fn(on) at once and on each
 -- change.
 --
 -- The reads live in core\gamepad.lua. The GAMEPAD_* events are undocumented
 -- names and their behaviour on Android is NOT_TESTED, so the state is also
 -- polled.
 
-if not UnrealUIMobile or not UnrealUI or not UnrealUI.Gamepad then return end
+if not UnrealUI or not UnrealUI.Gamepad then return end
 
-local M = UnrealUIMobile
+local M = UnrealUIMobile or UnrealUI.padHost
+if not M then return end
 local core = UnrealUI.Gamepad
 local pad = {}
 M.gamepad = pad

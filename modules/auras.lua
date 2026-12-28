@@ -786,11 +786,14 @@ function U.AuraStats()
 end
 
 -- Aura timers stay smaller than action-bar countdowns so their icon art and
--- stack count remain readable.
-local function TimerFontSize(size)
-  local value = math.floor(size * 0.25)
-  if value < 7 then value = 7 end
-  if value > 8 then value = 8 end
+-- stack count remain readable. `large` is the mobile player and target rows:
+-- half the icon, because 7-8 cannot be read on a phone (user report,
+-- 2026-12-28).
+local function TimerFontSize(size, large)
+  local value = math.floor(size * (large and 0.5 or 0.25))
+  local low, high = large and 10 or 7, large and 14 or 8
+  if value < low then value = low end
+  if value > high then value = high end
   return value
 end
 
@@ -835,10 +838,9 @@ local function CreateIcon(row, index)
   local icon = CreateFrame("Frame", "UnrealUIAura" .. row.id .. index, row)
   icon:SetWidth(size)
   icon:SetHeight(size)
-  -- The mobile client's frame auras write no number inside the icon, by
-  -- request; nameplate rows keep theirs.
-  icon.uuiRadialOnly = row.radialOnly or
-                       (not row.nameplate and U.IsMobileClient())
+  -- Party rows, and the mobile pet row, write no number inside the icon.
+  icon.uuiRadialOnly = row.radialOnly
+  icon.uuiLargeTimer = U.mobile and not row.nameplate
   icon.nativeAuraChrome = row.nativeAuraChrome
   icon.modernWowAuraChrome = row.modernWowAuraChrome
 
@@ -923,12 +925,12 @@ local function CreateIcon(row, index)
   end
 
   icon.timer = U.CreateLabel(overlay, {
-    size = TimerFontSize(size),
+    size = TimerFontSize(size, icon.uuiLargeTimer),
     color = M.cooldownText.normal,
     inherits = "GameFontNormal",
   })
   if icon.timer then
-    U.SetFont(icon.timer, TimerFontSize(size), "OUTLINE", "unitframe", true,
+    U.SetFont(icon.timer, TimerFontSize(size, icon.uuiLargeTimer), "OUTLINE", "unitframe", true,
               true)
     U.ClearTextShadow(icon.timer)
     -- Nudged down half a unit by request, off the icon's true centre.
@@ -1221,7 +1223,7 @@ local function RefreshTimer(icon, now, enabled)
 
   U.SetRadialWipeProgress(icon.wipe, elapsed / entry.duration)
 
-  -- Compact party icons, and mobile frame auras, use the radial as their only
+  -- Compact party icons, and the mobile pet row, use the radial as their only
   -- duration indicator. This keeps the artwork readable while preserving the
   -- useful expiry motion.
   if icon.uuiRadialOnly then
@@ -1267,7 +1269,7 @@ local function ApplyIcon(icon, texture, count, borderColor, size, entry, now, ti
     U.SizeRadialWipe(icon.wipe,
                      icon.modernWowAuraChrome and size or size - 2)
     if icon.timer then
-      U.SetFont(icon.timer, TimerFontSize(size), "OUTLINE", "unitframe", true,
+      U.SetFont(icon.timer, TimerFontSize(size, icon.uuiLargeTimer), "OUTLINE", "unitframe", true,
                 true)
       U.ClearTextShadow(icon.timer)
     end
@@ -2595,7 +2597,7 @@ function A:OnEnable()
   if U.mobile then
     BuildRow("petBuff", "pet", false, nil,
              { size = 18, perRow = 6, forceBelow = true, noSample = true,
-               nativeAuraChrome = true })
+               nativeAuraChrome = true, radialOnly = true })
   end
 
   -- One shape for all five rows in the block, so the player's row is identical

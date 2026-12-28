@@ -744,6 +744,16 @@ function dt.Build()
   end
   dt.half = half
   dt.use = Action("BAGS_DETAIL_USE", "Use", dt.Use)
+  local paintUse = dt.use.Paint
+  function dt.use.Paint()
+    paintUse()
+    -- "Sell" wears the coins of Buy (user request 2026-12-28).
+    if dt.selling then
+      M.merchant.Ink(dt.use, M.merchant.icons.coins, dt.use.on and dt.use.down)
+    else
+      dt.use.icon:SetTexture(bw.art .. "Icon_Use")
+    end
+  end
   dt.link = Action("BAGS_DETAIL_LINK", "Link", dt.Chat)
   dt.move = Action("BAGS_DETAIL_MOVE", "Move", dt.Move)
   dt.favorite = Action("BAGS_DETAIL_FAVORITE", "Star", dt.Favorite)
@@ -1086,15 +1096,18 @@ function dt.Refresh()
   local item = e.slot and e.kind ~= "saved" and not guild
   -- An equipped bag's first button takes it off.
   local removable = e.kind == "bag" and e.bag > 0
-  dt.use.SetText(M.L(removable and "BAGS_REMOVE"
+  local use = removable and "BAGS_REMOVE"
     or guild and "BANK_WITHDRAW"
     or guildDeposit and "BANK_DEPOSIT"
     or transfer and (dt.Banked(e) and "BANK_WITHDRAW" or "BANK_DEPOSIT")
     or mails and "MAILBOX_ATTACH"
     or trades and "TRADE_OFFER"
     or vendor and not e.equipTo and "BAGS_FAVORITE_SELL_ACCEPT"
-    or equip and "BAGS_DETAIL_EQUIP" or "BAGS_DETAIL_USE"))
+    or equip and "BAGS_DETAIL_EQUIP" or "BAGS_DETAIL_USE"
+  dt.selling = use == "BAGS_FAVORITE_SELL_ACCEPT"
+  dt.use.SetText(M.L(use))
   dt.use.SetOn(item or removable or (guild and M.guildBank.CanWithdrawItems(e.tab)))
+  dt.use.Paint()
   dt.link.SetOn(link)
   dt.move.SetOn(e.kind ~= "saved")
   dt.favorite.SetText(M.L(favorite and "BAGS_DETAIL_UNFAVORITE" or "BAGS_DETAIL_FAVORITE"))
@@ -1294,7 +1307,19 @@ function dt.Use()
     -- The slot may have changed while the question was open.
     if M.ContainerSlotLink(e.bag, e.slot) == link then
       local texture = M.ContainerSlotInfo(e.bag, e.slot)
+      -- A ready Hearthstone closes the bags, so its cast is in view. Read
+      -- before the use; at a merchant the use would not cast it.
+      local hearth = false
+      if not M.MerchantOpen() and string.find(link or "", "item:6948:", 1, true) then
+        local ok, start, duration = M.CallGlobal("GetContainerItemCooldown", e.bag, e.slot)
+        hearth = not (ok and (tonumber(start) or 0) > 0 and (tonumber(duration) or 0) > 2)
+      end
       pcall(UseContainerItem, e.bag, e.slot)
+      if hearth then
+        dt.Close()
+        bw.Dismiss()
+        return
+      end
       if bw.Targeting() then dt.PickGear(texture, link) end
     end
   end

@@ -857,10 +857,9 @@ M.modernWow.raid = {
   -- CUF_MY_HEAL_PREDICTION_COLOR / CUF_OTHER_HEAL_PREDICTION_COLOR.
   myHeal = { 11 / 255, 136 / 255, 105 / 255, 1 },
   otherHeal = { 21 / 255, 89 / 255, 72 / 255, 1 },
-  -- CompactUnitFrame_UpdateHealthColor's offline grey, and
-  -- CompactUnitFrame_GetRangeAlpha's 0.5 out-of-range alpha.
+  -- CompactUnitFrame_UpdateHealthColor's offline grey. Out of range darkens
+  -- with M.unitFrame's distant tokens, as the party rows do.
   offlineColor = { 0.5, 0.5, 0.5, 1 },
-  rangeAlpha = 0.5,
   -- Blizzard's stock power colours (1.12 ManaBarColor, Retail
   -- PowerBarColor): the saturated blue / red / yellow strips of the Retail
   -- raid, hardcoded as pandaUI does.
@@ -5864,6 +5863,7 @@ M.unitFrame = {
   inactiveFill = { 0.24, 0.24, 0.24, 1.00 },
   distantBackground = { 0.04, 0.04, 0.04, 1.00 },
   distantBrightness = 0.55,
+  distantTextBrightness = 0.65, -- name and level, kept readable
   usePastelGradient = true,
   statusTexture = M.texture.statusBar,
   background = { 0.06, 0.06, 0.06, 0.85 },

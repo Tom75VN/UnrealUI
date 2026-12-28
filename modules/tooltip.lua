@@ -338,6 +338,14 @@ function fillHook.Install(frame, alphaFn)
       fillHook.busy = false
     end)
   if ok then frame.uuiFillHooked = true end
+
+  -- The stock OnHide handler puts the edge colour back the same way.
+  if type(frame.SetBackdropBorderColor) == "function" then
+    pcall(hooksecurefunc, frame, "SetBackdropBorderColor",
+      function(_, _, _, _, a)
+        if a ~= 0 then ClearNativeEdge(frame) end
+      end)
+  end
 end
 
 -- ---------------------------------------------------------------------------
@@ -698,6 +706,36 @@ local function TooltipFading()
   return alpha < 0.999
 end
 
+-- True only for the client's own ramp: unrealUI's carries healthFillAlpha.
+-- A colour written during it puts that region back at full opacity.
+local function ClientFading()
+  return healthFillAlpha >= 1 and TooltipFading()
+end
+
+-- What the last unit pass left on the tooltip, so placement.Repaint can tell a
+-- client rebuild of the same subject from our own text.
+local unitPaint = { count = 0, labels = {}, texts = {} }
+
+function unitPaint.Reset()
+  unitPaint.count = 0
+  unitPaint.r = nil
+end
+
+-- The unit the tooltip shows. A unit frame's tooltip carries its own token,
+-- and "mouseover" need not exist there; a token is dropped on mouse-out.
+function unitPaint.Unit()
+  local tooltip = U.G("GameTooltip")
+  local GetUnit = tooltip and U.Method(tooltip, "GetUnit")
+  if GetUnit then
+    local ok, _, unit = pcall(GetUnit, tooltip)
+    if ok and type(unit) == "string" and unit ~= "" and
+       IsTruthy(Call("UnitExists", unit)) then
+      return unit
+    end
+  end
+  return "mouseover"
+end
+
 -- Sizes and colours the unrealUI-owned fill from the native bar's own state.
 -- GameTooltipStatusBar reports a fixed 0-100 range rather than the unit's real
 -- pool (see this file's header), so its value is read as a fraction of that
@@ -719,18 +757,18 @@ function UpdateHealthFill(r, g, b)
   -- The semantic health green is left for a unit with neither.
   --
   -- Nothing is re-resolved once the fade is running, and nothing is resolved
-  -- without a live mouseover either: the subject is already gone by then, so
+  -- without a live unit either: the subject is already gone by then, so
   -- either would drop the hovered unit's colour back to the fallback part-way
   -- through the fadeout. The colour the bar had on hover is the colour it
   -- fades out with.
-  if type(r) ~= "number" and not fading and
-     IsTruthy(Call("UnitExists", "mouseover")) then
-    if IsTruthy(Call("UnitIsPlayer", "mouseover")) then
-      local _, classToken = Call("UnitClass", "mouseover")
+  local unit = type(r) ~= "number" and not fading and unitPaint.Unit()
+  if unit and IsTruthy(Call("UnitExists", unit)) then
+    if IsTruthy(Call("UnitIsPlayer", unit)) then
+      local _, classToken = Call("UnitClass", unit)
       if type(classToken) == "string" then r, g, b = M.ClassColor(classToken) end
     end
     if type(r) ~= "number" then
-      r, g, b = M.ReactionBarColor(Call("UnitReaction", "mouseover", "player"))
+      r, g, b = M.ReactionBarColor(Call("UnitReaction", unit, "player"))
     end
     if type(r) ~= "number" then
       r, g, b = M.color.health[1], M.color.health[2], M.color.health[3]
@@ -1655,10 +1693,19 @@ end
 -- Player text rebuild
 -- ---------------------------------------------------------------------------
 
+-- Remembers a rebuilt line as it reads back, not as it was written.
+function unitPaint.Note(label)
+  local ok, text = pcall(label.GetText, label)
+  if not ok then return end
+  local n = unitPaint.count + 1
+  unitPaint.count = n
+  unitPaint.labels[n], unitPaint.texts[n] = label, text
+end
+
 -- Vanilla puts the guild on line 2 and pushes the level/race/class line down to
 -- 3 for a guilded player, so neither index is fixed. Locate both by content
 -- instead of assuming a position this client was never measured to use.
-local function RewriteLines(guildName, rankName, localizedRace, localizedClass, r, g, b)
+local function RewriteLines(unit, guildName, rankName, localizedRace, localizedClass, r, g, b)
   local numLines = 4
   local countOk, count = pcall(function() return U.G("GameTooltip"):NumLines() end)
   if countOk and type(count) == "number" and count > 0 then numLines = count end
@@ -1673,13 +1720,14 @@ local function RewriteLines(guildName, rankName, localizedRace, localizedClass, 
         if type(rankName) == "string" and rankName ~= "" then
           line = line .. " " .. Hex(COLOR.rank) .. "[" .. rankName .. "]|r"
         end
-        pcall(label.SetText, label, line)
+        if text ~= line then pcall(label.SetText, label, line) end
+        unitPaint.Note(label)
 
       elseif (localizedRace and localizedRace ~= "" and
               string.find(text, localizedRace, 1, true)) or
              string.find(text, "(Player)", 1, true) or
              string.find(text, "Level", 1, true) then
-        local level = Call("UnitLevel", "mouseover")
+        local level = Call("UnitLevel", unit)
         local levelText = (type(level) == "number" and level > 0)
           and tostring(level) or "??"
 
@@ -1689,8 +1737,10 @@ local function RewriteLines(guildName, rankName, localizedRace, localizedClass, 
         end
         table.insert(parts, localizedClass)
 
-        pcall(label.SetText, label, table.concat(parts, " "))
+        local line = table.concat(parts, " ")
+        if text ~= line then pcall(label.SetText, label, line) end
         pcall(label.SetTextColor, label, r, g, b)
+        unitPaint.Note(label)
       end
     end
   end
@@ -2447,6 +2497,7 @@ function placement.Tick()
     placement.Apply(tooltip)
     placement.NoteOverflow(tooltip)
     placement.AccelerateCursorFade(tooltip)
+    if placement.Repaint then placement.Repaint(tooltip) end
   end
   -- Also while hidden: the client can hide it at its fade end and then never
   -- show the still-hovered unit.
@@ -2486,6 +2537,7 @@ local function RefreshTooltip(force)
   if not tooltip or not tooltip.IsShown then return end
 
   local shownOk, shown = pcall(tooltip.IsShown, tooltip)
+  unitPaint.Reset()
   if not shownOk or not shown then
     styledFor = nil
     U.ClearTooltipItemName()
@@ -2518,7 +2570,7 @@ local function RefreshTooltip(force)
     -- style passes so that late refresh cannot leave one visible.
     ClearAllEdges(tooltip, "GameTooltip")
     ClearAllEdges(U.G("GameTooltipStatusBar"))
-    ReassertFill(tooltip, healthFillAlpha)
+    if not ClientFading() then ReassertFill(tooltip, healthFillAlpha) end
     rim.Raise(tooltip)
   end
 
@@ -2531,10 +2583,11 @@ local function RefreshTooltip(force)
   -- overwrites this one when both somehow apply to the same frame.
   ApplyItemNameColor()
 
-  local unitName = Call("UnitName", "mouseover")
+  local unit = unitPaint.Unit()
+  local unitName = Call("UnitName", unit)
   if type(unitName) ~= "string" then return end
 
-  -- Confirm this visible tooltip belongs to the current mouseover before
+  -- Confirm this visible tooltip belongs to that unit before
   -- rewriting any text, so item and action tooltips are never rewritten.
   if not nameLabel or type(tooltipName) ~= "string" then return end
   if tooltipName ~= unitName and
@@ -2545,7 +2598,8 @@ local function RefreshTooltip(force)
   -- A world fade keeps the old text at alpha 0; SetTextColor restores the
   -- line's colour alpha, so the name blinked every tick when the same unit
   -- was hovered again (`/uui ttblink` 2026-11-26 23:36 and 23:39).
-  if placement.worldFade then return end
+  -- The client's own fade at the fixed anchor is the same case.
+  if placement.worldFade or ClientFading() then return end
 
   -- The title line carries the standing towards the hovered unit, for players
   -- and creatures alike: hostile red, neutral orange, friendly green, through
@@ -2556,22 +2610,27 @@ local function RefreshTooltip(force)
   -- missing, so an unresolved standing falls back to the plain name colour
   -- rather than leaving the native tint in place.
   local nr, ng, nb
-  local reaction = tonumber(Call("UnitReaction", "mouseover", "player"))
+  local reaction = tonumber(Call("UnitReaction", unit, "player"))
   if reaction then nr, ng, nb = M.ReactionColor(reaction) end
   if not nr then nr, ng, nb = COLOR.name[1], COLOR.name[2], COLOR.name[3] end
   pcall(nameLabel.SetTextColor, nameLabel, nr, ng, nb)
+  unitPaint.r, unitPaint.g, unitPaint.b = nr, ng, nb
 
-  if not IsTruthy(Call("UnitIsPlayer", "mouseover")) then return end
+  if not IsTruthy(Call("UnitIsPlayer", unit)) then
+    -- The readout is for players only; it kept the last player's health.
+    if healthLabel then pcall(healthLabel.SetText, healthLabel, "") end
+    return
+  end
 
-  local localizedClass, classToken = Call("UnitClass", "mouseover")
+  local localizedClass, classToken = Call("UnitClass", unit)
   if type(localizedClass) ~= "string" or type(classToken) ~= "string" then return end
 
   local r, g, b = M.ClassColor(classToken)
   r = r or 1; g = g or 1; b = b or 1
 
-  local guildName, rankName = Call("GetGuildInfo", "mouseover")
-  local localizedRace = Call("UnitRace", "mouseover")
-  RewriteLines(guildName, rankName, localizedRace, localizedClass, r, g, b)
+  local guildName, rankName = Call("GetGuildInfo", unit)
+  local localizedRace = Call("UnitRace", unit)
+  RewriteLines(unit, guildName, rankName, localizedRace, localizedClass, r, g, b)
 
   local bar = U.G("GameTooltipStatusBar")
   if bar and bar.SetStatusBarColor then
@@ -2580,12 +2639,55 @@ local function RefreshTooltip(force)
   UpdateHealthFill(r, g, b)
 
   if healthLabel then
-    local hp = Call("UnitHealth", "mouseover")
-    local hpMax = Call("UnitHealthMax", "mouseover")
+    local hp = Call("UnitHealth", unit)
+    local hpMax = Call("UnitHealthMax", unit)
     if type(hp) == "number" and type(hpMax) == "number" and hpMax > 0 then
       pcall(healthLabel.SetText, healthLabel,
             Abbreviate(hp) .. " / " .. Abbreviate(hpMax))
     end
+  end
+end
+
+-- For a caller that has just refilled the shown GameTooltip itself.
+function U.RestyleTooltip()
+  RefreshTooltip(false)
+end
+
+-- Every rendered frame while the tooltip is up. The client refills a shown
+-- tooltip in place: same subject and same size, so neither OnShow nor
+-- OnSizeChanged fires, and its own text, colours and fill stayed on screen
+-- until the 0.10s pass -- the tooltip flickered between two styles. Text that
+-- is no longer ours runs that pass at once. Colours cannot be read back
+-- (rendering.backdrop_color_getters_absent), so those are simply re-asserted.
+function placement.Repaint(tooltip)
+  if placement.worldFade or TooltipFading() then return end
+
+  local title = U.G("GameTooltipTextLeft1")
+  local GetText = title and U.Method(title, "GetText")
+  if not GetText then return end
+  local ok, text = pcall(GetText, title)
+  if not ok or type(text) ~= "string" then text = "?" end
+  if text ~= styledFor then
+    RefreshTooltip(true)
+    return
+  end
+
+  local stale = placement.barShown
+  placement.barShown = nil
+  local i
+  for i = 1, unitPaint.count do
+    local label = unitPaint.labels[i]
+    local lineOk, line = pcall(U.Method(label, "GetText"), label)
+    if lineOk and line ~= unitPaint.texts[i] then stale = true end
+  end
+  if stale then
+    RefreshTooltip(false)
+    return
+  end
+
+  ReassertFill(tooltip, 1)
+  if unitPaint.r then
+    pcall(title.SetTextColor, title, unitPaint.r, unitPaint.g, unitPaint.b)
   end
 end
 
@@ -2614,12 +2716,24 @@ end
 --     native handler rather than replacing it, as a second same-frame trigger
 --     in case the child frame's scripts do not fire.
 --
+--   * The health bar's OnShow, for a unit refilled in place: ClearLines hides
+--     the bar and SetUnit shows it again (documentation.json), even when the
+--     tooltip keeps its size. The bar's value may be written after that, so
+--     the next frame repaints once more (placement.barShown).
+--   * Post-hooks on the content setters that Lua callers repeat on a timer.
+--
 -- The ticker stays as the backstop and as the driver for the live health
 -- readout, but it is no longer what makes the tooltip flat.
 -- ---------------------------------------------------------------------------
 
 local hookFrame
 local compareHookFrames = {}
+
+local CONTENT_SETTERS = {
+  "SetUnit", "SetAction", "SetPetAction", "SetShapeshift", "SetSpell",
+  "SetBagItem", "SetInventoryItem", "SetPlayerBuff", "SetUnitBuff",
+  "SetUnitDebuff",
+}
 
 local function Restyle()
   RefreshTooltip(true)
@@ -2655,6 +2769,22 @@ local function InstallTriggers()
     installed = true
   end
 
+  if healthHolder then
+    pcall(healthHolder.SetScript, healthHolder, "OnShow", function()
+      placement.barShown = true
+      RefreshTooltip(false)
+    end)
+  end
+
+  if type(hooksecurefunc) == "function" then
+    local i
+    for i = 1, table.getn(CONTENT_SETTERS) do
+      if type(tooltip[CONTENT_SETTERS[i]]) == "function" then
+        pcall(hooksecurefunc, tooltip, CONTENT_SETTERS[i], U.RestyleTooltip)
+      end
+    end
+  end
+
   -- A remembered rarity colour belongs to one hover. Dropping it the moment
   -- the tooltip hides is what keeps it from reaching the next subject in the
   -- window before the 0.10s backstop pass notices the frame went away.
@@ -2664,8 +2794,11 @@ local function InstallTriggers()
     placement.unitHoverActive = nil
     -- The client's fade ended (or anything else closed the tooltip).
     placement.worldFade = nil
+    placement.barShown = nil
+    unitPaint.Reset()
     healthFillAlpha = 1
     ReassertFill(tooltip)
+    ClearNativeEdge(tooltip)
   end)
 
   TT.triggersInstalled = installed
@@ -2716,7 +2849,10 @@ local function InstallCompareTrigger(index)
   if U.PostHookScript(tooltip, "OnShow", RestyleCompare) then
     installed = true
   end
-  U.PostHookScript(tooltip, "OnHide", function() ReassertFill(tooltip) end)
+  U.PostHookScript(tooltip, "OnHide", function()
+    ReassertFill(tooltip)
+    ClearNativeEdge(tooltip)
+  end)
   TT.compareHooked[index] = installed
   return installed
 end

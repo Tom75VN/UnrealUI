@@ -186,6 +186,9 @@ gs.HEADER_GAP = 8
 gs.PLATE_TOP = gs.HEADER_HEIGHT + gs.HEADER_GAP +
                (M.modernWow.gameSettingsFrame and
                 M.modernWow.gameSettingsFrame.content.rail or 0)
+-- Where the title bar's metal visibly ends (measured on a screenshot,
+-- 2026-12-28).
+gs.TITLE_BAR_BOTTOM = 20
 
 -- The same gap on the left and the right (user request, 2026-09-22), measured
 -- from the inner face of the housing's side rail. Forever's own insets were
@@ -345,6 +348,13 @@ gs.PAGES = {
     label = "GAMESETTINGS_WARFRONT",
     settings = true,
     settingsScope = "warfront",
+    listHeader = true,
+  },
+  {
+    id = "homefront",
+    label = "GAMESETTINGS_HOMEFRONT",
+    settings = true,
+    settingsScope = "homefront",
     listHeader = true,
   },
 }
@@ -1151,6 +1161,14 @@ gs.WORDMARK = {
       return warfront and warfront.version
     end,
   },
+  -- Homefront keeps its version in its TOC only.
+  homefront = {
+    word = "Homefront",
+    version = function()
+      local get = U.G("GetAddOnMetadata")
+      return get and get("unrealHomefront", "Version")
+    end,
+  },
 }
 
 function gs.Hex(color)
@@ -1804,19 +1822,20 @@ function gs.CreateDivider(parent)
   return divider
 end
 
--- Left-aligned with the category list, and centred on the search field's own
--- line: gs.list.BuildSearch centres the field in the header-to-plate strip, or
--- drops it from the header's edge when it is taller than that strip.
+-- The middle of the strip between the title bar and the plate, shared by the
+-- Edit Mode button, the Warfront and Homefront cards and the search field
+-- (user request, 2026-12-28). The title bar's metal ends above HEADER_HEIGHT.
+function gs.StripCentre()
+  return (gs.TITLE_BAR_BOTTOM + gs.PLATE_TOP) / 2
+end
+
+-- Left-aligned with the category list, on the strip's middle line.
 function gs.PlaceEditModeButton()
   local button = gs.editModeButton
   if not button then return end
-  local search = gs.list and gs.list.search
-  local lane = gs.PLATE_TOP - gs.HEADER_HEIGHT
-  local height = (search and gs.Number(search, "GetHeight")) or 0
-  local centre = gs.HEADER_HEIGHT + math.max(lane, height) / 2
   pcall(button.ClearAllPoints, button)
   pcall(button.SetPoint, button, "LEFT", gs.panel, "TOPLEFT",
-        M.foreverWow.panel.categoryInset.left, -centre)
+        M.foreverWow.panel.categoryInset.left, -gs.StripCentre())
 end
 
 -- Laid out from a running offset rather than from the row index: a category
@@ -1892,7 +1911,9 @@ function gs.RenderList()
           gs.StyleSubRow(sub, page, tabs[j], selected)
           table.insert(items, {
             row = sub,
-            selected = tabs[j].selected,
+            -- Only the open page's row is revealed: a client panel keeps its
+            -- own tab selected while closed (Video: Legacy), higher in the list.
+            selected = selected and tabs[j].selected,
             toggle = tabs[j].settingsGroup and true or false,
           })
         elseif rows[j] then
@@ -2982,6 +3003,23 @@ function gs.PaintOwnedDropdownRow(row, selected, disabled, hovered)
   end
 end
 
+-- A dropdown whose items carry an icon is as wide as its longest text needs,
+-- measured on a label without a width (GetStringWidth is clamped by SetWidth).
+function gs.IconDropdownWidth(control, width)
+  local token = M.foreverWow.control.dropdown
+  local ok, ruler = pcall(control.button.CreateFontString, control.button, nil, "OVERLAY",
+                          "GameFontNormal")
+  if not ok or not ruler then return width + control.iconRoom end
+  local longest, i = 0
+  for i = 1, table.getn(control.rows or {}) do
+    ruler:SetText(control.rows[i].item.text or "")
+    longest = math.max(longest, gs.Number(ruler, "GetStringWidth") or 0)
+  end
+  ruler:SetText("")
+  ruler:Hide()
+  return math.max(width, math.min(220, longest + control.iconRoom + token.textInset * 2 + 2))
+end
+
 -- keepLayout: art only, for a caller laid out around the flat control (the
 -- edit-mode panels): the width and the outside steppers are left out.
 function gs.StyleOwnedDropdown(control, keepLayout)
@@ -2994,14 +3032,18 @@ function gs.StyleOwnedDropdown(control, keepLayout)
   local button = control.button
   local _, controlWidth = gs.DropdownControlSpan()
   if keepLayout then controlWidth = nil end
+  local iconRoom = control.iconRoom or 0
   if controlWidth and controlWidth > 0 then
+    if iconRoom > 0 then controlWidth = gs.IconDropdownWidth(control, controlWidth) end
     pcall(button.SetWidth, button, controlWidth)
     if control.menu then pcall(control.menu.SetWidth, control.menu, controlWidth) end
     local rowIndex
     for rowIndex = 1, table.getn(control.rows or {}) do
       local row = control.rows[rowIndex]
       pcall(row.SetWidth, row, controlWidth - 2)
-      if row.label then pcall(row.label.SetWidth, row.label, controlWidth - 16) end
+      if row.label then
+        pcall(row.label.SetWidth, row.label, controlWidth - 16 - iconRoom)
+      end
     end
   end
   pcall(button.SetHeight, button, token.controlHeight)
@@ -3034,11 +3076,13 @@ function gs.StyleOwnedDropdown(control, keepLayout)
   if button.label then
     pcall(button.label.ClearAllPoints, button.label)
     pcall(button.label.SetPoint, button.label, "LEFT", button, "LEFT",
-          token.textInset, M.editModeChrome.buttonLabelY)
+          token.textInset + iconRoom, M.editModeChrome.buttonLabelY)
     pcall(button.label.SetPoint, button.label, "RIGHT", button, "RIGHT",
           -(button.uuiDropdownBedRight or token.textInset),
           M.editModeChrome.buttonLabelY)
-    pcall(button.label.SetJustifyH, button.label, token.textAlign or "LEFT")
+    -- After an icon the text follows it instead of standing centred.
+    pcall(button.label.SetJustifyH, button.label,
+          iconRoom > 0 and "LEFT" or token.textAlign or "LEFT")
     U.SetStockFont(button.label, token.textSize or M.fontSize.normal,
                    token.textColor)
   end
@@ -3349,7 +3393,10 @@ end
 -- 12-wide left and right that stretch down, and a centre that stretches both
 -- ways. Every piece keeps its texture coordinates when the sheet is swapped
 -- for the pressed one, which is how the template's own mixin presses it.
-function gs.BuildSilverFace(button)
+--
+-- `sheet` replaces the resting sheet, and leaves out the highlight
+-- (U.GameSettingsSilverFace).
+function gs.BuildSilverFace(button, sheet)
   local token = M.foreverWow.control.binding
   local face = { pieces = {} }
 
@@ -3360,7 +3407,7 @@ function gs.BuildSilverFace(button)
   -- gs.StripSilverForeign takes the client's art off again on every repaint;
   -- the button's label is OVERLAY, so it still sits above both.
   local function Piece(cell, width, height)
-    local texture = gs.Cell(button, "ARTWORK", token.up, cell)
+    local texture = gs.Cell(button, "ARTWORK", sheet or token.up, cell)
     if not texture then return nil end
     if width then pcall(texture.SetWidth, texture, width) end
     if height then pcall(texture.SetHeight, texture, height) end
@@ -3414,6 +3461,7 @@ function gs.BuildSilverFace(button)
   face.corner = { topLeft, topRight, bottomLeft, bottomRight }
   face.edgeH = { topMiddle, bottomMiddle }
   face.edgeV = { middleLeft, middleRight }
+  if sheet then return face end
 
   -- The template's HighlightTexture, at its own crop and ADD blend. Shown from
   -- the button's own OnEnter rather than left to the HIGHLIGHT draw layer,
@@ -3427,6 +3475,25 @@ function gs.BuildSilverFace(button)
     pcall(face.highlight.Hide, face.highlight)
   end
   return face
+end
+
+-- That face for another module's own button (modules/warfrontpromo.lua), which
+-- draws its hover itself: the list of its pieces, from `sheet` when given, a
+-- texture on the same layout.
+function U.GameSettingsSilverFace(button, sheet)
+  local face = gs.BuildSilverFace(button,
+                                  sheet or M.foreverWow.control.binding.up)
+  return face and face.pieces
+end
+
+function U.PressGameSettingsSilverFace(pieces, pressed)
+  if not pieces then return end
+  local token = M.foreverWow.control.binding
+  local path = pressed and token.down or token.up
+  local i
+  for i = 1, table.getn(pieces) do
+    pcall(pieces[i].SetTexture, pieces[i], path)
+  end
 end
 
 -- The client's own art on a binding button, taken off again after its update
@@ -5277,26 +5344,40 @@ function gs.RaiseCloseX()
   if not button then return end
   local level = gs.Number(gs.panel, "GetFrameLevel") or 1
   pcall(button.SetFrameLevel, button, level + gs.ACTION_LEVEL + 1)
-  -- The Warfront banner beside it sits on the same line, under the same rule.
+  -- The Warfront banner below the header follows the same rule.
   local banner = gs.panel.warfront
   if banner then
     pcall(banner.frame.SetFrameLevel, banner.frame, level + gs.ACTION_LEVEL + 1)
     pcall(banner.button.SetFrameLevel, banner.button, level + gs.ACTION_LEVEL + 2)
+    pcall(banner.homeButton.SetFrameLevel, banner.homeButton,
+          level + gs.ACTION_LEVEL + 2)
   end
 end
 
--- Unreal Warfront's logo, title and download button left of the close X
--- (modules/warfrontpromo.lua), shown while Warfront is not installed.
+-- The Warfront and Homefront cards, under the window title between the Edit
+-- Mode button and the search field (user requests, 2026-12-28); shown while
+-- either addon is not installed or is disabled (modules/warfrontpromo.lua).
 function gs.BuildWarfrontBanner(panel)
   local promo = U.GetModule("warfrontpromo")
-  if not promo or not panel.closeX then return end
+  if not promo then return end
   local ok, banner = pcall(promo.BuildBanner, panel)
   if not ok then
     U.Error("warfrontpromo: " .. tostring(banner))
     return
   end
-  banner.frame:SetPoint("RIGHT", panel.closeX, "LEFT", -8, 0)
   panel.warfront = banner
+end
+
+-- Halfway between the Edit Mode button and the search field, which are not as
+-- wide as each other. Placed on each opening: the field is built late.
+function gs.PlaceWarfrontBanner(banner)
+  local left = M.foreverWow.panel.categoryInset.left +
+               (gs.Number(gs.editModeButton, "GetWidth") or 0)
+  local right = gs.WIDTH - gs.PLATE_SIDE -
+                (gs.Number(gs.list and gs.list.search, "GetWidth") or 0)
+  banner.frame:ClearAllPoints()
+  banner.frame:SetPoint("CENTER", gs.panel, "TOPLEFT", (left + right) / 2,
+                        -gs.StripCentre())
 end
 
 function gs.RefreshWarfrontBanner()
@@ -5304,6 +5385,8 @@ function gs.RefreshWarfrontBanner()
   if not banner then return end
   if U.GetModule("warfrontpromo").BannerShown() then
     banner.frame:Show()
+    gs.PlaceWarfrontBanner(banner)
+    banner.refresh()
   else
     banner.frame:Hide()
   end

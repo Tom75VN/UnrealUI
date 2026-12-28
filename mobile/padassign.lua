@@ -1037,7 +1037,14 @@ end
 
 function PA.Default()
   local M = PA.M
-  if not PA.worldAt or GetTime() - PA.worldAt < PA.defaultWait then return end
+  if not PA.worldAt then return end
+  -- GetTime() reads 0 in the loading events of a reload (knowledge.json /
+  -- api.gettime_zero_at_entering_world): the wait starts here instead.
+  if PA.worldAt <= 0 then
+    PA.worldAt = GetTime()
+    return
+  end
+  if GetTime() - PA.worldAt < PA.defaultWait then return end
   if not PA.Wanted() or PA.spec then return end
   if type(UnrealUIMobileDB) ~= "table" then UnrealUIMobileDB = {} end
   local state = UnrealUIMobileDB.padUp

@@ -1,12 +1,14 @@
 -- unrealUI :: mobile/gamepadbinds.lua
 --
--- Mobile client: the controller bindings of the gamepad action bar (user
+-- Both clients (desktop: modules/gamepadhost.lua, binds.WantedDesktop): the
+-- controller bindings of the gamepad action bar (user
 -- decision 2026-12-05, .claude/reference/gamepad.md section 12).
 --
 -- Nothing held, as WoW Forever's default bar: A jumps, X interacts, B cancels,
 -- the D-pad holds four spells of its own and Y opens the target menu (the last
 -- two are run by gamepadbar.lua from the press event, so they stay unbound
--- here). L3 is auto-run, R3 keeps the player's (when that is the camera zoom,
+-- here). L3 is auto-run (from the press too, binds.AutoRun), R3 keeps the
+-- player's (when that is the camera zoom,
 -- a short press also turns the camera around, gamepadbar.lua).
 -- B and X follow the context (`ctx`, gamepadbar.lua): B is the client's
 -- Escape only while there is a cast, a targeting cursor or a window to
@@ -17,7 +19,10 @@
 -- instead; A / X / Y / B with nothing held are then action slots 53-56, fired
 -- from the press. See .claude/reference/gamepad-buttons.md.
 -- Four spell pages are held: LT, RT, RB and LT + RT, each A, D-pad, X, Y, B
--- plus L3 / R3 as action buttons 1-10 of the held page.
+-- plus L3 / R3 as action buttons 1-10 of the held page. L3 / R3 (slots 9 and
+-- 10) are fired from the press on every page: page 1 has no such buttons in
+-- the client, so LT + L3 as ACTIONBUTTON9 did nothing (player report
+-- 2026-12-27, a wand; cause inferred, not traced in game).
 --
 -- Of those, only LT is a layer of the client (GetGamepadLayers: LT, LB, LB+LT;
 -- emulator 2026-12-05). The LT layer therefore stays written; while RT or RB
@@ -55,9 +60,10 @@
 -- SetGamepadButtonBinding was seen to work on Android (emulator 2026-12-05);
 -- every write is still read back.
 
-if not UnrealUIMobile or not UnrealUI or not UnrealUI.Gamepad then return end
+if not UnrealUI or not UnrealUI.Gamepad then return end
 
-local M = UnrealUIMobile
+local M = UnrealUIMobile or UnrealUI.padHost
+if not M then return end
 local U = UnrealUI
 local binds = { retry = 1, nextTry = 0, version = 9 }
 M.gamepadBinds = binds
@@ -188,7 +194,9 @@ function binds.Save()
   local _, rb = binds.Read(nil, "RB")
   local _, ls = binds.Read(nil, "LS")
   local _, held = binds.Read("LT", "A")
-  local kind = (not rb and ls == "TOGGLEAUTORUN" and held == "ACTIONBUTTON1")
+  -- Desktop leaves the LT layer empty (binds.WantedDesktop).
+  local kind = (not rb and (not ls or ls == "TOGGLEAUTORUN")
+    and (held == "ACTIONBUTTON1" or (M.desktop and not held)))
     and "Default" or "Binding"
   local original = { version = binds.version, base = {}, layers = {} }
   local function Keep(layer, ids, into)
@@ -221,6 +229,7 @@ end
 -- writes (A, X, B, L3, R3) and no client page change (user: the RB page
 -- appeared with a hitch, 2026-12-05).
 binds.byPress = { RT = true, RB = true }
+if M.desktop then binds.byPress.LT, binds.byPress["LT+RT"] = true, true end
 
 -- The LT layer in "main actions" form: A, X, Y and B are the basic actions,
 -- the other slots stay the page's. It is the layer of the hold that carries
@@ -240,6 +249,57 @@ function binds.FillBasic(into, ctx, esc)
   into.B = (not ctx or esc) and "TOGGLEGAMEMENU" or nil
 end
 
+-- The client's auto-run quick action, or nil. Its run() works from addon code
+-- (shared/mobile-client.md), so L3 needs no binding: a button left empty on the
+-- LT layer runs its base binding, and LT + L3 would also start the run.
+function binds.AutoRun()
+  local ok, action = Call("HUD_QuickActionByKey", "autorun")
+  if ok and type(action) == "table" and type(action.run) == "function" then return action end
+  return nil
+end
+
+-- The player's own R3 is the camera zoom or nothing: harmless under a slot.
+function binds.ZoomRS()
+  local original = binds.Store().original
+  local own = original and original.base.RS
+  return not own or own == "CAMERAZOOM"
+end
+
+-- Desktop: every held page is fired from the press. The client's ACTIONBUTTON
+-- commands follow the desktop bars' own page there, 12 slots each, not the pad
+-- bar's pages of ten. So the LT layer stays empty, and an empty layer button
+-- runs its base binding, which is unbound while a page is held. LB's layer is
+-- off with LT too: LB + LT is the pet bar, or the plain page without a pet, as
+-- on mobile.
+function binds.WantedDesktop(hold, ctx)
+  local basic = binds.Basic()
+  local stance = ctx and ctx.stance
+  local base, pet = {}, {}
+  local n
+  if ctx and ctx.pet then
+    for n = 1, table.getn(binds.slots) do
+      pet[binds.slots[n]] = "BONUSACTIONBUTTON" .. n
+    end
+  end
+  if stance then
+    -- Nothing under the press that casts.
+  elseif hold == "" then
+    base.LS = not binds.AutoRun() and "TOGGLEAUTORUN" or nil
+    base.RS = binds.Store().original.base.RS or nil
+    if basic == "" then
+      binds.FillBasic(base, ctx, ctx and ctx.esc)
+    else
+      base.B = (not ctx or ctx.escMain) and "TOGGLEGAMEMENU" or nil
+    end
+  elseif hold == basic then
+    binds.FillBasic(base, ctx, ctx and ctx.esc)
+  end
+  base.LBTAP = "TARGETNEARESTFRIEND"
+  local lb = (ctx and ctx.sit) and binds.hud or binds.friendly
+  if stance or hold == "LT" or hold == "LT+RT" then lb = {} end
+  return base, { LT = {}, LB = lb, ["LB+LT"] = pet }
+end
+
 -- `ctx` (gamepadbar.lua, may be nil): esc = something for Escape to cancel,
 -- escMain = the same without a cast or channel (the main B is a spell then),
 -- attack = an attackable target, sit = LB and RB held.
@@ -249,6 +309,7 @@ function binds.Wanted(hold, ctx)
   if ctx and (ctx.menu or ctx.auto) then
     return {}, { LT = {}, LB = {}, ["LB+LT"] = {} }
   end
+  if M.desktop then return binds.WantedDesktop(hold, ctx) end
   local original = binds.Store().original
   local basic = binds.Basic()
   -- Stance bar: RT's presses cast, so nothing else may be bound under them.
@@ -259,6 +320,10 @@ function binds.Wanted(hold, ctx)
   for n = 1, table.getn(binds.slots) do
     lt[binds.slots[n]] = "ACTIONBUTTON" .. n
   end
+  -- Fired from the press (bar.PressSlot), unless the base would act under it.
+  local autoRun = binds.AutoRun()
+  if autoRun then lt.LS = nil end
+  if binds.ZoomRS() then lt.RS = nil end
   if binds.LayerBasic(hold, basic) then
     binds.FillBasic(lt, ctx, ctx and ctx.esc)
   end
@@ -273,7 +338,7 @@ function binds.Wanted(hold, ctx)
     -- slots.
     if hold == basic then binds.FillBasic(base, ctx, ctx and ctx.esc) end
   elseif not stance then
-    base.LS, base.RS = "TOGGLEAUTORUN", original.base.RS or nil
+    base.LS, base.RS = not autoRun and "TOGGLEAUTORUN" or nil, original.base.RS or nil
     if basic == "" then
       binds.FillBasic(base, ctx, ctx and ctx.esc)
     else
@@ -426,7 +491,11 @@ end
 -- both). "LT+RT" has its own: with the main actions on LT or LT + RT the two
 -- differ in their LT layer. RT and RB share "R" (A X B L3 R3 unbound), except
 -- the one that carries the main actions, which is a group of its own.
+-- Desktop: LT and LT + RT share "T" (their LB layer is off), RT and RB "R".
 function binds.Group(hold, basic)
+  if M.desktop and (hold == "LT" or hold == "LT+RT") then
+    return hold == basic and hold or "T"
+  end
   if hold == "RT" or hold == "RB" then
     if hold == basic then return hold end
     return "R"
@@ -444,7 +513,7 @@ function binds.ApplyContext(hold, ctx)
     if not binds.Write(nil, "B", base.B) then done = false end
     if not binds.Write(nil, "X", base.X) then done = false end
   end
-  if binds.LayerBasic(hold, binds.Basic()) then
+  if not M.desktop and binds.LayerBasic(hold, binds.Basic()) then
     if not binds.Write("LT", "B", layers.LT.B) then done = false end
     if not binds.Write("LT", "X", layers.LT.X) then done = false end
   end
@@ -466,6 +535,14 @@ function binds.ContextKey(hold, ctx)
   if not ctx then return "" end
   local basic = binds.Basic()
   local key = ""
+  if M.desktop and hold ~= "" then
+    -- Every held page is alike: the main actions when it carries them, the pet
+    -- bar with LT.
+    if hold == basic then key = (ctx.esc and "e" or "") .. (ctx.attack and "a" or "") end
+    if hold == "RB" and ctx.sit then key = key .. "s" end
+    if ctx.pet and hold ~= "RB" and hold ~= "RT" then key = key .. "p" end
+    return key
+  end
   if hold == "" or hold == "LT" then
     if basic == "" then
       key = (ctx.esc and "e" or "") .. (ctx.attack and "a" or "")

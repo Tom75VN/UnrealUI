@@ -1,8 +1,9 @@
 -- unrealUI :: mobile/gamepadlocale.lua
 
-if not UnrealUIMobile then return end
+-- Both clients (desktop: modules/gamepadhost.lua).
 
-local M = UnrealUIMobile
+local M = UnrealUIMobile or (UnrealUI and UnrealUI.padHost)
+if not M then return end
 
 M.AddStrings("enUS", {
   SET_GAMEPAD_BAR = "Gamepad action bar",
@@ -219,3 +220,27 @@ M.AddStrings("zhCN", {
   PAD_BOOK_ASSIGN = "指定",
   PAD_BOOK_CLEAR = "清除快捷键",
 })
+
+-- The desktop settings page (modules/gamepadhost.lua).
+if M.desktop then
+  M.AddStrings("enUS", {
+    SET_PC_PAD_TAB = "Gamepad",
+    SET_PC_PAD_HINT = "A controller bar replaces the action bars while you use a pad; mouse or keyboard brings them back. Edit mode moves it. Changes pad bindings; off restores yours.",
+    SET_PC_PAD_STICK_HINT = "Strafe: sideways steps and walking back, as on a keyboard. Free: you run where the stick points.",
+  })
+  M.AddStrings("frFR", {
+    SET_PC_PAD_TAB = "Manette",
+    SET_PC_PAD_HINT = "La barre manette remplace les barres d'action quand vous jouez a la manette; la souris ou le clavier les ramene. Le mode edition la deplace. Change les raccourcis manette; desactivez pour les retrouver.",
+    SET_PC_PAD_STICK_HINT = "Pas de cote : pas lateraux et marche arriere, comme au clavier. Libre : vous courez ou pointe le stick.",
+  })
+  M.AddStrings("ruRU", {
+    SET_PC_PAD_TAB = "Геймпад",
+    SET_PC_PAD_HINT = "Панель геймпада заменяет панели действий, пока вы играете с геймпада; мышь или клавиатура возвращает их. Перемещается в режиме редактирования. Меняет назначения геймпада; выключите, чтобы вернуть свои.",
+    SET_PC_PAD_STICK_HINT = "Стрейф: шаги вбок и назад, как на клавиатуре. Свободно: персонаж бежит туда, куда наклонен стик.",
+  })
+  M.AddStrings("zhCN", {
+    SET_PC_PAD_TAB = "手柄",
+    SET_PC_PAD_HINT = "使用手柄时由手柄动作条替换动作条，使用鼠标或键盘即换回。可在编辑模式中移动。会更改手柄按键绑定，关闭即可恢复。",
+    SET_PC_PAD_STICK_HINT = "平移：像键盘一样侧移和后退。自由：角色朝摇杆方向奔跑。",
+  })
+end

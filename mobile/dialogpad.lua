@@ -15,20 +15,23 @@
 -- interacts again. The client's own pad cursor is not used: it walks the
 -- client's parked window, not these rows. Not seen in game yet.
 --
+-- Desktop (modules/gamepadhost.lua) has no such window: only the helpers
+-- windowpad.lua takes from here run there.
+--
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
-if not UnrealUIMobile then return end
+if not UnrealUIMobile and not (UnrealUI and UnrealUI.padHost) then return end
 
 local DP = {
-  M = UnrealUIMobile,
-  D = UnrealUIMobile.dialog,
+  M = UnrealUIMobile or UnrealUI.padHost,
   period = 0.1, last = 0,
   -- Reference pixels (bw.k).
   rowInset = 32, margin = 8,
   backInset = 28,
   flashTime = 0.15,
 }
-if not DP.D or not DP.M.bags or not DP.M.padGlow then return end
+DP.D = DP.M.dialog
+if not DP.D or not (DP.M.bags or DP.M.desktop) or not DP.M.padGlow then return end
 DP.M.dialogPad = DP
 
 function DP.Truthy(value)

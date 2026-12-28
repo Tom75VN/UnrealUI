@@ -20,7 +20,7 @@ local DV = {
   name = "UnrealUIMobileDressUp",
   -- Design units of the bag window (bw.k).
   width = 660, pad = 24, header = 88,
-  shade = 0.72, level = 200,
+  shade = 0.72, level = 200, -- the least level (DV.Open)
   -- The race scene is square, its pedestal `feet` of its side down; the
   -- character's height as a share of that side (character.lua's proportions).
   feet = 0.87, share = 0.66,
@@ -88,7 +88,7 @@ function DV.Build()
   local k, pad = bw.k, DV.pad
 
   -- The bag window's own strata (TOOLTIP): a lower one leaves the preview
-  -- under the Inventory.
+  -- under the Inventory. Its level is set again on every open.
   local veil = CreateFrame("Button", nil, UIParent)
   veil:SetFrameStrata(bw.STRATA)
   veil:SetFrameLevel(DV.level)
@@ -193,6 +193,10 @@ function DV.Open(link, color, done)
   DV.panel:Show()
   -- Every frame inside too, as the item panel does (bagsdetail.lua).
   if bw.detail then bw.detail.Restrata(DV.panel, 1) end
+  -- Over whatever level the bag's slots and panels have reached.
+  local level = math.max(DV.level, bw.TopLevel(bw.frame, 1) + 10)
+  DV.veil:SetFrameLevel(level)
+  bw.SetLevel(level + 2, DV.panel, DV.stage)
   -- Off with what the last preview put on.
   pcall(model.Dress, model)
   pcall(model.SetUnit, model, "player")

@@ -135,12 +135,12 @@ function SD.AddonItems(items)
   local n
   for n = 1, table.getn(list.LIST) do
     local addon = list.LIST[n]
-    local installed = list.Installed(addon.folder)
+    local key, color, icon = list.Status(addon.folder)
     local row = { kind = "info", title = addon.name, desc = SD.UL(addon.note) }
-    if installed ~= nil then
-      row.status = SD.UL(installed and "ADDONS_INSTALLED" or "ADDONS_NOT_INSTALLED")
-      row.color = installed and list.GREEN or nil
-      row.icon = installed and list.ICON_INSTALLED or list.ICON_MISSING
+    if key then
+      row.status = SD.UL(key)
+      row.color = color
+      row.icon = icon
     end
     table.insert(items, row)
   end

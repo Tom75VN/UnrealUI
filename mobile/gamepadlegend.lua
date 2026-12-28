@@ -1,6 +1,6 @@
 -- unrealUI :: mobile/gamepadlegend.lua
 --
--- Mobile client: button glyphs on the client's own gamepad texts. User rule:
+-- Both clients (desktop: modules/gamepadhost.lua): button glyphs on the client's own gamepad texts. User rule:
 -- in gamepad mode a pad button is always shown as its glyph, never as a
 -- letter.
 --
@@ -19,10 +19,10 @@
 --
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
-if not UnrealUIMobile or not UnrealUI then return end
+if not UnrealUI or not (UnrealUIMobile or UnrealUI.padHost) then return end
 
 local G = {
-  M = UnrealUIMobile,
+  M = UnrealUIMobile or UnrealUI.padHost,
   U = UnrealUI,
   glyph = 1.35,       -- glyph size over the font height
   settle = 0.25,      -- seconds the strip must stay before it is drawn
@@ -47,7 +47,7 @@ local G = {
   ids = { "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "LS", "RS",
     "BACK", "START", "DU", "DD", "DL", "DR" },
 }
-UnrealUIMobile.gamepadLegend = G
+G.M.gamepadLegend = G
 
 function G.Get(object, method, a)
   local fn = object and object[method]

@@ -1,6 +1,6 @@
 -- unrealUI :: mobile/gamepadmenu.lua
 --
--- Mobile client: the unit menu while a controller is in use (user request and
+-- Both clients (desktop: modules/gamepadhost.lua): the unit menu while a controller is in use (user request and
 -- approved mockup, 2026-12-05): a large panel with the unit's portrait, one
 -- row per action with its icon, the selected row framed, A / B in a footer.
 --
@@ -19,10 +19,10 @@
 --
 -- One top-level table (rules/unreal-ui.md, Lua local budget).
 
-if not UnrealUIMobile or not UnrealUI then return end
+if not UnrealUI or not (UnrealUIMobile or UnrealUI.padHost) then return end
 
 local GM = {
-  M = UnrealUIMobile,
+  M = UnrealUIMobile or UnrealUI.padHost,
   U = UnrealUI,
   media = "Interface\\AddOns\\unrealUI\\media\\Textures\\",
   textures = "Interface\\AddOns\\unrealUI\\media\\Textures\\Mobile\\",
@@ -77,7 +77,7 @@ local GM = {
   risky = { RESET_INSTANCES = true, LEAVE = true, UNINVITE = true,
     PET_ABANDON = true, PET_DISMISS = true },
 }
-UnrealUIMobile.gamepadMenu = GM
+GM.M.gamepadMenu = GM
 
 function GM.Get(object, method, a)
   if not object then return nil end
@@ -310,7 +310,7 @@ end
 
 function GM.Build()
   if GM.panel then return true end
-  local qa = GM.M.quickActions
+  local qa = GM.M.quickActions or GM.M.menuArt
   if not qa or not qa.Build() then return false end
   GM.font = qa.FontRecord()
   -- Under the client's menu: the world dimmed; a tap there closes the menu.
@@ -740,7 +740,7 @@ end
 
 function GM.Open(unit)
   if not GM.Build() then return end
-  local qa = GM.M.quickActions
+  local qa = GM.M.quickActions or GM.M.menuArt
   GM.k = qa.ScreenHeight() / GM.screen
   GM.unit = unit
   GM.sign, GM.footAt, GM.started, GM.last = nil, nil, nil, nil

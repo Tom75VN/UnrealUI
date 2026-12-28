@@ -30,8 +30,10 @@
 --     which modules/hots.lua reconstructs from the player's casts
 --     (U.HotLiveOn). Their timer is that module's stamp, drawn with the shared
 --     radial wipe.
---   * Range: there is no spell-range API for a unit here, so "out of range"
---     is the world-object check the party rows use (U.UnitObjectVisible).
+--   * Range: one 40 yd limit, the same check and darkening as the party rows
+--     (U.PartyOutOfRange, core/targetrange.lua; user request, 2026-12-28).
+--     Colours are darkened one by one: a cell's alpha does not reach its bars
+--     and texts here (rendering.parent_alpha_not_propagated).
 --   * Aura icons are textures, not mouse-enabled frames: a mouse-enabled icon
 --     would swallow the click that targets the member.
 --
@@ -783,8 +785,7 @@ local function ReadVitals(cell)
   v.powerMax = tonumber((Call("UnitManaMax", unit))) or 0
   -- Some builds also return a token string; keep only the number.
   v.powerType = tonumber((Call("UnitPowerType", unit))) or 0
-  -- CompactUnitFrame_GetRangeAlpha's 0.5, on the world-object check.
-  v.far = v.connected and U.UnitObjectVisible(unit) == false
+  v.far = v.connected and U.PartyOutOfRange(unit)
   return v
 end
 
@@ -806,6 +807,9 @@ local function PaintVitals(cell)
     r, g, b = M.ClassColor(v.class)
     if not r then r, g, b = 0, 1, 0 end
   end
+  local far = v.far and true or false
+  local bright = far and M.unitFrame.distantBrightness or 1
+  r, g, b = r * bright, g * bright, b * bright
   if cell.healthR ~= r or cell.healthG ~= g or cell.healthB ~= b then
     cell.healthR, cell.healthG, cell.healthB = r, g, b
     U.SetStatusBarColor(cell.health, r, g, b, 1)
@@ -821,9 +825,10 @@ local function PaintVitals(cell)
     local powerType = v.powerType
     local color = R.powerColor[powerType] or M.power[powerType] or
                   M.power.fallback
-    if cell.powerType ~= powerType then
-      cell.powerType = powerType
-      U.SetStatusBarColor(cell.power, M.Unpack(color))
+    if cell.powerType ~= powerType or cell.powerFar ~= far then
+      cell.powerType, cell.powerFar = powerType, far
+      local pr, pg, pb, pa = M.Unpack(color)
+      U.SetStatusBarColor(cell.power, pr * bright, pg * bright, pb * bright, pa)
     end
   end
 
@@ -834,7 +839,8 @@ local function PaintVitals(cell)
       cell.name:SetText(name or "")
     end
     if connected and not dead then
-      cell.name:SetTextColor(1, 1, 1, 1)
+      local shade = far and M.unitFrame.distantTextBrightness or 1
+      cell.name:SetTextColor(shade, shade, shade, 1)
     else
       cell.name:SetTextColor(0.5, 0.5, 0.5, 1)
     end
@@ -850,12 +856,6 @@ local function PaintVitals(cell)
     else
       cell.status:Hide()
     end
-  end
-
-  local alpha = v.far and R.rangeAlpha or 1
-  if cell.alpha ~= alpha then
-    cell.alpha = alpha
-    cell:SetAlpha(alpha)
   end
 end
 
