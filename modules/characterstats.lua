@@ -637,6 +637,16 @@ function CS.ResistanceTip(entry, base, total, plus, minus)
   return CS.NativeTip(CS.Breakdown(name, total, base, plus, minus), subtext)
 end
 
+-- The average item level (core/itemlevel.lua). `big`: the desktop panel draws
+-- the value alone, large and centred.
+function CS.ItemLevel(rows)
+  local level = U.itemLevel and U.itemLevel.Unit("player")
+  CS.Row(rows, "ITEMLEVEL_AVERAGE", tostring(level or 0), nil, nil,
+         CS.NativeTip(U.L("ITEMLEVEL_TITLE") .. " " .. (level or 0),
+                      U.L("ITEMLEVEL_TIP")))
+  rows[1].big = true
+end
+
 function CS.General(rows, unit, gear)
   local ok, health = CS.Call("UnitHealthMax", unit)
   CS.Row(rows, "CHARSTATS_HEALTH", tostring(ok and CS.Number(health) or 0),
@@ -963,6 +973,7 @@ function CS.Collect()
   end
 
   local sections = {
+    { "ITEMLEVEL_TITLE", CS.ItemLevel },
     { "CHARSTATS_CAT_GENERAL", function(rows) CS.General(rows, "player", gear) end },
     { "CHARSTATS_CAT_ATTRIBUTES", function(rows) CS.Attributes(rows, gear) end },
     { "CHARSTATS_CAT_MELEE", function(rows) CS.Melee(rows, gear, class) end },

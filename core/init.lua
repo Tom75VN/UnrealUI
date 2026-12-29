@@ -15,7 +15,7 @@ do local _v9 = getglobal or function ( _v25 ) return _G and _G [ _v25 ] end loca
 -- clients; today that is the settings window (modules\settings.lua,
 -- gamesettings, gamesettingslist), the game menu (modules\gamemenu.lua), the
 -- low-health warning (modules\screenalerts.lua), the swing bar
--- (modules\swingbar.lua, with autoattack.lua's state reads), the Character
+-- (modules\swingbar.lua), auto attack (modules\autoattack.lua), the Character
 -- stat readout (modules\characterstats.lua), the world-map player arrow
 -- (modules\playerarrow.lua) and the core
 -- layers they draw with. Every theme also shares the desktop unit, party and
@@ -36,7 +36,7 @@ if not UnrealUI then return end
 local U = UnrealUI
 
 U.name      = "unrealUI"
-U.version   = "0.20.0"
+U.version   = "0.20.1"
 U.modules   = {}       -- name -> module table
 U.moduleOrder = {}     -- load/enable order, registration order
 U.ready     = false    -- set once PLAYER_LOGIN work has run

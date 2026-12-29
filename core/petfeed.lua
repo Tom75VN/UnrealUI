@@ -6,7 +6,7 @@
 -- cooking materials, then food with a player buff; never a favorite; the
 -- smallest stack first. Nothing is cast without the tap, unless the option
 -- "Feed the pet automatically" is on: then the button is hidden, the pet is
--- fed while unhappy until happy, and a hungry pet with no food in the bags
+-- fed whenever it is below Happy, and a hungry pet with no food in the bags
 -- gets a warning at the top of the screen. Edit Mode moves and scales it.
 --
 -- GetPetHappiness and the pet's "eating" buff are not runtime-verified for a
@@ -188,7 +188,7 @@ end
 
 function F.SetAutoEnabled(value)
   U.ModuleConfig("petfeed", { autoFeed = false }).autoFeed = value and true or false
-  F.autoAt, F.warnAt, F.autoFeeding = nil, nil, false
+  F.autoAt, F.warnAt = nil, nil
 end
 
 -- A line at the top of the screen, as the client's own warnings.
@@ -200,19 +200,12 @@ function F.Warn()
 end
 
 -- Feeds the pet by itself while the option is on; a pet that is hungry with
--- no food to give gets a warning, repeated every F.warnGap seconds.
+-- no food to give gets a warning, repeated every F.warnGap seconds. `food` is
+-- only offered below Happy, so Content is fed too: waiting for Unhappy read as
+-- a broken option (user report 2026-12-29).
 function F.AutoStep(food)
   local now = GetTime()
-  -- Food is saved: feeding starts when the pet is unhappy (it would run away
-  -- at last), goes on until it is happy, then stops until unhappy again.
-  local happiness = HunterPet() and tonumber((Read("GetPetHappiness"))) or nil
-  if happiness == 1 then
-    F.autoFeeding = true
-  elseif not happiness or happiness >= 3 then
-    F.autoFeeding = false
-  end
   if food then
-    if not F.autoFeeding then return end
     if F.autoAt and now < F.autoAt then return end
     if Truthy(Read("UnitIsDeadOrGhost", "player")) then return end
     F.autoAt = now + F.autoGap

@@ -1,9 +1,10 @@
 -- unrealUI :: mobile/dressup.lua
 --
 -- Mobile client: the item panel's "Try on" (bagsdetail.lua), the touch stand-in
--- for the desktop Ctrl-click: the character in 3D wearing the tapped bag or
--- bank item, in the Character window's race scene. A finger dragged across it
--- turns it.
+-- for the desktop Ctrl-click: the character in 3D wearing the tapped bag, bank
+-- or merchant item, in the Character window's race scene. A finger dragged across it
+-- turns it. The client's window of a tapped chat link (ItemRefTooltip) gets a
+-- "Try on" button of its own, for gear, that opens the same preview.
 --
 -- A DressUpModel (documented, not runtime-verified here): SetUnit("player"),
 -- then TryOn(item id). Its framing is the Character window's measured
@@ -51,6 +52,14 @@ function DV.ItemId(link)
   if not id then return nil end
   local ok, _, _, _, _, _, _, _, equipLoc = pcall(GetItemInfo, id)
   return ok and equipLoc and DV.slots[equipLoc] and id or nil
+end
+
+-- A link's own name, else the client's for the item.
+function DV.Name(link, id)
+  local name = bw.ItemName(link)
+  if name then return name end
+  local ok, known = pcall(GetItemInfo, id)
+  return ok and known or nil
 end
 
 function DV.Turn(delta)
@@ -113,7 +122,7 @@ function DV.Build()
 
   DV.title = bw.Text(panel, 26, bw.light)
   DV.title:SetPoint("LEFT", panel, "TOPLEFT", pad * k, -46 * k)
-  bw.CloseButton(panel, 42, function() DV.Hide() end, 22)
+  DV.closeButton = bw.CloseButton(panel, 42, function() DV.Hide() end, 22)
 
   local stageHeight = bw.height - DV.header - pad
   local stage = CreateFrame("Frame", nil, panel)
@@ -187,7 +196,7 @@ function DV.Open(link, color, done)
   DV.done = done
   DV.rotation, DV.cursorX, DV.lastX = 0, nil, nil
   bw.Color(DV.title, color or bw.light)
-  bw.FitText(DV.title, bw.ItemName(link) or "?", (DV.width - DV.pad * 2 - 60) * bw.k)
+  bw.FitText(DV.title, DV.Name(link, id) or "?", (DV.width - DV.pad * 2 - 60) * bw.k)
   DV.PaintScene()
   DV.veil:Show()
   DV.panel:Show()
@@ -209,3 +218,86 @@ end
 function DV.Hide()
   if DV.panel then DV.panel:Hide() end
 end
+
+-- ---------------------------------------------------------------------------
+-- "Try on" on a chat link's window
+-- ---------------------------------------------------------------------------
+-- The button is a child of ItemRefTooltip, outside its box: under it, else over
+-- it, else beside it, whichever has room on screen. Sizes in design units.
+local CL = { width = 240, height = 58, gap = 10, period = 0.2, last = 0 }
+DV.chatLink = CL
+
+CL.sides = {
+  below = { "TOP", "BOTTOM", 0, -1 }, above = { "BOTTOM", "TOP", 0, 1 },
+  right = { "LEFT", "RIGHT", 1, 0 }, left = { "RIGHT", "LEFT", -1, 0 },
+}
+
+function CL.Link()
+  local ok, _, link = pcall(CL.getItem, CL.tip)
+  return ok and link or nil
+end
+
+function CL.TryOn()
+  local link = CL.Link()
+  if link then DV.Open(link, bw.quality[M.ItemQuality(link) or 1]) end
+end
+
+-- The side with room, in the tooltip's own units.
+function CL.Side()
+  local tip = CL.tip
+  local scale, base = tip:GetEffectiveScale(), UIParent:GetEffectiveScale()
+  local left, right, top, bottom = tip:GetLeft(), tip:GetRight(), tip:GetTop(), tip:GetBottom()
+  if not (scale and base and left and right and top and bottom) or scale <= 0 then return "below" end
+  local tall, wide = (CL.height + CL.gap) * bw.k, (CL.width + CL.gap) * bw.k
+  if bottom >= tall then return "below" end
+  if top + tall <= UIParent:GetHeight() * base / scale then return "above" end
+  if right + wide <= UIParent:GetWidth() * base / scale then return "right" end
+  return "left"
+end
+
+function CL.Place()
+  local side = CL.Side()
+  if side == CL.side then return end
+  CL.side = side
+  local spec, gap = CL.sides[side], CL.gap * bw.k
+  CL.button:ClearAllPoints()
+  CL.button:SetPoint(spec[1], CL.tip, spec[2], spec[3] * gap, spec[4] * gap)
+end
+
+-- An item the client has not loaded yet has no slot: asked again until it has.
+function CL.Update()
+  local link = CL.Link()
+  if link ~= CL.link or not CL.shown then
+    CL.link = link
+    local shown = link and DV.ItemId(link) and true or false
+    if shown and not CL.button then
+      if not bw.built then bw.Build() end
+      CL.button = bw.Button(CL.tip, CL.width, CL.height, M.L("BAGS_DETAIL_TRY_ON"),
+                            "Search", CL.TryOn)
+    end
+    if shown ~= CL.shown and CL.button then
+      if shown then CL.button:Show() else CL.button:Hide() end
+    end
+    CL.shown = shown
+  end
+  if CL.shown then CL.Place() end
+end
+
+-- The watcher is a child too, so it runs only while the window is shown.
+function CL.Watch()
+  local tip = M.G("ItemRefTooltip")
+  if not tip or not tip.GetItem then return end
+  CL.tip, CL.getItem = tip, tip.GetItem
+  local watcher = CreateFrame("Frame", nil, tip)
+  watcher:SetScript("OnUpdate", function()
+    local now = GetTime()
+    if now - CL.last < CL.period then return end
+    CL.last = now
+    local ok, why = pcall(CL.Update)
+    if not ok and not CL.failed then
+      CL.failed = true
+      M.Print("try on: " .. tostring(why))
+    end
+  end)
+end
+CL.Watch()

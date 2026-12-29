@@ -412,6 +412,14 @@ function SD.UmPackRow(pack)
   local title = info and SD.ML(info[1]) or pack
   local version = installed and SD.UmPack("GetPackVersion", pack)
   if version then title = title .. "  " .. SD.ML("PACK_VERSION", version) end
+  -- An unrealMap older than its pack switch: the state alone.
+  if installed and type(unrealMap.SetPackEnabled) == "function" then
+    return {
+      kind = "toggle", key = "um.pack." .. pack, title = title, desc = info and SD.ML(info[2]) or nil,
+      get = function() return not SD.UmPack("IsPackDisabled", pack) end,
+      set = function(value) unrealMap.SetPackEnabled(pack, value and true or false) end,
+    }
+  end
   local status = disabled and "PACK_DISABLED" or (installed and "PACK_INSTALLED" or "PACK_NOT_INSTALLED")
   return {
     kind = "info", title = title, desc = info and SD.ML(info[2]) or nil,
@@ -422,16 +430,34 @@ end
 function SD.UmItems()
   local items = {}
   table.insert(items, { kind = "section", text = SD.ML("SETTINGS_HEADING_WORLD_MAP") })
+  -- An unrealMap older than its seamless map: neither the lock nor the row.
+  -- `immediate`: a staged choice would leave the two rows the seamless map locks
+  -- unchanged until Apply.
+  local seamless = type(unrealMap.SetSeamlessEnabled) == "function"
+  local locked = seamless and unrealMap.GetSeamlessEnabled()
   table.insert(items, {
-    kind = "toggle", key = "um.revealFog",
-    title = SD.ML("SETTINGS_REVEAL_FOG"), desc = SD.ML("SETTINGS_REVEAL_FOG_NOTE"),
-    get = function() return SD.UmSaved().revealFog ~= false end,
+    kind = "toggle", key = "um.revealFog", immediate = true, enabled = not locked,
+    title = SD.ML("SETTINGS_REVEAL_FOG"),
+    desc = SD.ML(locked and "SETTINGS_SEAMLESS_LOCKED" or "SETTINGS_REVEAL_FOG_NOTE"),
+    get = function() return locked or SD.UmSaved().revealFog ~= false end,
     set = function(value) unrealMap.SetFogRevealEnabled(value and true or false) end,
   })
+  if seamless then
+    local available = unrealMap.IsSeamlessAvailable() and true or false
+    table.insert(items, {
+      kind = "toggle", key = "um.seamless", immediate = true, enabled = available,
+      title = SD.ML("SETTINGS_SEAMLESS"),
+      desc = available and SD.ML("SETTINGS_SEAMLESS_NOTE") or
+        SD.ML("SETTINGS_SEAMLESS_PACK", SD.ML("PACK_WORLD_NAME"), SD.ML("PACK_CHINESE_NAME")),
+      get = function() return unrealMap.GetSeamlessEnabled() and true or false end,
+      set = function(value) unrealMap.SetSeamlessEnabled(value and true or false) end,
+    })
+  end
   table.insert(items, {
-    kind = "toggle", key = "um.hideMarkersOnMove",
-    title = SD.ML("SETTINGS_HIDE_MARKERS_ON_MOVE"), desc = SD.ML("SETTINGS_HIDE_MARKERS_ON_MOVE_NOTE"),
-    get = function() return SD.UmSaved().hideMarkersOnMove == true end,
+    kind = "toggle", key = "um.hideMarkersOnMove", immediate = true, enabled = not locked,
+    title = SD.ML("SETTINGS_HIDE_MARKERS_ON_MOVE"),
+    desc = SD.ML(locked and "SETTINGS_SEAMLESS_LOCKED" or "SETTINGS_HIDE_MARKERS_ON_MOVE_NOTE"),
+    get = function() return locked or SD.UmSaved().hideMarkersOnMove == true end,
     set = function(value) SD.UmSaved().hideMarkersOnMove = value and true or false end,
   })
 

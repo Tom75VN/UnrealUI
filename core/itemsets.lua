@@ -5,18 +5,27 @@
 -- desktop (knowledge.json / mobile.tooltip_no_item_set_lines; user report
 -- "请让套装装备显示套装效果！"). Both clients.
 --
+-- The item level line (core/itemlevel.lua) is added here too, above the set
+-- block, on every piece of gear.
+--
 -- Data: core/itemsetdata.lua (vanilla sets). A bonus's text is read from the
 -- client's own tooltip of its spell, so it is in the client's language.
 --
 --   GameTooltip, ItemRefTooltip              filled here
 --   a module's own panel of scanned lines    S.Extend(tip, lines)
 --
--- The comparison tooltips are left alone: modules/tooltip.lua appends its
--- change summary to them and both together would pass the line limit.
+-- The comparison tooltips are left alone: modules/tooltip.lua appends the item
+-- level and its change summary to them, and a set block on top would pass the
+-- line limit.
 --
 -- Client behaviour (knowledge.json / tooltip.addline_stale_lines_and_overflow):
 -- AddLine writes after the lines still shown from an older, longer tooltip,
 -- and filling the 30th line empties the tooltip.
+-- The stock gear slot refills GameTooltip again and again while it is hovered:
+-- a line written a frame later was wiped before it was drawn, and the theme
+-- rim kept the taller size (user screenshot, 2026-12-29). The lines are
+-- therefore written in a post-hook of each item setter, in the same call; the
+-- per-frame pass only catches a filling that went through none of them.
 --
 -- Worn pieces are the player's own, also on an inspected unit's item.
 --
@@ -27,7 +36,15 @@ local U = UnrealUI
 
 local S = {
   FRAMES = { "GameTooltip", "ItemRefTooltip" },
+  SETTERS = {
+    "SetInventoryItem", "SetBagItem", "SetHyperlink", "SetMerchantItem",
+    "SetBuybackItem", "SetLootItem", "SetLootRollItem", "SetQuestItem",
+    "SetQuestLogItem", "SetAuctionItem", "SetAuctionSellItem",
+    "SetTradePlayerItem", "SetTradeTargetItem", "SetInboxItem",
+    "SetSendMailItem", "SetCraftItem", "SetTradeSkillItem", "SetAction",
+  },
   LINES = 30,
+  SET_AGE = 0.5,
   LAST = 29, -- the highest line that is safe to add
   SCANNER = "UnrealUIItemSetScanner",
   GOLD = { 1.00, 0.82, 0.00 },
@@ -189,12 +206,16 @@ function S.TooltipItem(tip, name)
   return title and S.byName[title] or nil
 end
 
--- A module's scanned lines, with the set lines of the item on `tip` added.
+-- A module's scanned lines, with the item level and the set lines of the item
+-- on `tip` added.
 function S.Extend(tip, lines)
   if not (tip and lines) then return lines end
   local ok, name = pcall(tip.GetName, tip)
   if not ok or not name then return lines end
-  local set = S.Lines(S.TooltipItem(tip, name))
+  local item = S.TooltipItem(tip, name)
+  local level = U.itemLevel.Line(item)
+  if level then table.insert(lines, { text = level, color = S.GOLD }) end
+  local set = S.Lines(item)
   local i
   for i = 1, set and table.getn(set) or 0 do table.insert(lines, set[i]) end
   return lines
@@ -218,16 +239,25 @@ function S.Text(state, index)
   return ok and text or nil
 end
 
--- Empties the line regions from `first` on.
-function S.HideFrom(name, first)
-  local i
-  for i = first, S.LINES do
-    local side
-    for side = 1, 2 do
-      local region = U.G(name .. (side == 1 and "TextLeft" or "TextRight") .. i)
-      if region then
-        pcall(region.SetText, region, "")
-        pcall(region.Hide, region)
+-- Empties the line regions from `first` on. A refill can run every frame, so
+-- the regions are looked up once and one already hidden costs a single read.
+function S.HideFrom(state, first)
+  local side, i
+  for side = 1, 2 do
+    local list = state.sides[side]
+    for i = first, S.LINES do
+      local line = list[i]
+      if not line then
+        local region = U.G(state.name .. (side == 1 and "TextLeft" or "TextRight") .. i)
+        line = { region = region, shown = region and region.IsShown }
+        list[i] = line
+      end
+      if line.region then
+        local ok, shown = pcall(line.shown, line.region)
+        if not ok or shown then
+          pcall(line.region.SetText, line.region, "")
+          pcall(line.region.Hide, line.region)
+        end
       end
     end
   end
@@ -247,6 +277,8 @@ end
 function S.Fit(lines, room)
   if table.getn(lines) > room then lines = Without(lines, "text", " ") end
   if table.getn(lines) > room then lines = Without(lines, "piece", true) end
+  -- On a copy: the caller keeps the whole block (S.SetEntries).
+  if table.getn(lines) > room then lines = Without(lines, "none", true) end
   while table.getn(lines) > math.max(room, 0) do table.remove(lines) end
   return lines
 end
@@ -260,8 +292,29 @@ function S.Find(name, header, count)
   return false
 end
 
--- Adds the lines to a shown tooltip, once per filling.
-function S.Apply(name)
+-- The item level line's entry, kept while the item stays the same.
+function S.LevelEntry(state, item)
+  if state.item ~= item then
+    state.item = item
+    state.level.text = U.itemLevel.Line(item)
+  end
+  return state.level.text and state.level or nil
+end
+
+-- The item's set block, read again only every SET_AGE seconds: a hovered gear
+-- slot can refill its tooltip every frame.
+function S.SetEntries(state, item)
+  if not item then return nil end
+  local now = GetTime()
+  if state.setItem ~= item or now - state.setAt > S.SET_AGE then
+    state.setItem, state.setAt, state.set = item, now, S.Lines(item)
+  end
+  return state.set
+end
+
+-- Adds the lines to a shown tooltip, once per filling. `fresh`: called from a
+-- setter, whose filling cannot hold them yet.
+function S.Apply(name, fresh)
   local state = S.watched[name]
   local tip = state and state.tip
   if not tip then return end
@@ -274,20 +327,33 @@ function S.Apply(name)
   end
   state.header, state.title, state.count = nil, title, count
 
-  local set = S.Lines(S.TooltipItem(tip, name))
-  if not set or S.Find(name, set[2].text, count) then return end
-  set = S.Fit(set, S.LAST - count)
-  if table.getn(set) == 0 then return end
-  S.HideFrom(name, count + 1)
+  local item = S.TooltipItem(tip, name)
+  local add = state.add
   local i
-  for i = 1, table.getn(set) do
-    local color = set[i].color
+  for i = table.getn(add), 1, -1 do table.remove(add) end
+  local level = S.LevelEntry(state, item)
+  if level and count < S.LAST and (fresh or not S.Find(name, level.text, count)) then
+    table.insert(add, level)
+  end
+  local set = S.SetEntries(state, item)
+  if set and (fresh or not S.Find(name, set[2].text, count)) then
+    set = S.Fit(set, S.LAST - count - table.getn(add))
+    for i = 1, table.getn(set) do table.insert(add, set[i]) end
+  end
+  if table.getn(add) == 0 then return end
+  -- The Classic price row stands in height it added to the tooltip
+  -- (modules/itemprice.lua, desktop): taken off, then put under the new lines.
+  local priced = U.SuspendItemPrice and U.SuspendItemPrice(tip)
+  S.HideFrom(state, count + 1)
+  for i = 1, table.getn(add) do
+    local color = add[i].color
     -- The last argument wraps a long bonus instead of widening the tooltip.
-    pcall(tip.AddLine, tip, set[i].text, color[1], color[2], color[3], set[i].wrap)
-    if set[i].header then state.header, state.index = set[i].text, count + i end
+    pcall(tip.AddLine, tip, add[i].text, color[1], color[2], color[3], add[i].wrap)
+    if add[i].header then state.header, state.index = add[i].text, count + i end
   end
   -- Show resizes the frame to the added lines.
   pcall(tip.Show, tip)
+  if priced then U.ResumeItemPrice(tip) end
   state.count = Count(tip)
 end
 
@@ -296,14 +362,33 @@ function S.Forget(name)
   if state then state.header, state.title, state.count = nil, nil, nil end
 end
 
+-- hooksecurefunc takes a widget method (api.wotlk_335_ports_wotlkports_v1).
+function S.HookSetters(name, tip)
+  if type(hooksecurefunc) ~= "function" then return end
+  local function Filled()
+    S.Forget(name)
+    S.Apply(name, true)
+  end
+  local i
+  for i = 1, table.getn(S.SETTERS) do
+    if type(tip[S.SETTERS[i]]) == "function" then
+      pcall(hooksecurefunc, tip, S.SETTERS[i], Filled)
+    end
+  end
+end
+
 -- A child frame runs only while its tooltip is shown, and sees a refill of an
 -- already shown one.
 function S.Watch(name)
   local tip = U.G(name)
   if not tip or S.watched[name] then return end
   local state = { tip = tip, name = name, numLines = tip.NumLines,
-                  regions = {}, getters = {} }
+                  regions = {}, getters = {}, sides = { {}, {} }, add = {},
+                  -- `header`: the line whose loss shows the tooltip was
+                  -- filled again.
+                  level = { color = S.GOLD, header = true } }
   S.watched[name] = state
+  S.HookSetters(name, tip)
   local ok, child = pcall(CreateFrame, "Frame", nil, tip)
   if not ok or not child then return end
   state.child = child

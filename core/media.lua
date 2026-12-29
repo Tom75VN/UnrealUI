@@ -3707,6 +3707,8 @@ M.modernWow.characterScene = {
 -- clipped there. `shift` then moves the whole frame down at that height,
 -- and `grow` extends only its top edge back up (user request, same day).
 M.modernWow.characterStats = {
+  -- The average item level, centred under its own category bar.
+  big = { height = 26, font = 18 },
   texture = {
     category = M.modernWow.path .. "ui\\character\\stat-category",
     line = M.modernWow.path .. "ui\\character\\stat-line",
@@ -5442,6 +5444,11 @@ M.tab = {
 -- width): top rim to texel 3, bottom rim from texel 10.3.
 M.petExpBar = { art = "PetPaperDollXPBar1", artTop = 3, channel = 7 }
 
+-- The item level in a character sheet slot's bottom-left corner
+-- (core/itemlevel.lua); the bottom-right one holds the client's count.
+-- `raise`: frame levels above the slot, over its quality glow.
+M.itemLevel = { size = 11, x = 3, y = 3, raise = 5, color = M.color.text }
+
 M.characterModern = {
   window = {
     left = 10, top = 10, width = 344, expandedWidth = 642, height = 430,
@@ -5452,6 +5459,7 @@ M.characterModern = {
     guildGap = 2,
   },
   stats = {
+    big = { height = 28, font = 18 },
     pane = { left = 0, top = 0, right = 0, bottom = 0 },
     category = { right = 0 },
     categoryHeight = 24,

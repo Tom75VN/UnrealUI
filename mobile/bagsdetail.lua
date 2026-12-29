@@ -16,7 +16,7 @@
 -- A carried piece of gear that takes an enchant, for a player with Enchanting,
 -- gets an "Enchant" row after "Add to action bar".
 --
--- Gear that shows on the character, bag or bank, gets a "Try on" row: the 3D
+-- Gear that shows on the character, bag, bank or merchant, gets a "Try on" row: the 3D
 -- preview (dressup.lua) stands in for the panel until it is closed.
 --
 -- A carried item's last row is "Drop": it asks, then destroys the item (the
@@ -29,7 +29,7 @@
 -- touch stand-in for the desktop Shift-clicks (modules/rogue.lua).
 --
 -- The merchant window (merchant.lua) shows its tapped row here too, over the
--- docked bag, with Buy (or Buy back) and Link as its actions. At a banker
+-- docked bag, with Buy (or Buy back), Link and Try on as its actions. At a banker
 -- (bank.lua) the panel also opens for bank items, and Use reads "Deposit" or
 -- "Withdraw". While a letter is written (mail.lua) Use reads "Attach", and in a
 -- trade (trade.lua) "Offer". At a guild banker (guildbank.lua) a guild item's
@@ -905,10 +905,11 @@ function dt.Layout(lines)
 
   -- What the price row and the buttons below need is kept free.
   local vendorRow = dt.Vendor(dt.entry)
-  -- Add to bar, Enchant, Try on, Drop: two to a row where the labels allow.
+  -- Add to bar, Enchant, Try on, Drop: two to a row where the labels allow. A
+  -- merchant row has Try on only (dt.Barable is false for it).
   local wide = {}
   local function Want(button, key, wanted)
-    if wanted and not vendorRow then
+    if wanted then
       table.insert(wide, { button = button, key = key,
                            compact = dt.Compact(button, key) })
     else
@@ -1004,7 +1005,7 @@ function dt.Layout(lines)
     Put(dt.move, 0, first + 1)
     Put(dt.favorite, 1, first + 1)
   end
-  local line = first + 2
+  local line = vendorRow and 1 or first + 2
   local splitting = not vendorRow and dt.stackSize
   local parts = { dt.minus, dt.box, dt.plus, dt.split }
   for i = 1, table.getn(parts) do
@@ -1076,7 +1077,7 @@ function dt.Refresh()
   local CI = M.characterItems
   local enchant = dt.Barable(e) and link and CI and CI.PartFor(link) and CI.EnchantEntry() and true or false
   local feed = dt.Barable(e) and UnrealUI.PetEats(link)
-  local tryOn = not dt.Vendor(e) and M.dressUp and M.dressUp.ItemId(link) and true or false
+  local tryOn = M.dressUp and M.dressUp.ItemId(link) and true or false
   local state = tostring(tryOn) .. tostring(feed) .. tostring(enchant) .. tostring(held) .. tostring(favorite) .. tostring(vendor) .. tostring(equip)
                 .. tostring(transfer) .. tostring(mails) .. tostring(trades)
                 .. tostring(guildDeposit)

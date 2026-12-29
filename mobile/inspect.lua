@@ -8,7 +8,7 @@
 --   Tabs:   Character and Honor.
 --   Character page: the same paper doll and turnable model (no ammo slot, no
 --           Transmogrify); in Quick View's place a finger-scrolled panel with
---           the guild and the equipped items by name, in quality colour. A tap
+--           the average item level, the guild and the equipped items by name, in quality colour. A tap
 --           on a slot or an item row shows its tooltip.
 --   Honor page: the Honor page's three columns, for the inspected player.
 --
@@ -250,6 +250,12 @@ end
 
 function IN.Sections(unit)
   local sections = {}
+  local U = UnrealUI
+  local level = U and U.itemLevel and U.itemLevel.Average(IN.Link, unit)
+  if level then
+    table.insert(sections, { title = U.L("ITEMLEVEL_TITLE"),
+      rows = { { label = U.L("ITEMLEVEL_AVERAGE"), value = tostring(level) } } })
+  end
   local guild, rank = IN.Guild(unit)
   if guild then
     table.insert(sections, { title = CH.L("INSPECT_GUILD"),

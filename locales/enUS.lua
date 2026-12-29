@@ -137,7 +137,7 @@ MOVER_LABEL_DURABILITY    = "Armor Durability",
 MOVER_LABEL_PET_FEED      = "Feed Pet Button",
 PET_FEED                  = "Feed pet",
 SETTINGS_AUTO_FEED_PET    = "Feed the pet automatically",
-SETTINGS_AUTO_FEED_PET_HINT = "Hunter: feeds your unhappy pet until happy, and warns you when you have no food left for it",
+SETTINGS_AUTO_FEED_PET_HINT = "Hunter: feeds your pet whenever it is not happy, and warns you when you have no food left for it",
 PET_FEED_NO_FOOD          ="Your pet is hungry and you have no food for it. Buy more pet food.",
 MOVER_LABEL_FOCUS         = "Focus",
 MOVER_LABEL_TOOLTIP       = "Tooltip",
@@ -1140,6 +1140,13 @@ QUESTLOG_COUNT            = "Quests: |cffffffff%d/%d|r",
 QUESTLOG_COMPLETED        = "Completed: |cffffffff%d/%d|r",
 QUESTLOG_LEVEL            = "Level %s",
 MERCHANT_PAGE_COUNT       = "Page %d of %d",
+
+-- Item levels: stats panel, item tooltips, and the short form beside a level.
+ITEMLEVEL_TITLE           = "Item Level",
+ITEMLEVEL_LINE            = "Item Level %d",
+ITEMLEVEL_SHORT           = "iLvl %d",
+ITEMLEVEL_AVERAGE         = "Average",
+ITEMLEVEL_TIP             = "Average item level of your 17 gear slots. An empty slot counts as 0; a two-handed weapon counts for both hands.",
 
 -- Character window stats side panel (modern-wow): category and row
 -- labels, and the "?" hover of an estimated value.

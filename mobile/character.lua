@@ -152,6 +152,7 @@ CH.SPEC = {
   QUICK_TITLE_X = 28, QUICK_TITLE_Y = 46, QUICK_TITLE_SIZE = 44,
   QUICK_RULE_Y = 88, QUICK_RULE = 24, QUICK_ROWS_Y = 116, QUICK_ROW = 58,
   QUICK_ROW_X = 14, QUICK_TEXT_X = 16, QUICK_ROW_SIZE = 28, QUICK_BOTTOM = 28,
+  QUICK_LEVEL_GAP = 14,
   -- Stats page.
   STATS_TOP = 22, STATS_X = 22, STATS_GAP = 20, STATS_COLUMNS = 3,
   SECTION_TOP = 22, SECTION_SIZE = 34, SECTION_RULE = 20, SECTION_ROWS = 82,
@@ -444,11 +445,15 @@ function CH.QuickRows()
   rows[10] = { label = CH.L("RANGED"), value = ranged, color = rangedColor }
   rows[11] = { label = CH.L("DEFENSE"), value = defense, color = defenseColor }
   rows[12] = { label = CH.L("SPEED"), value = CH.Speed() }
+  local U = UnrealUI
+  rows[13] = { label = U.L("ITEMLEVEL_TITLE"),
+               value = tostring(U.itemLevel.Unit("player") or 0) }
   return rows
 end
 
 -- Which column of the Stats page each category of the desktop readout takes.
 CH.STAT_COLUMN = {
+  ITEMLEVEL_TITLE = 1,
   CHARSTATS_CAT_GENERAL = 1, CHARSTATS_CAT_ATTRIBUTES = 1, CHARSTATS_CAT_RESIST = 1,
   CHARSTATS_CAT_MELEE = 2, CHARSTATS_CAT_RANGED = 2,
   CHARSTATS_CAT_SPELL = 3, CHARSTATS_CAT_DEFENSE = 3,
@@ -517,6 +522,7 @@ function CH:Slot(parent, slotName, n)
   CH.Cover(button.rim, button)
   button.count = CH.Label(button, "NumberFontNormal")
   if button.count then pcall(button.count.SetJustifyH, button.count, "RIGHT") end
+  button.level = CH.Label(button, "NumberFontNormal")
   return button
 end
 
@@ -622,8 +628,10 @@ function CH:Build()
   self.quickFrame = Client.BuildMobileJournalFrame(quick, "BORDER", "Content_Tile")
   self.quickTitle = CH.Label(quick, "GameFontNormalLarge")
   self.quickRule = CH.Texture(quick, "ARTWORK", CH.ART.divider)
+  -- 1-12: the stats, six per column; 13: the average item level above them,
+  -- across both columns (user request, 2026-12-29).
   self.quickRows = {}
-  for n = 1, 12 do
+  for n = 1, 13 do
     local row = {
       stripe = CH.Texture(quick, "ARTWORK", CH.WHITE),
       label = CH.Label(quick),
@@ -803,6 +811,7 @@ function CH:PlaceSlot(slot, x, y, size)
   local inset = CH.SPEC.SLOT_INSET * size / CH.SPEC.SLOT
   CH.Cover(slot.icon, slot, inset)
   CH.Pin(slot.count, "BOTTOMRIGHT", slot, "BOTTOMRIGHT", -6, 5)
+  CH.Pin(slot.level, "BOTTOMLEFT", slot, "BOTTOMLEFT", 6, 5)
 end
 
 -- The paper doll was laid out for a fixed height and left the content's
@@ -891,31 +900,33 @@ function CH:LayoutDoll(spec, x0, width, height)
   CH.At(self.dragArea, spaceLeft, modelTop, spaceRight - spaceLeft, weaponTop - modelTop, doll)
 end
 
--- Full height beside the doll; its six rows share the height under the rule
+-- Full height beside the doll; its seven rows share the height under the rule
 -- (never shorter than QUICK_ROW), so they reach the panel's foot.
 function CH:LayoutQuick(spec, x0, width, height)
   local quick = self.quick
   local unit = CH.S(self.Client.MOBILE_JOURNAL.FRAME_UNIT)
   local quickHeight = math.max(spec.QUICK_HEIGHT, height - spec.QUICK_TOP * 2)
   CH.At(quick, x0, spec.QUICK_TOP, width, quickHeight, self.content)
-  local rowHeight = math.max(spec.QUICK_ROW, (quickHeight - spec.QUICK_ROWS_Y - spec.QUICK_BOTTOM) / 6)
+  local rowHeight = math.max(spec.QUICK_ROW, (quickHeight - spec.QUICK_ROWS_Y - spec.QUICK_BOTTOM) / 7)
   self.Client.LayMobileJournalFrame(self.quickFrame, quick, unit)
   CH.Pin(self.quickTitle, "CENTER", quick, "TOPLEFT", width / 2, -spec.QUICK_TITLE_Y)
   CH.At(self.quickRule, spec.QUICK_ROW_X, spec.QUICK_RULE_Y, width - spec.QUICK_ROW_X * 2, spec.QUICK_RULE, quick)
   self.quickWidth = width
   local columnWidth = (width - spec.QUICK_ROW_X * 2) / 2
   self.quickColumn = columnWidth
+  self.quickLevelY = spec.QUICK_ROWS_Y + rowHeight / 2
   local n
-  for n = 1, 12 do
+  for n = 1, 13 do
     local row = self.quickRows[n]
-    local column = n > 6 and 1 or 0
-    local r = column == 1 and n - 7 or n - 1
+    local column = n > 6 and n < 13 and 1 or 0
+    local r = n == 13 and 0 or (column == 1 and n - 6 or n)
+    local rowWidth = n == 13 and columnWidth * 2 or columnWidth
     local x = spec.QUICK_ROW_X + column * columnWidth
     local y = spec.QUICK_ROWS_Y + r * rowHeight
-    CH.At(row.stripe, x, y, columnWidth, rowHeight, quick)
+    CH.At(row.stripe, x, y, rowWidth, rowHeight, quick)
     CH.Show(row.stripe, math.mod(r, 2) == 0)
     CH.Pin(row.label, "LEFT", quick, "TOPLEFT", x + spec.QUICK_TEXT_X, -(y + rowHeight / 2))
-    CH.Pin(row.value, "RIGHT", quick, "TOPLEFT", x + columnWidth - spec.QUICK_TEXT_X, -(y + rowHeight / 2))
+    CH.Pin(row.value, "RIGHT", quick, "TOPLEFT", x + rowWidth - spec.QUICK_TEXT_X, -(y + rowHeight / 2))
   end
 end
 
@@ -1128,6 +1139,14 @@ function CH:DrawSlot(slot)
       self.Client.HideObject(slot.count)
     end
   end
+  -- The item's level (core/itemlevel.lua), on the player's own gear.
+  if slot.level then
+    local levels = UnrealUI and UnrealUI.itemLevel
+    local level = levels and CH.Mine() and data and data.texture and
+                  levels.Get(levels.ReadLink("player", data.id))
+    if level then pcall(slot.level.SetText, slot.level, tostring(level)) end
+    CH.Show(slot.level, level and true or false)
+  end
 end
 
 -- The client's own rule for its Character window button: transmog on, and
@@ -1170,10 +1189,17 @@ function CH:DrawQuick()
   local rows = CH.QuickRows()
   local limit = self.quickColumn - spec.QUICK_TEXT_X * 2
   local n
-  for n = 1, 12 do
+  for n = 1, 13 do
     local row, data = self.quickRows[n], rows[n]
+    if n == 13 then limit = limit + self.quickColumn end
     local valueWidth = CH.Fit(row.value, data.value, spec.QUICK_ROW_SIZE, limit / 2, data.color or CH.COLOR.value)
-    CH.Fit(row.label, data.label, spec.QUICK_ROW_SIZE, limit - valueWidth - 10, CH.COLOR.label)
+    local labelWidth = CH.Fit(row.label, data.label, spec.QUICK_ROW_SIZE, limit - valueWidth - 10, CH.COLOR.label)
+    if n == 13 then
+      -- The item level: label and value side by side, centred as one.
+      local left = (self.quickWidth - labelWidth - spec.QUICK_LEVEL_GAP - valueWidth) / 2
+      CH.Pin(row.label, "LEFT", self.quick, "TOPLEFT", left, -self.quickLevelY)
+      CH.Pin(row.value, "LEFT", self.quick, "TOPLEFT", left + labelWidth + spec.QUICK_LEVEL_GAP, -self.quickLevelY)
+    end
   end
 end
 

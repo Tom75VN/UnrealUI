@@ -1462,9 +1462,11 @@ end
 -- block is located by its own heading rather than by a remembered line index,
 -- because the CURRENTLY_EQUIPPED shift can move every line down by one after
 -- the block was written.
+--
+-- The item level line (core/itemlevel.lua) is the addon's too, and the first
+-- one below the item's own text.
 local function CompareNativeLineCount(name, lineCount)
   local header = U.L("TOOLTIP_COMPARE_SUMMARY")
-  if type(header) ~= "string" or header == "" then return lineCount end
 
   local index
   for index = 3, lineCount do
@@ -1473,6 +1475,7 @@ local function CompareNativeLineCount(name, lineCount)
     if label and label.GetText then
       textOk, text = pcall(label.GetText, label)
     end
+    if textOk and U.itemLevel.IsLine(text) then return index - 1 end
     if textOk and text == header then
       -- The heading sits on the second row of the block; the first is the
       -- blank spacer that separates it from the item's own text.
@@ -1563,17 +1566,22 @@ local function CompareSummaryRows(name)
   local accent = M.color and M.color.accent
   if not better or not worse or not accent then return nil end
 
+  local rows = {}
+  local level = U.itemLevel.Line(U.itemSets.TooltipItem(U.G(name), name))
+  if level then
+    local gold = U.itemLevel.GOLD
+    table.insert(rows, { text = level, r = gold[1], g = gold[2], b = gold[3] })
+  end
+
   local changes = U.compare.Changes(hovered, worn)
-  if table.getn(changes) == 0 then return nil end
+  if table.getn(changes) == 0 then return level and rows or nil end
 
   -- One blank row separates the block from the item's own text, the way the
   -- client separates its own tooltip sections, and the heading takes the
   -- accent: it is addon text about the comparison, not item content.
-  local rows = {
-    { text = " ", r = accent[1], g = accent[2], b = accent[3] },
-    { text = U.L("TOOLTIP_COMPARE_SUMMARY"),
-      r = accent[1], g = accent[2], b = accent[3] },
-  }
+  table.insert(rows, { text = " ", r = accent[1], g = accent[2], b = accent[3] })
+  table.insert(rows, { text = U.L("TOOLTIP_COMPARE_SUMMARY"),
+                       r = accent[1], g = accent[2], b = accent[3] })
   local index
   for index = 1, table.getn(changes) do
     local color = changes[index].gain and better or worse
@@ -1641,6 +1649,8 @@ local function ApplyCompareSummary(index)
   local written, rowIndex = 0, nil
   for rowIndex = 1, count do
     local target = base + rowIndex
+    -- Filling the last line empties the tooltip.
+    if target > U.itemSets.LAST then break end
 
     local currentOk, current = pcall(tooltip.NumLines, tooltip)
     if not currentOk or type(current) ~= "number" then break end

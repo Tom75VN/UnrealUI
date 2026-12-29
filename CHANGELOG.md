@@ -4,6 +4,42 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-29
+
+### Added
+
+- Character: your average item level, above your stats, and each worn item's level on its slot.
+- Item tooltips: gear shows its item level.
+- Inspect: see the average item level of the player you inspect.
+
+#### Mobile
+
+- Game Settings: "Start auto attack when targeting" option (off).
+- Reputation: tap a faction to read about it, declare war, make it inactive or track it.
+- Merchant: "Try on" shows a piece of gear on your character before you buy it.
+- Chat: tap a gear link, then "Try on" to see it on your character.
+- Game Settings: turn each Unreal Map data pack on or off.
+- Game Settings: turn Unreal Map's seamless map on or off.
+
+### Changed
+
+- Hunter pet: automatic feeding now starts as soon as your pet is no longer happy.
+
+### Fixed
+
+- Zone name: entering a zone showed its name twice, the second time in dark blue.
+
+#### Desktop
+
+- World map: dragging a zoomed map sometimes jumped to another zone.
+- Hunter: auto attack did not shoot distant targets with the bow or gun.
+- Quick Binding: mouse buttons 4, 5 and the wheel click could not be bound.
+
+#### Mobile
+
+- Bags: tapping gear only showed the comparison with your equipped item at a merchant.
+- World map: "find me" put you near the bottom edge instead of the middle of the screen.
+
 ## [0.20.0] - 2026-12-28
 
 ### Added

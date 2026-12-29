@@ -654,6 +654,10 @@ local function StyleSlot(slotName, keepNativeChrome)
     slot.uuiCharacterBorder = border
   end
 
+  local idOk, slotId = pcall(G("GetInventorySlotInfo"), slotName)
+  U.itemLevel.PaintSlot(slot, idOk and tonumber(slotId) and
+                              U.itemLevel.ReadLink("player", slotId))
+
   local color = M.slotBorder.empty
   local quality = SlotQuality(slotName)
   if quality then
@@ -717,6 +721,24 @@ local function RefreshClassicClassLine()
   end
 end
 
+-- Classic has no stats panel: the average item level follows the native level
+-- line. The previous one is cut first, and a line the client rewrote has none.
+local function RefreshClassicItemLevel()
+  local text = G("CharacterLevelText")
+  if not text then return end
+  local ok, value = pcall(text.GetText, text)
+  if not ok or type(value) ~= "string" then return end
+  local old = text.uuiItemLevelSuffix
+  local base = value
+  if old and old ~= "" and
+     string.sub(value, -string.len(old)) == old then
+    base = string.sub(value, 1, string.len(value) - string.len(old))
+  end
+  local suffix = U.itemLevel.Suffix("player")
+  text.uuiItemLevelSuffix = suffix
+  if base .. suffix ~= value then pcall(text.SetText, text, base .. suffix) end
+end
+
 local function ShiftClassicClassLine()
   local text = G("CharacterLevelText")
   if not text or type(text.GetNumPoints) ~= "function" or
@@ -761,6 +783,10 @@ local function BuildClassicSlotBorders()
   local function RefreshClassicSlotBorders()
     StyleSlots(true)
   end
+  local function RefreshOpenClassicSheet()
+    RefreshClassicSlotBorders()
+    RefreshClassicItemLevel()
+  end
   local function QueueClassicClassLineRefresh()
     -- CharacterFrame's OnShow fires before the native paper-doll pass finishes
     -- rewriting and anchoring CharacterLevelText. Reapply both on the next
@@ -771,6 +797,7 @@ local function BuildClassicSlotBorders()
       RaiseResistancesAboveModel()
       ShiftClassicClassLine()
       RefreshClassicClassLine()
+      RefreshClassicItemLevel()
     end)
   end
 
@@ -794,7 +821,7 @@ local function BuildClassicSlotBorders()
   U.PostHookGlobal("PaperDollItemSlotButton_Update", function()
     local ok, shown = pcall(frame.IsShown, frame)
     if not (ok and shown) then return end
-    U.DeferOnce("character.classic-slot-borders", RefreshClassicSlotBorders)
+    U.DeferOnce("character.classic-slot-borders", RefreshOpenClassicSheet)
   end)
   return true
 end

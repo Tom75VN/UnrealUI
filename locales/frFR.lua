@@ -126,7 +126,7 @@ MOVER_LABEL_DURABILITY    = "Durabilite de l'armure",
 MOVER_LABEL_PET_FEED      = "Bouton Nourrir",
 PET_FEED                  = "Nourrir",
 SETTINGS_AUTO_FEED_PET    = "Nourrir le familier automatiquement",
-SETTINGS_AUTO_FEED_PET_HINT = "Chasseur : nourrit seul votre familier mecontent jusqu'a ce qu'il soit content, et vous previent quand il ne reste plus de nourriture",
+SETTINGS_AUTO_FEED_PET_HINT = "Chasseur : nourrit seul votre familier des qu'il n'est plus heureux, et vous previent quand il ne reste plus de nourriture",
 PET_FEED_NO_FOOD          ="Votre familier a faim et vous n'avez plus de nourriture. Achetez-en.",
 MOVER_LABEL_FOCUS         = "Focalisation",
 MOVER_LABEL_TOOLTIP       = "Infobulle",
@@ -1112,6 +1112,13 @@ QUESTLOG_COUNT            = "Quetes : |cffffffff%d/%d|r",
 QUESTLOG_COMPLETED        = "Terminees : |cffffffff%d/%d|r",
 QUESTLOG_LEVEL            = "Niveau %s",
 MERCHANT_PAGE_COUNT       = "Page %d sur %d",
+
+-- Niveaux d'objet : statistiques, infobulles, forme courte pres du niveau.
+ITEMLEVEL_TITLE           = "Niveau d'objet",
+ITEMLEVEL_LINE            = "Niveau d'objet %d",
+ITEMLEVEL_SHORT           = "iLvl %d",
+ITEMLEVEL_AVERAGE         = "Moyenne",
+ITEMLEVEL_TIP             = "Niveau d'objet moyen de vos 17 emplacements. Un emplacement vide compte pour 0 ; une arme a deux mains compte pour les deux mains.",
 
 -- Panneau de statistiques du personnage (modern-wow).
 CHARSTATS_CAT_GENERAL     = "General",

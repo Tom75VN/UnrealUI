@@ -1422,7 +1422,7 @@ function W.ZoomCenterPlayer()
   if state.zoom <= MIN_ZOOM and zoom > MIN_ZOOM then TakeBases() end
   state.zoom, state.targetZoom = zoom, zoom
   state.panX = u * state.width - state.winW / zoom / 2
-  state.panY = v * state.height - (state.winH + (state.topInset or 0) / zoom) / 2
+  state.panY = v * state.height - (state.winH + (state.topInset or 0)) / zoom / 2
   Apply()
   state.version = state.version + 1
   return true
@@ -1477,7 +1477,7 @@ function W.ZoomFitCanvas(u0, v0, u1, v1, maxZoom)
   else
     state.panX = (u0 + u1) / 2 * state.width - state.winW / zoom / 2
     state.panY = (v0 + v1) / 2 * state.height -
-                 (state.winH + (state.topInset or 0) / zoom) / 2
+                 (state.winH + (state.topInset or 0)) / zoom / 2
   end
   Apply()
   state.version = state.version + 1

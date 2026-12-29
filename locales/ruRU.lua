@@ -128,7 +128,7 @@ MOVER_LABEL_DURABILITY    = "Прочность брони",
 MOVER_LABEL_PET_FEED      = "Кнопка кормления",
 PET_FEED                  = "Покормить питомца",
 SETTINGS_AUTO_FEED_PET    = "Кормить питомца автоматически",
-SETTINGS_AUTO_FEED_PET_HINT = "Охотник: сам кормит недовольного питомца, пока он не станет довольным, и предупреждает, когда корм закончился",
+SETTINGS_AUTO_FEED_PET_HINT = "Охотник: сам кормит питомца, как только он перестаёт быть счастливым, и предупреждает, когда корм закончился",
 PET_FEED_NO_FOOD          ="Питомец голоден, а корма нет. Купите корм для питомца.",
 MOVER_LABEL_FOCUS         = "Фокус",
 MOVER_LABEL_TOOLTIP       = "Подсказка",
@@ -1129,6 +1129,13 @@ QUESTLOG_COUNT            = "Задания: |cffffffff%d/%d|r",
 QUESTLOG_COMPLETED        = "Выполнено: |cffffffff%d/%d|r",
 QUESTLOG_LEVEL            = "Уровень %s",
 MERCHANT_PAGE_COUNT       = "Страница %d из %d",
+
+-- Уровень предметов: характеристики, подсказки, краткая форма у уровня.
+ITEMLEVEL_TITLE           = "Уровень предметов",
+ITEMLEVEL_LINE            = "Уровень предмета %d",
+ITEMLEVEL_SHORT           = "iLvl %d",
+ITEMLEVEL_AVERAGE         = "Средний",
+ITEMLEVEL_TIP             = "Средний уровень предметов в 17 ячейках снаряжения. Пустая ячейка считается за 0, двуручное оружие — за обе руки.",
 
 -- Боковая панель характеристик персонажа (modern-wow).
 CHARSTATS_CAT_GENERAL     = "Общее",

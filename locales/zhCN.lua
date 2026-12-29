@@ -127,7 +127,7 @@ MOVER_LABEL_DURABILITY    = "护甲耐久度",
 MOVER_LABEL_PET_FEED      = "喂养宠物按钮",
 PET_FEED                  = "喂养宠物",
 SETTINGS_AUTO_FEED_PET    = "自动喂养宠物",
-SETTINGS_AUTO_FEED_PET_HINT = "猎人：宠物不开心时自动喂养直到开心，没有食物时发出提醒",
+SETTINGS_AUTO_FEED_PET_HINT = "猎人：宠物未达到开心状态时自动喂养，没有食物时发出提醒",
 PET_FEED_NO_FOOD          ="你的宠物饿了，但你没有它的食物。请去购买宠物食物。",
 MOVER_LABEL_FOCUS         = "焦点",
 MOVER_LABEL_TOOLTIP       = "鼠标提示",
@@ -1110,6 +1110,13 @@ QUESTLOG_COUNT            = "任务：|cffffffff%d/%d|r",
 QUESTLOG_COMPLETED        = "已完成：|cffffffff%d/%d|r",
 QUESTLOG_LEVEL            = "等级 %s",
 MERCHANT_PAGE_COUNT       = "第 %d 页，共 %d 页",
+
+-- 物品等级：属性栏、物品提示，以及等级旁的简写。
+ITEMLEVEL_TITLE           = "物品等级",
+ITEMLEVEL_LINE            = "物品等级 %d",
+ITEMLEVEL_SHORT           = "装等 %d",
+ITEMLEVEL_AVERAGE         = "平均",
+ITEMLEVEL_TIP             = "17 个装备栏位的平均物品等级。空栏位按 0 计算，双手武器按两只手计算。",
 
 -- 角色窗口属性侧栏（modern-wow）。
 CHARSTATS_CAT_GENERAL     = "综合",

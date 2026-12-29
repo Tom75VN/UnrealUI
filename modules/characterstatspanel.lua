@@ -317,6 +317,17 @@ function SP.StyleLabel(row, title)
   end)
 end
 
+-- A stat's value sits at the row's right; a `big` one (the average item level)
+-- is large and centred under its category bar. Touched on a change of kind only.
+function SP.StyleValue(row, big)
+  big = big and true or false
+  if not row.value or (row.valueBig or false) == big then return end
+  row.valueBig = big
+  local t = SP.Token()
+  U.SetStockFont(row.value, big and t.big.font or t.font.value)
+  pcall(row.value.SetJustifyH, row.value, big and "CENTER" or "RIGHT")
+end
+
 function SP.FillTitle(row, entry)
   row.data = nil
   pcall(row.SetHeight, row, SP.SidebarToken().titles.rowHeight)
@@ -344,7 +355,7 @@ function SP.FillRow(row, entry)
 
   local category = entry.kind == "category"
   row.data = (not category) and entry.row or nil
-  pcall(row.SetHeight, row, category and t.categoryHeight or t.rowHeight)
+  pcall(row.SetHeight, row, SP.EntryHeight(entry))
   SP.SetShown(row.bar, category)
   SP.SetShown(row.title, category)
   SP.SetShown(row.label, not category)
@@ -364,6 +375,8 @@ function SP.FillRow(row, entry)
 
   local data = entry.row
   local estimated = data.estimate and true or false
+  SP.StyleValue(row, data.big)
+  SP.SetShown(row.label, not data.big)
   if row.label then
     pcall(row.label.SetText, row.label, data.label)
     pcall(row.label.SetTextColor, row.label, M.Unpack(t.labelColor))
@@ -375,7 +388,11 @@ function SP.FillRow(row, entry)
     if estimated then right = right - t.mark.width - t.mark.gap end
     pcall(function()
       row.value:ClearAllPoints()
-      row.value:SetPoint("RIGHT", row, "RIGHT", right, t.valueY)
+      if data.big then
+        row.value:SetPoint("CENTER", row.bar, "CENTER", 0, t.valueY)
+      else
+        row.value:SetPoint("RIGHT", row, "RIGHT", right, t.valueY)
+      end
     end)
   end
   SP.SetShown(row.mark, estimated)
@@ -390,6 +407,7 @@ function SP.EntryHeight(entry)
   if entry.kind == "title" then
     return SP.SidebarToken().titles.rowHeight
   end
+  if entry.row and entry.row.big then return t.big.height end
   return t.rowHeight
 end
 

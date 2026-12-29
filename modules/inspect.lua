@@ -56,7 +56,8 @@ local function RefreshClassLine()
       math.floor(b * 255 + 0.5), className)
   end
   pcall(text.SetText, text,
-        U.L("CHARACTER_CLASS_LEVEL", className, tonumber(level)))
+        U.L("CHARACTER_CLASS_LEVEL", className, tonumber(level)) ..
+        U.itemLevel.Suffix(unit))
 end
 
 -- GetInventoryItemQuality is documented for arbitrary unit ids but has not

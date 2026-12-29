@@ -143,17 +143,22 @@ local function ScanSlot(pass, slot)
   end
   -- false/nil are idle state, not the identity of the spell. Identify Auto
   -- Shot even when inactive, independently of its icon or repetition flag.
+  -- IsAttackAction and IsAutoRepeatAction answered false for another spell and
+  -- nil for no spell; the client documentation of 2026-12-10 gives nil for
+  -- both, so nil must not reject a slot: Auto Shot was never found.
   local macro, macroRead = Call("GetActionText", slot)
   if readable and macroRead and not Truthy(macro) then
     local attack, spellRead = Call("IsAttackAction", slot)
-    if spellRead and attack ~= nil and not Truthy(attack) then
+    if spellRead and not Truthy(attack) then
       local name = ActionName(slot)
       if name and W.autoShotNames[name] then
         pass.autoShot = pass.autoShot or slot
       end
       -- Keep generic Shoot as a fallback, but scan all slots for Auto Shot
-      -- first: a hunter can have both actions on the bars.
-      if pass.weapon and repeating ~= nil and
+      -- first: a hunter can have both actions on the bars. A weapon item can
+      -- have the same icon; unlike the spell, it has no range (documented).
+      if pass.weapon and
+         (repeating ~= nil or Truthy((Call("ActionHasRange", slot)))) and
          TextureKey(Call("GetActionTexture", slot)) == pass.weapon then
         pass.shoot = pass.shoot or slot
       end

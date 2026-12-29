@@ -673,7 +673,11 @@ local function CreateCatcher(target)
   local catcher = CreateFrame("Button", nil, button)
   pcall(catcher.SetAllPoints, catcher, button)
   pcall(catcher.EnableMouse, catcher, true)
-  pcall(catcher.RegisterForClicks, catcher, "AnyUp")
+  -- Every button by name: this client does not read "AnyUp" as an alias, and
+  -- it has no click token for the middle button (documented, UIObject:
+  -- RegisterForClicks). That one can only arrive through OnMouseUp below.
+  pcall(catcher.RegisterForClicks, catcher,
+        "LeftButtonUp", "RightButtonUp", "Button4Up", "Button5Up")
 
   local ok, level = pcall(button.GetFrameLevel, button)
   if ok and tonumber(level) then
@@ -705,9 +709,12 @@ local function CreateCatcher(target)
   catcher:SetScript("OnLeave", function()
     if hovered == catcher then SetHovered(nil) end
   end)
-  catcher:SetScript("OnClick", function(a, b)
+  -- A button that raises both scripts is bound once (REPEAT_GUARD).
+  local function Clicked(a, b)
     HandleInput(ResolveInput(a, b), MOUSE_BUTTON)
-  end)
+  end
+  catcher:SetScript("OnClick", Clicked)
+  catcher:SetScript("OnMouseUp", Clicked)
 
   byFrame[catcher] = catcher
   return catcher

@@ -103,7 +103,7 @@ Use `/uui` to open the settings, `/uui unlock` to arrange supported elements, an
 
 ## Version
 
-Current release: **0.20.0**
+Current release: **0.20.1**
 
 [See what changed](CHANGELOG.md).
 

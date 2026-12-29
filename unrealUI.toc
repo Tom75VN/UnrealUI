@@ -2,7 +2,7 @@
 ## Title: |cffffffffUnreal |cfff5ae0aUI
 ## Notes: Unreal Azeroth native UI addon.
 ## Author: Thomas
-## Version: 0.20.0
+## Version: 0.20.1
 ## IconTexture: Interface\AddOns\unrealUI\media\icons\uUI_logo
 ## X-License: MIT
 ## SavedVariables: UnrealUIDB, UnrealUIProfiles, UnrealUIDiagDB, UnrealUIPriceDB, UnrealUICategoryDB, UnrealUIGamepadDB, UnrealUIMailDB
@@ -56,6 +56,7 @@ Database\unit_names_ruRU.lua
 Database\unit_names_zhCN.lua
 Database\unit_reactions.lua
 Database\item_sort.lua
+Database\item_level.lua
 Database\talent_advisor.lua
 core\unitvitals.lua
 core\playercache.lua
@@ -81,6 +82,8 @@ core\style.lua
 core\easing.lua
 core\statusbarfx.lua
 core\itemcompare.lua
+# Item levels (the client gives none): lookup and gear average; both clients.
+core\itemlevel.lua
 # Item set lines on tooltips (the client draws none); both clients.
 core\itemsetdata.lua
 core\itemsets.lua
@@ -132,6 +135,8 @@ core\radial.lua
 core\radialhud.lua
 # The Hunter's one-tap Feed button. Needs core\petfood.lua.
 core\petfeed.lua
+# The zone name on entering a zone, which the client draws twice: both clients.
+core\zonetext.lua
 # Chat history kept across /reload: the store, both clients.
 core\chathistory.lua
 # The chat input opens on the open tab's channel: both clients.

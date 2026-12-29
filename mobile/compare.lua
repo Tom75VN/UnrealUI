@@ -56,6 +56,7 @@ function cp.Build()
   cp.probe:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
   cp.probe:SetAlpha(0)
   cp.text = dt.NewText(frame, cp.size, cp.pitch)
+  cp.level = frame:GetFrameLevel()
 end
 
 -- A tap closes the panel; a drag that scrolled its text does not.
@@ -249,8 +250,21 @@ end
 -- ---------------------------------------------------------------------------
 -- Placement
 -- ---------------------------------------------------------------------------
+-- The standalone bag shares this panel's strata at a higher level, and hid it
+-- wherever the two overlap (player report 2026-12-29): beside the item panel it
+-- goes over the whole bag. Other hosts keep the level it was built with.
+function cp.Raise()
+  local level = cp.level
+  if cp.host == dt.panel then level = math.max(level, bw.TopLevel(bw.frame, 1) + 2) end
+  if cp.frame:GetFrameLevel() == level then return end
+  bw.SetLevel(level, cp.frame, cp.text.list.frame)
+  dt.LevelText(cp.text)
+end
+
 -- Beside the host, tops level: on the preferred side when the screen has room
 -- there, else on the other, else on the roomier one; raised to stay on screen.
+-- A side short of room by no more than the gap and the item panel's empty
+-- margin still counts: the panel then stops at the screen's edge.
 -- Per frame, since a host just shown may not be measurable yet.
 function cp.Follow()
   local host, frame = cp.host, cp.frame
@@ -264,7 +278,9 @@ function cp.Follow()
   local own = frame:GetEffectiveScale()
   if not (scale and left and right and top and edge and own) then return end
 
-  local need = (cp.width + cp.gap) * bw.k * own
+  local full = (cp.width + cp.gap) * bw.k * own
+  local spare = host == dt.panel and (cp.gap + dt.pad) * bw.k * own or 0
+  local need = full - spare
   local roomLeft = left * scale
   local roomRight = edge * UIParent:GetEffectiveScale() - right * scale
   local toRight = cp.preferRight
@@ -272,16 +288,19 @@ function cp.Follow()
   elseif not toRight and roomLeft < need then toRight = roomRight >= need or roomRight > roomLeft
   end
   local lift = math.max(0, cp.height - top * scale / own)
+  local short = math.min(spare, math.max(0, full - (toRight and roomRight or roomLeft)))
+  local gap = cp.gap * bw.k - short / own
 
-  local place = tostring(toRight) .. ":" .. math.floor(lift + 0.5)
+  local place = tostring(toRight) .. ":" .. math.floor(lift + 0.5) .. ":" .. math.floor(gap + 0.5)
   if cp.place == place and cp.placedHost == host then return end
   frame:SetAlpha(1)
   cp.place, cp.placedHost = place, host
+  cp.Raise()
   frame:ClearAllPoints()
   if toRight then
-    frame:SetPoint("TOPLEFT", host, "TOPRIGHT", cp.gap * bw.k, lift)
+    frame:SetPoint("TOPLEFT", host, "TOPRIGHT", gap, lift)
   else
-    frame:SetPoint("TOPRIGHT", host, "TOPLEFT", -cp.gap * bw.k, lift)
+    frame:SetPoint("TOPRIGHT", host, "TOPLEFT", -gap, lift)
   end
 end
 

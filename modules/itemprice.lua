@@ -694,6 +694,19 @@ function U.ShowLootItemPrice(slot)
                         link, name, nil, quality, count)
 end
 
+-- For a caller adding lines to a shown tooltip (core/itemsets.lua): the Classic
+-- price row comes off with its height, and returns below the new lines.
+function U.SuspendItemPrice(tip)
+  if not classicPrice.active or classicPrice.tip ~= tip then return false end
+  classicPrice.Hide()
+  return true
+end
+
+function U.ResumeItemPrice(tip)
+  local ok, err = pcall(Append, tip)
+  if not ok then U.Debug("itemprice resume: " .. tostring(err)) end
+end
+
 function U.HideItemPrice()
   U.HideMoneyRows()
   classicPrice.Hide()

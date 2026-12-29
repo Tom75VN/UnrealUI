@@ -920,7 +920,9 @@ local function OnMouseDown(a1, a2)
   if type(a1) == "string" then which = a1 end
   state.justDragged = false
   state.pressed = true
-  -- A press catches a gliding map.
+  -- A press catches a gliding map. Its release only stops the map: taken for a
+  -- click, it opened the zone under the cursor (user report, 2026-12-29).
+  state.noClick = state.gliding and (which == nil or which == "LeftButton")
   if state.gliding then
     state.gliding = false
     state.version = state.version + 1
@@ -959,8 +961,11 @@ local function WrapMouseUp(button)
   local ok, previous = pcall(button.GetScript, button, "OnMouseUp")
   if not ok then return end
   pcall(button.SetScript, button, "OnMouseUp", function(a1, a2, a3, a4, a5)
-    local dragged, pressed = state.dragging, state.pressed
+    -- A move since the last frame may be the whole drag.
+    if state.down then U.WorldMapZoomDragging() end
+    local dragged, pressed, noClick = state.dragging, state.pressed, state.noClick
     state.down, state.dragging, state.pressed = false, false, false
+    state.noClick = false
     if dragged then
       state.justDragged = true
       -- A glide bumps the version when it stops.
@@ -968,7 +973,7 @@ local function WrapMouseUp(button)
       return
     end
     -- Touch taps do not always send their press.
-    if not pressed and not U.IsMobileClient() then return end
+    if noClick or not pressed and not U.IsMobileClient() then return end
     if previous then previous(a1, a2, a3, a4, a5) end
   end)
 end
@@ -1104,7 +1109,9 @@ local function Drive()
   -- The map was closed (the driver does not tick then): motion ends at once
   -- instead of resuming on the next open.
   if not last or now - last > OPEN_TICK_SECONDS then
-    -- A press whose release went unseen while the map was closed.
+    -- A press whose release went unseen while the map was closed. A long frame
+    -- reads the same: the release still to come is not a click.
+    if state.down or state.dragging then state.noClick = true end
     state.down, state.dragging = false, false
     if state.installed then StopMotion() end
     last = now

@@ -7,7 +7,8 @@
 -- Junk); A presses the glowing one (an A glyph sits on its corner); LB / RB
 -- switch to the Merchant / Buyback tab (their glyphs sit on the tabs); B
 -- closes the filter list, then the item's panel, then the window. An open item
--- panel takes the focus (Buy / Buy Back, Link), as the filter list does.
+-- panel takes the focus (Buy / Buy Back, Link, Try on), as the filter list does;
+-- so does the 3D preview Try on opens, and B there returns to the panel.
 --
 -- D-pad Right past the window's last button crosses into the docked Inventory:
 -- windowpad.lua then walks it (or its item panel or "..." menu) and A, so an
@@ -69,8 +70,10 @@ function MP.Owns(node)
   if mc.frame == nil then return false end
   if MP.DP.Under(node, mc.frame) then return true end
   -- A row's item panel is a child of the Inventory (MP.Panel).
-  local detail = not MP.side and MP.Active() and MP.Panel()
-  return detail and MP.DP.Under(node, detail.panel) or false
+  if MP.side or not MP.Active() then return false end
+  local detail, preview = MP.Panel(), MP.Preview()
+  return (detail and MP.DP.Under(node, detail.panel))
+    or (preview and MP.DP.Under(node, preview.panel)) or false
 end
 table.insert(MP.M.padGlow.claims, MP.Owns)
 
@@ -208,7 +211,7 @@ function MP.BagEscape()
   if not MP.Active() or not MP.CursorOn() then return false end
   if MP.side then
     MP.BagBack()
-  elseif MP.Panel() then
+  elseif MP.Panel() or MP.Preview() then
     MP.Back()
   else
     return false
@@ -231,10 +234,11 @@ function MP.AtLeftEdge()
   return not (inside and wp.Next(from, "DL", nil, box))
 end
 
--- A finger or the pad has the item panel or the filter list open over the screen.
+-- A finger or the pad has the item panel, its 3D preview or the filter list open
+-- over the screen.
 function MP.Covered()
   local mc = MP.mc
-  return (MP.Panel() or (mc.filterPanel and MP.DP.Truthy(mc.filterPanel:IsShown()))) and true or false
+  return (MP.Panel() or MP.Preview() or (mc.filterPanel and MP.DP.Truthy(mc.filterPanel:IsShown()))) and true or false
 end
 
 -- LT / RT (windowpad.lua WP.Switch): the merchant, or the docked Inventory.
@@ -280,8 +284,16 @@ function MP.Panel()
   return MP.DP.Truthy(detail.panel:IsVisible()) and detail or nil
 end
 
+-- The 3D preview (dressup.lua) of a merchant row while it is open, else nil. It
+-- stands in for the item panel, which is hidden then.
+function MP.Preview()
+  local mc, detail = MP.mc, MP.M.bags.detail
+  if not mc.selected or not detail or not detail.Previewing() then return nil end
+  return detail.ShowsVendor(mc.tab, mc.selected) and MP.M.dressUp or nil
+end
+
 -- The frames the D-pad can reach, top to bottom, left to right: the filter
--- list or the item panel alone while one is open, else the whole window. Buttons that cannot be
+-- list, the item panel or its preview's X alone while one is open, else the whole window. Buttons that cannot be
 -- pressed now (a dimmed Buy) stay in the list so the focus does not jump.
 function MP.Items()
   local mc, DP = MP.mc, MP.DP
@@ -299,6 +311,9 @@ function MP.Items()
     local detail = MP.Panel()
     Add(detail.buy)
     Add(detail.link)
+    Add(detail.tryOn)
+  elseif MP.Preview() then
+    Add(MP.Preview().closeButton)
   else
     Add(mc.merchantTab)
     Add(mc.buybackTab)
@@ -498,9 +513,10 @@ end
 function MP.Show(pad, frame)
   if pad.frame ~= frame then
     pad.frame = frame
-    -- The item panel is a strata above the window the glow belongs to.
-    local detail = MP.Panel()
-    local strata = detail and detail.strata or MP.mc.frame:GetFrameStrata()
+    -- The item panel and its preview are a strata above the window the glow
+    -- belongs to.
+    local detail = MP.M.bags.detail
+    local strata = (MP.Panel() or MP.Preview()) and detail.strata or MP.mc.frame:GetFrameStrata()
     pad.glow.holder:SetFrameStrata(strata)
     pad.focus:SetFrameStrata(strata)
     pad.focus:ClearAllPoints()
@@ -605,18 +621,22 @@ function MP.Move(id)
   end
   if to then
     MP.frame = items[to].frame
-  elseif id == "DR" and not MP.Panel() and not (MP.mc.filterPanel
-      and MP.DP.Truthy(MP.mc.filterPanel:IsShown())) then
+  elseif id == "DR" and not MP.Covered() then
     MP.EnterBags()
   end
 end
 
--- B: the filter list first, then the item's panel, then the window.
+-- B: the filter list first, then the 3D preview, the item's panel, the window.
 function MP.Back()
   local mc = MP.mc
   if mc.filterPanel and MP.DP.Truthy(mc.filterPanel:IsShown()) then
     mc.CloseFilter()
     MP.frame = nil
+  elseif MP.Preview() then
+    -- Back to the item's panel, on its Try on.
+    MP.backAt = GetTime()
+    MP.Preview().Hide()
+    MP.frame = MP.M.bags.detail.tryOn
   elseif mc.selected and MP.M.bags.detail.ShowsVendor(mc.tab, mc.selected) then
     -- The same B reaches the client's Escape, which would close the window too.
     MP.backAt = GetTime()
@@ -654,9 +674,9 @@ function MP.Handle(id, down)
   elseif id == "DU" or id == "DD" or id == "DL" or id == "DR" then
     MP.Move(id)
   end
-  -- An A that opened a panel leaves the client's cursor where it is until the
-  -- next tick, so the same press cannot reach Buy.
-  if id == "A" and MP.Panel() then return true end
+  -- An A that opened a panel or the preview leaves the client's cursor where it
+  -- is until the next tick, so the same press cannot reach Buy or the X.
+  if id == "A" and (MP.Panel() or MP.Preview()) then return true end
   local ok, why = pcall(MP.Update)
   if not ok then MP.Debug("merchant pad: " .. tostring(why)) end
   return true

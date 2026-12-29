@@ -261,6 +261,17 @@ function SD.InterfaceItems()
     })
   end
   -- The same saved value as the desktop checkbox (modules/settings.lua).
+  table.insert(items, {
+    kind = "toggle", key = "autoAttack",
+    title = SD.UL("SETTINGS_AUTO_ATTACK"), desc = SD.L("SET_AUTO_ATTACK_HINT"),
+    get = function()
+      return SD.U.ModuleConfig("autoattack", { enabled = false }).enabled and true or false
+    end,
+    set = function(value)
+      SD.U.ModuleConfig("autoattack", { enabled = false }).enabled = value and true or false
+    end,
+  })
+  -- The same saved value as the desktop checkbox (modules/settings.lua).
   -- Width and height are on the bar's own Edit Mode panel (modules/swingbar.lua).
   table.insert(items, {
     kind = "toggle", key = "swingBar",

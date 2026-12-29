@@ -9,9 +9,10 @@
 --     (mobile/scroll.lua): its Section header with the fold mark (a tap folds
 --     it in the client's list too), striped rows with the Stats page's label
 --     colour, a bar at the right, and the journal's MinimalScrollBar.
---     A tap on a faction tracks it (green name) for the HUD's reputation bar
---     (mobile/xpbar.lua); another tap stops (SetWatchedFactionIndex,
---     DOCUMENTED_NOT_RUNTIME_VERIFIED).
+--     A tap on a faction opens its panel over the list (user request
+--     2026-12-29): description and the desktop's three options, At War, Move
+--     to Inactive and tracking (green name) for the HUD's reputation bar
+--     (mobile/xpbar.lua). modules/characterreputation.lua is the desktop's.
 --   Honor: the Stats page's three columns of sections; the rank's badge sits
 --     at the Rank title's right.
 --
@@ -22,7 +23,8 @@
 --
 -- Client calls, DOCUMENTED_NOT_RUNTIME_VERIFIED on mobile (documentation.json
 -- Faction / Skill / Honor): GetNumFactions, GetFactionInfo,
--- Expand/CollapseFactionHeader, GetNumSkillLines, GetSkillLineInfo (as
+-- Expand/CollapseFactionHeader, FactionToggleAtWar, IsFactionInactive,
+-- SetFactionInactive / SetFactionActive, SetWatchedFactionIndex, GetNumSkillLines, GetSkillLineInfo (as
 -- mobile/professions.lua reads it), Expand/CollapseSkillHeader, UnitPVPRank,
 -- GetPVPRankInfo (given "player": its side key is wrong when omitted),
 -- GetPVPRankProgress, GetPVP{Session,Yesterday,ThisWeek,LastWeek,Lifetime}Stats.
@@ -49,6 +51,12 @@ local P = {
     ROW_TEXT_X = 22, ROW_SIZE = 28,
     BAR_WIDTH = 470, BAR_HEIGHT = 34, BAR_RIGHT = 18, BAR_SIZE = 22,
     EMPTY_SIZE = 30,
+    -- The faction panel, over the list's right side.
+    DETAIL_WIDTH = 580, DETAIL_PAD = 30, DETAIL_CLOSE = 60, DETAIL_CLOSE_EDGE = 16,
+    DETAIL_NAME_Y = 46, DETAIL_NAME_SIZE = 34, DETAIL_TEXT_Y = 88, DETAIL_TEXT_SIZE = 25,
+    DETAIL_GAP = 20, DETAIL_ROW = 76, DETAIL_ROW_GAP = 8, DETAIL_LABEL_SIZE = 28,
+    DETAIL_LABEL_X = 18, DETAIL_SWITCH_WIDTH = 88, DETAIL_SWITCH_HEIGHT = 44,
+    DETAIL_SHADE = 0.6, DETAIL_DIM = 0.35,
   },
   -- The bar frame in its 128x32 file: 99x15 texels from (1, 1), 6-texel
   -- caps; the bed and fill stop 2 texels inside it.
@@ -82,6 +90,13 @@ function P.StandingLabel(standing)
   return CH.L("STANDING_" .. standing)
 end
 
+-- The client's own option name, else ours.
+function P.OptionLabel(global, key)
+  local label = global and getglobal(global)
+  if type(label) == "string" and label ~= "" then return label end
+  return CH.L(key)
+end
+
 function P.RankName(rank, unit)
   rank = tonumber(rank) or 0
   if rank <= 0 then return nil end
@@ -94,7 +109,8 @@ end
 
 -- Rows: { kind = "header", index, name, collapsed } or { kind = "entry",
 -- nth (place under its header), name, color, share (nil: no bar), text,
--- barColor }.
+-- barColor }; a faction's also has faction (its row index), description,
+-- watched, atWar and canWar.
 function P.ReadFactions()
   local list = {}
   local ok, count = CH.Call("GetNumFactions")
@@ -102,7 +118,7 @@ function P.ReadFactions()
   local nth = 0
   local i
   for i = 1, count do
-    local okRow, name, _, standing, low, high, value, atWar, _, header, collapsed, watched =
+    local okRow, name, description, standing, low, high, value, atWar, canWar, header, collapsed, watched =
       CH.Call("GetFactionInfo", i)
     if okRow and type(name) == "string" and name ~= "" then
       if P.Flag(header) then
@@ -120,12 +136,13 @@ function P.ReadFactions()
           share = (value - low) / span
           text = text .. "   " .. P.Count(value - low) .. " / " .. P.Count(span)
         end
-        watched = P.Flag(watched)
+        watched, atWar = P.Flag(watched), P.Flag(atWar)
         table.insert(list, {
           kind = "entry", nth = nth, name = name, share = share, text = text,
           barColor = P.STANDING_COLOR[standing],
-          color = watched and CH.COLOR.up or P.Flag(atWar) and CH.COLOR.down or nil,
-          faction = i, watched = watched,
+          color = watched and CH.COLOR.up or atWar and CH.COLOR.down or nil,
+          faction = i, watched = watched, atWar = atWar, canWar = P.Flag(canWar),
+          description = type(description) == "string" and description or "",
         })
       end
     end
@@ -416,13 +433,13 @@ function P.List:DrawEntry(ch, row, entry, top)
   CH.Fit(row.label, entry.name, s.ROW_SIZE, right - s.ROW_TEXT_X - 20, entry.color or CH.COLOR.label)
   CH.Pin(row.label, "LEFT", row, "LEFT", s.ROW_TEXT_X, 0)
   P.DrawBar(row.bar, row, barX, (s.ROW - s.BAR_HEIGHT) / 2, entry)
-  row.uuiSubject = entry.faction and
-    { kind = "watch", index = entry.faction, watched = entry.watched } or nil
+  row.uuiSubject = entry.faction and { kind = "faction", name = entry.name } or nil
 end
 
 function P.List:Draw(ch)
   local s = P.SPEC
   local entries = self.Read()
+  self.entries = entries
   local items = {}
   local top = 0
   local total = table.getn(entries)
@@ -507,18 +524,188 @@ function P.List:OnTap(ch, subject)
     if self.list:TapBlocked() then return false end
     self.Toggle(subject.index, subject.collapsed)
     return true
-  elseif subject.kind == "watch" then
-    if self.list:TapBlocked() then return false end
-    CH.Call("SetWatchedFactionIndex", subject.watched and 0 or subject.index)
-    local xp = UnrealUIMobile.xpBar
-    if xp then pcall(xp.Apply) end
-    return true
   end
   return false
 end
 
-P.NewList("reputation", "Reputation", P.ReadFactions, P.ToggleFaction, "REPUTATION_EMPTY")
+local R = P.NewList("reputation", "Reputation", P.ReadFactions, P.ToggleFaction, "REPUTATION_EMPTY")
+P.Reputation = R
 P.NewList("skills", "Skills", P.ReadSkills, P.ToggleSkill, "SKILLS_EMPTY")
+
+-- Faction panel -----------------------------------------------------------------------
+
+-- `R.selected` is the faction's name: a fold or an inactive toggle moves every
+-- row index after it. A faction no longer listed (its header folded) closes the
+-- panel, as on the desktop.
+R.OPTIONS = {
+  { key = "atWar", global = "AT_WAR", label = "REPUTATION_AT_WAR" },
+  { key = "inactive", global = "MOVE_TO_INACTIVE", label = "REPUTATION_INACTIVE" },
+  -- Not the client's "Show as Experience Bar": here it is a bar of its own.
+  { key = "watched", label = "REPUTATION_WATCH" },
+}
+
+function R.Find(entries, name)
+  local n
+  for n = 1, table.getn(entries or {}) do
+    if entries[n].faction and entries[n].name == name then return entries[n] end
+  end
+  return nil
+end
+
+function R.Inactive(entry)
+  local ok, value = UnrealUIMobile.CallGlobal("IsFactionInactive", entry.faction)
+  return ok and P.Flag(value)
+end
+
+function R:Build(ch, content)
+  if not P.List.Build(self, ch, content) then return false end
+  local Client = ch.Client
+  -- Darkens the list; a tap on it closes the panel.
+  local veil = CH.Button("ReputationDetailVeil", self.panel)
+  local detail = Client.CreateMobileJournalPanel(CH.NAME .. "ReputationDetail", self.panel, 24)
+  if not veil or not detail then return false end
+  Client.RaiseMobileJournalObject(veil, self.panel, 20)
+  veil.uuiPadSkip = true
+  veil.uuiAction, veil.uuiSubject = "page", { kind = "dismiss" }
+  veil.shade = CH.Texture(veil, "ARTWORK", CH.WHITE)
+  Client.SetMapDrawerColor(veil.shade, { 0, 0, 0, P.SPEC.DETAIL_SHADE })
+  self.veil, self.detail = veil, detail
+
+  pcall(detail.EnableMouse, detail, true)
+  detail.uuiPadModal = function() R:CloseDetail() end
+  detail.border = Client.BuildMobileJournalFrame(detail, "BORDER", "Content_Tile")
+  detail.name = CH.Label(detail, "GameFontNormalLarge")
+  detail.text = CH.Label(detail)
+  detail.close = CH.Button("ReputationDetailClose", detail)
+  if detail.close then
+    detail.close.uuiAction, detail.close.uuiSubject = "page", { kind = "dismiss" }
+    detail.close.art = Client.AddMobileJournalArt(detail.close, "ARTWORK", "Close")
+    CH.Cover(detail.close.art, detail.close)
+  end
+  detail.rows = {}
+  local n
+  for n = 1, table.getn(R.OPTIONS) do
+    local row = CH.Button("ReputationDetailOption" .. n, detail)
+    if not row then return false end
+    row.uuiAction, row.uuiSubject = "page", { kind = "option", key = R.OPTIONS[n].key }
+    row.stripe = CH.Texture(row, "BACKGROUND", CH.WHITE)
+    Client.SetMapDrawerColor(row.stripe, CH.COLOR.stripe)
+    CH.Cover(row.stripe, row)
+    row.label = CH.Label(row)
+    row.switch = CH.Texture(row, "ARTWORK")
+    detail.rows[n] = row
+  end
+  self:CloseDetail()
+  return true
+end
+
+function R:Layout(ch, width, height)
+  P.List.Layout(self, ch, width, height)
+  CH.Cover(self.veil, self.panel)
+  CH.Cover(self.veil.shade, self.veil)
+end
+
+function R:CloseDetail()
+  self.selected = nil
+  CH.Show(self.veil, false)
+  CH.Show(self.detail, false)
+end
+
+function R:Show(ch, shown)
+  P.List.Show(self, ch, shown)
+  if not shown and self.selected then self:CloseDetail() end
+end
+
+-- The list stays still behind the panel.
+function R:Step()
+  if not self.selected then P.List.Step(self) end
+end
+
+function R:Draw(ch)
+  P.List.Draw(self, ch)
+  if self.selected then self:DrawDetail(ch) end
+end
+
+function R:DrawDetail(ch)
+  local entry = R.Find(self.entries, self.selected)
+  if not entry then
+    self:CloseDetail()
+    return
+  end
+  local s, Client, detail = P.SPEC, ch.Client, self.detail
+  local colors = Client.MOBILE_JOURNAL.COLOR
+  local width, pad = s.DETAIL_WIDTH, s.DETAIL_PAD
+  local inner = width - pad * 2
+  CH.Fit(detail.name, entry.name, s.DETAIL_NAME_SIZE,
+    width - pad - s.DETAIL_CLOSE - s.DETAIL_CLOSE_EDGE * 2, CH.COLOR.gold)
+  CH.Pin(detail.name, "LEFT", detail, "TOPLEFT", pad, -s.DETAIL_NAME_Y)
+  CH.At(detail.close, width - s.DETAIL_CLOSE_EDGE - s.DETAIL_CLOSE, s.DETAIL_CLOSE_EDGE,
+    s.DETAIL_CLOSE, s.DETAIL_CLOSE, detail)
+
+  local y = s.DETAIL_TEXT_Y
+  CH.Show(detail.text, entry.description ~= "")
+  if entry.description ~= "" and detail.text then
+    Client.SizeMobileJournalLabel(detail.text, CH.S(s.DETAIL_TEXT_SIZE))
+    local tall = Client.WrapMobileJournalLabel(detail.text, entry.description, CH.S(inner))
+    Client.SetMapDrawerColor(detail.text, colors.cream)
+    CH.Pin(detail.text, "TOPLEFT", detail, "TOPLEFT", pad, -y)
+    y = y + math.max(s.DETAIL_TEXT_SIZE, tall / (CH.s or 1)) + s.DETAIL_GAP
+  end
+
+  local on = { atWar = entry.atWar, watched = entry.watched, inactive = R.Inactive(entry) }
+  local n
+  for n = 1, table.getn(R.OPTIONS) do
+    local option, row = R.OPTIONS[n], detail.rows[n]
+    local live = option.key ~= "atWar" or entry.canWar
+    CH.At(row, pad, y, inner, s.DETAIL_ROW, detail)
+    CH.Fit(row.label, P.OptionLabel(option.global, option.label), s.DETAIL_LABEL_SIZE,
+      inner - s.DETAIL_LABEL_X * 3 - s.DETAIL_SWITCH_WIDTH,
+      not live and colors.muted or option.key == "atWar" and CH.COLOR.down or CH.COLOR.label)
+    CH.Pin(row.label, "LEFT", row, "LEFT", s.DETAIL_LABEL_X, 0)
+    CH.SetTexture(row.switch, CH.MOBILE .. "quick-drawer-toggle-" .. (on[option.key] and "on" or "off"))
+    Client.SetMapDrawerColor(row.switch, { 1, 1, 1, live and 1 or s.DETAIL_DIM })
+    Client.SetObjectSize(row.switch, CH.S(s.DETAIL_SWITCH_WIDTH), CH.S(s.DETAIL_SWITCH_HEIGHT))
+    CH.Pin(row.switch, "RIGHT", row, "RIGHT", -s.DETAIL_LABEL_X, 0)
+    y = y + s.DETAIL_ROW + s.DETAIL_ROW_GAP
+  end
+
+  CH.At(detail, self.width - s.PAD_X - width, s.PAD_TOP, width, y - s.DETAIL_ROW_GAP + pad, self.panel)
+  Client.LayMobileJournalFrame(detail.border, detail, CH.S(Client.MOBILE_JOURNAL.FRAME_UNIT))
+  CH.Show(self.veil, true)
+  CH.Show(detail, true)
+end
+
+-- The row index is read again just before the call.
+function R:SetOption(key)
+  local entry = R.Find(P.ReadFactions(), self.selected)
+  if not entry then return end
+  local Call = UnrealUIMobile.CallGlobal
+  if key == "atWar" then
+    if entry.canWar then Call("FactionToggleAtWar", entry.faction) end
+  elseif key == "inactive" then
+    Call(R.Inactive(entry) and "SetFactionActive" or "SetFactionInactive", entry.faction)
+  elseif key == "watched" then
+    Call("SetWatchedFactionIndex", entry.watched and 0 or entry.faction)
+    local xp = UnrealUIMobile.xpBar
+    if xp then pcall(xp.Apply) end
+  end
+end
+
+function R:OnTap(ch, subject)
+  local kind = type(subject) == "table" and subject.kind
+  if kind == "faction" then
+    if self.list:TapBlocked() then return false end
+    self.selected = subject.name
+    return true
+  elseif kind == "dismiss" then
+    self:CloseDetail()
+    return false
+  elseif kind == "option" then
+    self:SetOption(subject.key)
+    return true
+  end
+  return P.List.OnTap(self, ch, subject)
+end
 
 -- Honor page --------------------------------------------------------------------------
 
