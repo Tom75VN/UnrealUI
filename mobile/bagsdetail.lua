@@ -1527,9 +1527,8 @@ function dt.Split()
   bw.Refresh()
 end
 
-function dt.Chat()
-  local link = dt.Link()
-  if not link then return end
+-- Puts a link in the chat input, opened when it is not.
+function dt.SendLink(link)
   local edit = M.G("ChatFrameEditBox")
   local shown = false
   if edit then
@@ -1539,6 +1538,17 @@ function dt.Chat()
   if shown and pcall(edit.Insert, edit, link) then return end
   if M.CallGlobal("ChatFrame_OpenChat", link) then return end
   M.Print(M.L("BAGS_DETAIL_LINK_NO_CHAT"))
+end
+
+-- The window goes first, so the chat is in view (user request, 2026-12-30). Not
+-- a trade or a letter being written: closing those would cancel them.
+function dt.Chat()
+  local link = dt.Link()
+  if not link then return end
+  local mail, trade = M.mailWindow, M.tradeWindow
+  dt.Close()
+  if not (mail and mail.Writing()) and not (trade and trade.IsOpen()) then bw.Dismiss() end
+  dt.SendLink(link)
 end
 
 function dt.Move()

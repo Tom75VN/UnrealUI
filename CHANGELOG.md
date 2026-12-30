@@ -4,6 +4,38 @@ Player-visible UnrealUI changes, newest first. Keep every bullet short, clear an
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-12-30
+
+### Added
+
+#### Desktop
+
+- World map: on Unreal Map's seamless map, point at any zone to see its name and level range. Update Unreal Map too.
+
+#### Mobile
+
+- "Try on": preview mounts and pets in 3D, from chat links and your bags.
+
+### Changed
+
+#### Mobile
+
+- Item links: linking an item closes the window, so you see the chat right away.
+- Item links: "Paste into chat" now looks like the other buttons.
+
+### Fixed
+
+- Chat: clicking the same item link again repeated its "Item Level" line.
+
+#### Desktop
+
+- World map: the cursor coordinates were cut off.
+
+#### Mobile
+
+- Chat: available default channels, including LookingForGroup, join automatically.
+- Chat: "Try on" covered the "Paste into chat" button of a clicked item link.
+
 ## [0.20.1] - 2026-12-29
 
 ### Added

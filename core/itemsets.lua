@@ -283,11 +283,13 @@ function S.Fit(lines, room)
   return lines
 end
 
--- Whether the header is on the tooltip.
-function S.Find(name, header, count)
+-- Whether the line is on the tooltip; without `text`, any set header (its worn
+-- count may have changed since it was written).
+function S.Find(state, text, count)
   local i
   for i = 2, count do
-    if U.TooltipLineText(name, "Left", i) == header then return true end
+    local line = S.Text(state, i)
+    if line and (line == text or not text and S.headers[line]) then return true end
   end
   return false
 end
@@ -312,9 +314,10 @@ function S.SetEntries(state, item)
   return state.set
 end
 
--- Adds the lines to a shown tooltip, once per filling. `fresh`: called from a
--- setter, whose filling cannot hold them yet.
-function S.Apply(name, fresh)
+-- Adds the lines to a shown tooltip, once per filling. Always looked for first,
+-- after a setter too: clicking the same chat link again leaves the lines of the
+-- open window in place (user screenshot, 2026-12-30).
+function S.Apply(name)
   local state = S.watched[name]
   local tip = state and state.tip
   if not tip then return end
@@ -332,11 +335,11 @@ function S.Apply(name, fresh)
   local i
   for i = table.getn(add), 1, -1 do table.remove(add) end
   local level = S.LevelEntry(state, item)
-  if level and count < S.LAST and (fresh or not S.Find(name, level.text, count)) then
+  if level and count < S.LAST and not S.Find(state, level.text, count) then
     table.insert(add, level)
   end
   local set = S.SetEntries(state, item)
-  if set and (fresh or not S.Find(name, set[2].text, count)) then
+  if set and not S.Find(state, nil, count) then
     set = S.Fit(set, S.LAST - count - table.getn(add))
     for i = 1, table.getn(set) do table.insert(add, set[i]) end
   end
@@ -367,7 +370,7 @@ function S.HookSetters(name, tip)
   if type(hooksecurefunc) ~= "function" then return end
   local function Filled()
     S.Forget(name)
-    S.Apply(name, true)
+    S.Apply(name)
   end
   local i
   for i = 1, table.getn(S.SETTERS) do

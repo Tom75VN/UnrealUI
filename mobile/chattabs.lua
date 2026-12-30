@@ -65,6 +65,9 @@ local TB = {
   },
   typeKind = {},      -- chat type -> kind
   channels = 20,      -- CHANNEL1..n are numbered channels
+  defaultChannels = { "general", "trade", "localdefense", "worlddefense", "lookingforgroup" },
+  defaultJoined = {}, -- remember joins this session, including channels later left
+  defaultJoinUpdate = "mobilechat.defaultchannels",
   gold = { 1.00, 0.82, 0.00 },
   light = { 0.96, 0.92, 0.82 },
   dim = { 0.80, 0.76, 0.66 },
@@ -174,6 +177,61 @@ function TB.Joined()
     end
   end
   return list
+end
+
+-- Ask in desktop order. The client assigns the actual slash-command numbers.
+function TB.JoinDefaults()
+  local available = { pcall(EnumerateServerChannels) }
+  local names, joined = {}, {}
+  local n
+  if available[1] then
+    for n = 2, table.getn(available) do
+      local key = TB.ChannelKey(available[n])
+      if key then names[key] = available[n] end
+    end
+  end
+  local list = TB.Joined()
+  for n = 1, table.getn(list) do
+    if list[n].id > 0 then joined[list[n].key] = true end
+  end
+
+  local complete, retry = true, not next(names)
+  for n = 1, table.getn(TB.defaultChannels) do
+    local key = TB.defaultChannels[n]
+    if not TB.defaultJoined[key] then
+      if joined[key] then
+        TB.defaultJoined[key] = true
+      elseif names[key] then
+        local ok, id = pcall(JoinChannelByName, names[key])
+        id = tonumber(id)
+        if ok and id and id > 0 then
+          TB.defaultJoined[key] = true
+        else
+          retry = true
+        end
+      end
+      if not TB.defaultJoined[key] then complete = false end
+    end
+  end
+
+  TB.defaultJoinAttempts = TB.defaultJoinAttempts + 1
+  if complete or not retry or TB.defaultJoinAttempts >= 3 then
+    TB.defaultJoinComplete, TB.defaultJoinAttempts = complete, nil
+    M.UnregisterUpdate(TB.defaultJoinUpdate)
+  end
+end
+
+function TB.WaitForDefaultChannels()
+  -- The world-entry event can see GetTime() at zero. Start on a rendered frame.
+  if GetTime() > 0 then M.RegisterUpdate(TB.defaultJoinUpdate, 5, TB.JoinDefaults) end
+end
+
+function TB.StartDefaultJoin()
+  if TB.defaultJoinComplete or TB.defaultJoinAttempts then return end
+  if type(EnumerateServerChannels) ~= "function" or type(JoinChannelByName) ~= "function"
+    or type(GetChannelList) ~= "function" then return end
+  TB.defaultJoinAttempts = 0
+  M.RegisterUpdate(TB.defaultJoinUpdate, 0, TB.WaitForDefaultChannels)
 end
 
 -- A channel line's kind with its channel, else plain "channel".
@@ -1094,7 +1152,14 @@ end
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("VARIABLES_LOADED")
 loader:RegisterEvent("PLAYER_ENTERING_WORLD")
+pcall(loader.RegisterEvent, loader, "ZONE_CHANGED_NEW_AREA")
 loader:SetScript("OnEvent", function()
+  if event == "ZONE_CHANGED_NEW_AREA" then
+    -- Trade may first become available after entering a city.
+    TB.StartDefaultJoin()
+    return
+  end
+  if event == "PLAYER_ENTERING_WORLD" then TB.StartDefaultJoin() end
   TB.Wrap()
   if TB.loaded then return end
   TB.loaded = true

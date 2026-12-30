@@ -414,7 +414,7 @@ local function PinnedSpecs()
   local layout = M.worldMapWindow or {}
   pinnedSpecs = {
     { name = "UnrealUIWorldMapZoneLabel", point = "TOP", relativePoint = "TOP",
-      x = 0, y = layout.zoneLabelY or 0 },
+      x = 0, y = layout.zoneLabelY or 0, onWindow = true },
     { name = "UnrealUIWorldMapCursorCoordinates", point = "TOPLEFT",
       relativePoint = "TOPLEFT", x = 8, y = -8 },
     { name = "UnrealUIWorldMapMinimizeButton", point = "CENTER",
@@ -1381,7 +1381,9 @@ function ZOOM:OnEnable()
       if spec.name == "UnrealUIWorldMapZoneLabel" or
          spec.name == "UnrealUIWorldMapCursorCoordinates" or
          spec.name == "UnrealUIWorldMapZoomHint" then
-        pcall(external.Pin, spec.name, spec.point, spec.relativePoint, spec.x, spec.y)
+        -- onWindow: a child of unrealMap's map window, so no zoom reaches it.
+        pcall(external.Pin, spec.name, spec.point, spec.relativePoint, spec.x, spec.y,
+              spec.onWindow)
       end
     end
     return

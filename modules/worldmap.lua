@@ -409,12 +409,14 @@ local function EnsureCoordinateReadout()
   fill:SetAllPoints(frame)
   U.SetColor(fill, M.Unpack(M.color.background))
 
+  -- No width: a set width truncates the coordinates and clamps GetStringWidth
+  -- (widgets.fontstring_stringwidth_clamped_by_setwidth). The frame follows
+  -- the text instead (FitCoordinateReadout).
   local label = U.CreateLabel(frame, {
     inherits = "GameFontNormal",
     size = M.fontSize.normal,
     color = M.color.text,
     justify = "LEFT",
-    width = 110,
     height = 18,
   })
   if not label then
@@ -425,8 +427,20 @@ local function EnsureCoordinateReadout()
   label:SetText(U.L("WORLDMAP_CURSOR"))
 
   state.coordinateLabel = label
-  state.coordinateText = "Cursor: --, --"
+  state.coordinateText = U.L("WORLDMAP_CURSOR")
   return label
+end
+
+-- Widens the readout to its text; it never shrinks, so it does not jitter as
+-- the digits change.
+local function FitCoordinateReadout(label)
+  local width = NumberMethod(label, "GetStringWidth")
+  if not width then return end
+  width = math.ceil(width) + 14
+  if width > (state.coordinateWidth or 124) then
+    state.coordinateWidth = width
+    state.coordinateFrame:SetWidth(width)
+  end
 end
 
 local function RefreshCursorCoordinates()
@@ -457,6 +471,7 @@ local function RefreshCursorCoordinates()
   if text ~= state.coordinateText then
     label:SetText(text)
     state.coordinateText = text
+    FitCoordinateReadout(label)
   end
 end
 
@@ -494,6 +509,14 @@ local function OnZoneMap()
 end
 
 local function HoveredName(area)
+  -- unrealMap's seamless map shows many zones at once, whichever one the client has
+  -- open: it names the one under the cursor itself. nil: the usual sources.
+  local window = state.external
+  if window and type(window.ZoneNameOverride) == "function" then
+    local ok, name = pcall(window.ZoneNameOverride)
+    if ok and type(name) == "string" then return name end
+  end
+
   local label
   if area and area.GetText then
     local ok, value = pcall(area.GetText, area)
@@ -1342,6 +1365,16 @@ local function PollRefresh()
   Refresh()
 end
 
+-- Called by unrealMap on every tick of its open map. RefreshOnMap does the work while
+-- WorldMapButton ticks; it may stop once the seamless map moves it out of view, or a
+-- dungeon view hides it.
+local EXTERNAL_IDLE_SECONDS = 0.1
+local function ExternalRefresh()
+  local now = Now()
+  if now and state.mapTickAt and now - state.mapTickAt <= EXTERNAL_IDLE_SECONDS then return end
+  Refresh()
+end
+
 local function CheckHudVeil()
   if not state.hudVeiled then return end
   local now = Now()
@@ -1754,7 +1787,7 @@ function WMAP:OnEnable()
   state.external = U.ExternalMapWindow()
   if state.external then
     -- unrealMap draws no zone name of its own while this label is in charge.
-    pcall(state.external.UseExternalZoneLabel)
+    pcall(state.external.UseExternalZoneLabel, ExternalRefresh)
   else
     BuildMinimizeButton()
     BuildDragHandle()

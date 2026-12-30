@@ -786,15 +786,8 @@ function CI.PlaceOnBar(id, link, action)
 end
 
 function CI.Chat()
-  local M, link = CI.M, CI.Link(CI.slot)
+  local link = CI.Link(CI.slot)
   if not link then return end
-  local edit = M.G("ChatFrameEditBox")
-  local shown = false
-  if edit then
-    local ok, visible = pcall(edit.IsVisible, edit)
-    shown = ok and visible and true or false
-  end
-  if shown and pcall(edit.Insert, edit, link) then return end
-  if M.CallGlobal("ChatFrame_OpenChat", link) then return end
-  M.Print(M.L("BAGS_DETAIL_LINK_NO_CHAT"))
+  CI.CH:Close()
+  CI.M.bags.detail.SendLink(link)
 end
